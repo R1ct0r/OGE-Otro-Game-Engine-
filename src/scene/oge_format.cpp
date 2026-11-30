@@ -1,0 +1,1464 @@
+#include "scene/oge_format.hpp"
+
+#include "character/fbx_importer.hpp"
+#include "core/units.hpp"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+namespace oge {
+
+namespace {
+
+constexpr std::array<char, 4> kOgeMagic = {'O', 'G', 'E', '1'};
+constexpr std::array<char, 16> kOgeSignature = {
+    'O', 'T', 'R', 'O', '_', 'G', 'A', 'M', 'E', '_', 'E', 'N', 'G', 'I', 'N', 'E'
+};
+constexpr uint32_t kFormatVersionV1 = 1;
+constexpr uint32_t kFormatVersionV2 = 2;
+constexpr uint32_t kFormatVersionV3 = 3;
+constexpr uint32_t kFormatVersionV4 = 4;
+constexpr uint32_t kFormatVersionV5 = 5; // Full Project Bundle (Scene v4 + OGRE materials/textures + BakedLights + Audio)
+constexpr uint32_t kFormatVersionV6 = 6; // v4 Scene + PEGO Water + Interact Trigger + Character/ALS + 3rd Person Camera
+constexpr uint32_t kFormatVersionV7 = 7; // v6 + UV Adjust Transform + Camera Culling Toggle/Margin
+constexpr uint32_t kFormatVersionV8 = 8; // v7 + Entorno (PS2 Rain & Painted Grass w/ Object Culling) + FEGO Fluids
+constexpr uint32_t kMaxObjectsInScene = 8192;
+constexpr uint32_t kMaxAssetsInScene = 65536;
+constexpr uint32_t kMaxStringBytes = 4096;
+
+#pragma pack(push, 1)
+struct OgeFileHeader {
+    char magic[4];
+    char signature[16];
+    uint32_t formatVersion;
+    uint32_t unitSystem;
+    float metersPerUnit;
+    float gravityZ;
+    uint32_t objectCount;
+    uint32_t payloadCrc32;
+};
+#pragma pack(pop)
+
+uint32_t ComputeCrc32(const uint8_t* data, size_t size) {
+    uint32_t crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; ++bit) {
+            const uint32_t mask = static_cast<uint32_t>(-(static_cast<int32_t>(crc & 1u)));
+            crc = (crc >> 1) ^ (0xEDB88320u & mask);
+        }
+    }
+    return ~crc;
+}
+
+std::filesystem::path PathFromUtf8(const std::string& s) {
+#ifdef _WIN32
+    if (s.empty()) return {};
+    const int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (len <= 0) return std::filesystem::path(s);
+    std::wstring w(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), w.data(), len);
+    return std::filesystem::path(w);
+#else
+    return std::filesystem::path(s);
+#endif
+}
+
+bool HasOgeExtension(const std::filesystem::path& path) {
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return ext == ".oge";
+}
+
+class BinaryWriter {
+public:
+    void WriteBytes(const void* data, size_t size) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        buffer_.insert(buffer_.end(), bytes, bytes + size);
+    }
+
+    template <typename T>
+    void WritePod(const T& value) {
+        WriteBytes(&value, sizeof(T));
+    }
+
+    void WriteVec3(const glm::vec3& v) {
+        WritePod(v.x);
+        WritePod(v.y);
+        WritePod(v.z);
+    }
+
+    void WriteQuat(const glm::quat& q) {
+        WritePod(q.w);
+        WritePod(q.x);
+        WritePod(q.y);
+        WritePod(q.z);
+    }
+
+    void WriteMat4(const glm::mat4& m) {
+        WriteBytes(&m[0][0], 16 * sizeof(float));
+    }
+
+    void WriteString(const std::string& s) {
+        const uint32_t len = static_cast<uint32_t>(std::min<size_t>(s.size(), kMaxStringBytes));
+        WritePod(len);
+        if (len > 0) {
+            WriteBytes(s.data(), len);
+        }
+    }
+
+    const std::vector<uint8_t>& Data() const { return buffer_; }
+
+private:
+    std::vector<uint8_t> buffer_;
+};
+
+class BinaryReader {
+public:
+    BinaryReader(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+
+    bool ReadBytes(void* out, size_t size) {
+        if (offset_ + size > size_) {
+            return false;
+        }
+        std::memcpy(out, data_ + offset_, size);
+        offset_ += size;
+        return true;
+    }
+
+    template <typename T>
+    bool ReadPod(T& out) {
+        return ReadBytes(&out, sizeof(T));
+    }
+
+    bool ReadVec3(glm::vec3& out) {
+        return ReadPod(out.x) && ReadPod(out.y) && ReadPod(out.z);
+    }
+
+    bool ReadQuat(glm::quat& out) {
+        return ReadPod(out.w) && ReadPod(out.x) && ReadPod(out.y) && ReadPod(out.z);
+    }
+
+    bool ReadMat4(glm::mat4& m) {
+        return ReadBytes(&m[0][0], 16 * sizeof(float));
+    }
+
+    bool ReadString(std::string& out) {
+        uint32_t len = 0;
+        if (!ReadPod(len) || len > kMaxStringBytes) {
+            return false;
+        }
+        out.resize(len);
+        if (len > 0 && !ReadBytes(out.data(), len)) {
+            return false;
+        }
+        return true;
+    }
+
+    bool AtEnd() const { return offset_ == size_; }
+
+private:
+    const uint8_t* data_ = nullptr;
+    size_t size_ = 0;
+    size_t offset_ = 0;
+};
+
+void SetError(std::string* outError, const std::string& msg) {
+    if (outError) {
+        *outError = msg;
+    }
+}
+
+bool ParseV1Payload(BinaryReader& reader, uint32_t objectCount, Scene& parsed, std::string* outError) {
+    parsed.objects.reserve(objectCount);
+    for (uint32_t i = 0; i < objectCount; ++i) {
+        SceneObject obj;
+        uint8_t shapeRaw = 0;
+        uint8_t motionRaw = 0;
+        uint8_t kinRaw = 0;
+
+        if (!reader.ReadPod(obj.id) ||
+            !reader.ReadString(obj.name) ||
+            !reader.ReadPod(shapeRaw) ||
+            !reader.ReadPod(motionRaw) ||
+            !reader.ReadVec3(obj.halfExtents) ||
+            !reader.ReadVec3(obj.initialPosition) ||
+            !reader.ReadQuat(obj.initialRotation) ||
+            !reader.ReadVec3(obj.initialLinearVelocity) ||
+            !reader.ReadVec3(obj.initialAngularVelocity) ||
+            !reader.ReadVec3(obj.color) ||
+            !reader.ReadPod(obj.material.massKg) ||
+            !reader.ReadPod(obj.material.friction) ||
+            !reader.ReadPod(obj.material.restitution) ||
+            !reader.ReadPod(obj.material.linearDamping) ||
+            !reader.ReadPod(obj.material.angularDamping) ||
+            !reader.ReadPod(kinRaw) ||
+            !reader.ReadPod(obj.kinematicSpeed) ||
+            !reader.ReadPod(obj.kinematicAmplitude)) {
+            SetError(outError, "Registro de objeto corrupto dentro del archivo .oge.");
+            return false;
+        }
+
+        if (shapeRaw > static_cast<uint8_t>(ShapeType::Cylinder) ||
+            motionRaw > static_cast<uint8_t>(MotionType::Kinematic) ||
+            kinRaw > static_cast<uint8_t>(KinematicBehavior::OscillateZ)) {
+            SetError(outError, "Tipo de objeto o fisica desconocido en el archivo .oge.");
+            return false;
+        }
+
+        obj.shape = static_cast<ShapeType>(shapeRaw);
+        obj.motion = static_cast<MotionType>(motionRaw);
+        obj.kinematicBehavior = static_cast<KinematicBehavior>(kinRaw);
+        obj.physicsEnabled = true;
+
+        obj.halfExtents = metric::SanitizeBoxHalfExtents(obj.halfExtents);
+        obj.material.massKg = metric::SanitizeMassKg(obj.material.massKg);
+        obj.material.friction = metric::SanitizeFriction(obj.material.friction);
+        obj.material.restitution = metric::SanitizeRestitution(obj.material.restitution);
+        obj.initialRotation = glm::normalize(obj.initialRotation);
+        obj.initialColor = obj.color;
+        obj.localPosition = obj.initialPosition;
+        obj.localRotation = obj.initialRotation;
+        obj.position = obj.initialPosition;
+        obj.rotation = obj.initialRotation;
+        obj.InferPegoTypeFromLegacy();
+
+        parsed.objects.push_back(std::move(obj));
+    }
+    return true;
+}
+
+bool ParseV2OrV3Payload(
+    BinaryReader& reader,
+    uint32_t objectCount,
+    uint32_t version,
+    Scene& parsed,
+    std::string* outError
+) {
+    if (!reader.ReadPod(parsed.timeline.frameStart) ||
+        !reader.ReadPod(parsed.timeline.frameEnd) ||
+        !reader.ReadPod(parsed.timeline.currentFrame) ||
+        !reader.ReadPod(parsed.timeline.fps)) {
+        SetError(outError, "Datos de linea de tiempo .oge invalidos.");
+        return false;
+    }
+
+    if (version >= kFormatVersionV4) {
+        uint8_t simActiveRaw = 1;
+        if (!reader.ReadPod(parsed.pegoGlobal.gravityZ) ||
+            !reader.ReadPod(simActiveRaw) ||
+            !reader.ReadPod(parsed.pegoGlobal.solverSubsteps)) {
+            SetError(outError, "Datos globales PEGO .oge v4 invalidos.");
+            return false;
+        }
+        parsed.pegoGlobal.simulationActive = (simActiveRaw != 0);
+        parsed.pegoGlobal.solverSubsteps = std::clamp(parsed.pegoGlobal.solverSubsteps, 1, 8);
+    }
+
+    uint32_t assetCount = 0;
+    if (!reader.ReadPod(assetCount) || assetCount > kMaxAssetsInScene) {
+        SetError(outError, "Tabla de mallas .oge invalida.");
+        return false;
+    }
+
+    parsed.meshAssets.resize(assetCount);
+    for (uint32_t a = 0; a < assetCount; ++a) {
+        auto& asset = parsed.meshAssets[a];
+        uint32_t vertCount = 0;
+        uint32_t segCount = 0;
+        uint32_t pathCount = 0;
+        uint8_t closedRaw = 0;
+        if (!reader.ReadPod(asset.id) ||
+            !reader.ReadPod(vertCount) ||
+            !reader.ReadPod(segCount) ||
+            !reader.ReadPod(pathCount) ||
+            !reader.ReadPod(closedRaw) ||
+            !reader.ReadVec3(asset.boundsMin) ||
+            !reader.ReadVec3(asset.boundsMax)) {
+            SetError(outError, "Cabecera de malla .oge invalida.");
+            return false;
+        }
+        asset.curveClosed = (closedRaw != 0);
+        asset.vertices.resize(vertCount);
+        if (vertCount > 0 && !reader.ReadBytes(asset.vertices.data(), vertCount * sizeof(MeshVertex))) {
+            return false;
+        }
+        asset.curveSegments.resize(segCount);
+        if (segCount > 0 && !reader.ReadBytes(asset.curveSegments.data(), segCount * sizeof(glm::vec3))) {
+            return false;
+        }
+        asset.curvePath.resize(pathCount);
+        if (pathCount > 0 && !reader.ReadBytes(asset.curvePath.data(), pathCount * sizeof(glm::vec3))) {
+            return false;
+        }
+    }
+
+    parsed.objects.reserve(objectCount);
+    for (uint32_t i = 0; i < objectCount; ++i) {
+        SceneObject obj;
+        uint8_t shapeRaw = 0;
+        uint8_t motionRaw = 0;
+        uint8_t physRaw = 0;
+        uint8_t hasQuatRaw = 0;
+        uint8_t kinRaw = 0;
+
+        if (!reader.ReadPod(obj.id) ||
+            !reader.ReadPod(obj.parentId) ||
+            !reader.ReadString(obj.name) ||
+            !reader.ReadPod(shapeRaw) ||
+            !reader.ReadPod(motionRaw) ||
+            !reader.ReadPod(physRaw) ||
+            !reader.ReadVec3(obj.halfExtents) ||
+            !reader.ReadPod(obj.meshAssetId) ||
+            !reader.ReadMat4(obj.parentInverse) ||
+            !reader.ReadVec3(obj.localPosition) ||
+            !reader.ReadVec3(obj.localEulerXYZ) ||
+            !reader.ReadQuat(obj.localRotation) ||
+            !reader.ReadVec3(obj.localScale) ||
+            !reader.ReadPod(hasQuatRaw) ||
+            !reader.ReadVec3(obj.initialPosition) ||
+            !reader.ReadQuat(obj.initialRotation) ||
+            !reader.ReadVec3(obj.initialLinearVelocity) ||
+            !reader.ReadVec3(obj.initialAngularVelocity) ||
+            !reader.ReadVec3(obj.scale) ||
+            !reader.ReadVec3(obj.initialColor) ||
+            !reader.ReadPod(obj.pathDuration) ||
+            !reader.ReadPod(obj.initialPathEvalTime) ||
+            !reader.ReadPod(obj.material.massKg) ||
+            !reader.ReadPod(obj.material.friction) ||
+            !reader.ReadPod(obj.material.restitution) ||
+            !reader.ReadPod(obj.material.linearDamping) ||
+            !reader.ReadPod(obj.material.angularDamping) ||
+            !reader.ReadPod(kinRaw) ||
+            !reader.ReadPod(obj.kinematicSpeed) ||
+            !reader.ReadPod(obj.kinematicAmplitude)) {
+            SetError(outError, "Registro de objeto .oge v2 corrupto.");
+            return false;
+        }
+
+        if (shapeRaw > static_cast<uint8_t>(ShapeType::Fluid) ||
+            motionRaw > static_cast<uint8_t>(MotionType::Kinematic) ||
+            kinRaw > static_cast<uint8_t>(KinematicBehavior::OscillateZ)) {
+            SetError(outError, "Tipo de objeto desconocido en el archivo .oge.");
+            return false;
+        }
+
+        obj.shape = static_cast<ShapeType>(shapeRaw);
+        obj.motion = static_cast<MotionType>(motionRaw);
+        obj.physicsEnabled = (physRaw != 0);
+        obj.hasQuaternionChannels = (hasQuatRaw != 0);
+        obj.kinematicBehavior = static_cast<KinematicBehavior>(kinRaw);
+        obj.color = obj.initialColor;
+        obj.pathEvalTime = obj.initialPathEvalTime;
+        obj.position = obj.initialPosition;
+        obj.rotation = glm::normalize(obj.initialRotation);
+        obj.materialId = (obj.id > 0) ? obj.id : 1;
+
+        if (obj.shape <= ShapeType::Cylinder) {
+            obj.halfExtents = metric::SanitizeBoxHalfExtents(obj.halfExtents);
+        }
+        obj.material.massKg = metric::SanitizeMassKg(obj.material.massKg);
+        obj.material.friction = metric::SanitizeFriction(obj.material.friction);
+        obj.material.restitution = metric::SanitizeRestitution(obj.material.restitution);
+
+        // Instance frames
+        uint32_t iframeCount = 0;
+        if (!reader.ReadPod(iframeCount)) return false;
+        obj.instanceFrames.resize(iframeCount);
+        for (uint32_t f = 0; f < iframeCount; ++f) {
+            uint32_t matCount = 0;
+            if (!reader.ReadPod(obj.instanceFrames[f].frame) ||
+                !reader.ReadPod(obj.instanceFrames[f].prototypeAssetId) ||
+                !reader.ReadPod(matCount)) {
+                return false;
+            }
+            obj.instanceFrames[f].transforms.resize(matCount);
+            if (matCount > 0 && !reader.ReadBytes(obj.instanceFrames[f].transforms.data(), matCount * sizeof(glm::mat4))) {
+                return false;
+            }
+        }
+
+        // Mesh frames
+        uint32_t mframeCount = 0;
+        if (!reader.ReadPod(mframeCount)) return false;
+        obj.meshFrames.resize(mframeCount);
+        for (uint32_t f = 0; f < mframeCount; ++f) {
+            if (!reader.ReadPod(obj.meshFrames[f].frame) || !reader.ReadPod(obj.meshFrames[f].meshAssetId)) {
+                return false;
+            }
+        }
+
+        // Animation channels
+        uint32_t animCount = 0;
+        if (!reader.ReadPod(animCount)) return false;
+        obj.animationChannels.resize(animCount);
+        for (uint32_t a = 0; a < animCount; ++a) {
+            uint8_t propRaw = 0;
+            int32_t arrIdx = 0;
+            uint32_t kpCount = 0;
+            if (!reader.ReadPod(propRaw) || !reader.ReadPod(arrIdx) || !reader.ReadPod(kpCount)) return false;
+            auto& ch = obj.animationChannels[a];
+            ch.property = static_cast<AnimTargetProperty>(propRaw);
+            ch.arrayIndex = arrIdx;
+            ch.keyframes.resize(kpCount);
+            for (uint32_t k = 0; k < kpCount; ++k) {
+                uint8_t interpRaw = 0;
+                auto& kp = ch.keyframes[k];
+                if (!reader.ReadPod(kp.frame) ||
+                    !reader.ReadPod(kp.value) ||
+                    !reader.ReadPod(interpRaw) ||
+                    !reader.ReadPod(kp.handleLeft.x) ||
+                    !reader.ReadPod(kp.handleLeft.y) ||
+                    !reader.ReadPod(kp.handleRight.x) ||
+                    !reader.ReadPod(kp.handleRight.y)) {
+                    return false;
+                }
+                kp.interpolation = static_cast<KeyframeInterpolation>(interpRaw);
+            }
+        }
+
+        // Drivers
+        uint32_t drvCount = 0;
+        if (!reader.ReadPod(drvCount)) return false;
+        obj.drivers.resize(drvCount);
+        for (uint32_t d = 0; d < drvCount; ++d) {
+            uint8_t propRaw = 0;
+            int32_t arrIdx = 0;
+            if (!reader.ReadPod(propRaw) || !reader.ReadPod(arrIdx) || !reader.ReadString(obj.drivers[d].expression)) {
+                return false;
+            }
+            obj.drivers[d].property = static_cast<AnimTargetProperty>(propRaw);
+            obj.drivers[d].arrayIndex = arrIdx;
+        }
+
+        // Constraints
+        uint32_t conCount = 0;
+        if (!reader.ReadPod(conCount)) return false;
+        obj.constraints.resize(conCount);
+        for (uint32_t c = 0; c < conCount; ++c) {
+            auto& con = obj.constraints[c];
+            uint8_t ctypeRaw = 0;
+            uint8_t useAx[3]{}, invAx[3]{}, useOff = 0, trkAx = 0, upAx = 0;
+            uint8_t uMin[3]{}, uMax[3]{}, fixedLoc = 0, followOri = 0;
+
+            if (!reader.ReadPod(ctypeRaw) ||
+                !reader.ReadPod(con.targetId) ||
+                !reader.ReadPod(con.influence) ||
+                !reader.ReadBytes(useAx, 3) ||
+                !reader.ReadBytes(invAx, 3) ||
+                !reader.ReadPod(useOff) ||
+                !reader.ReadPod(trkAx) ||
+                !reader.ReadPod(upAx) ||
+                !reader.ReadBytes(uMin, 3) ||
+                !reader.ReadBytes(uMax, 3) ||
+                !reader.ReadVec3(con.minVal) ||
+                !reader.ReadVec3(con.maxVal) ||
+                !reader.ReadPod(con.pathOffsetFactor) ||
+                !reader.ReadPod(con.pathOffsetFrames) ||
+                !reader.ReadPod(fixedLoc) ||
+                !reader.ReadPod(followOri) ||
+                !reader.ReadMat4(con.childOfInverse)) {
+                return false;
+            }
+            con.type = static_cast<ConstraintType>(ctypeRaw);
+            for (int ax = 0; ax < 3; ++ax) {
+                con.useAxis[ax] = (useAx[ax] != 0);
+                con.invertAxis[ax] = (invAx[ax] != 0);
+                con.useMin[ax] = (uMin[ax] != 0);
+                con.useMax[ax] = (uMax[ax] != 0);
+            }
+            con.useOffset = (useOff != 0);
+            con.trackAxis = static_cast<AxisDirection>(trkAx);
+            con.upAxis = static_cast<AxisDirection>(upAx);
+            con.useFixedLocation = (fixedLoc != 0);
+            con.followCurveOrientation = (followOri != 0);
+        }
+
+        if (version >= kFormatVersionV3) {
+            uint8_t lightTypeRaw = 0;
+            uint8_t castShadowsRaw = 1;
+            if (!reader.ReadPod(obj.materialId) ||
+                !reader.ReadPod(lightTypeRaw) ||
+                !reader.ReadVec3(obj.light.color) ||
+                !reader.ReadPod(obj.light.intensity) ||
+                !reader.ReadPod(obj.light.rangeMeters) ||
+                !reader.ReadPod(obj.light.spotAngleDeg) ||
+                !reader.ReadPod(obj.light.spotBlend) ||
+                !reader.ReadPod(obj.light.areaSize) ||
+                !reader.ReadPod(castShadowsRaw)) {
+                SetError(outError, "Datos de luz .oge v3 corruptos.");
+                return false;
+            }
+            if (lightTypeRaw <= static_cast<uint8_t>(LightType::Area)) {
+                obj.light.type = static_cast<LightType>(lightTypeRaw);
+            }
+            obj.light.castShadows = (castShadowsRaw != 0);
+        }
+
+        if (version >= kFormatVersionV4) {
+            uint8_t pegoTypeRaw = 0, pegoPresetRaw = 0, colShapeRaw = 0, fixTopRaw = 0;
+            uint8_t jTypeRaw = 0, jLimitsRaw = 0, jMotorRaw = 0, trigActRaw = 0;
+            uint8_t audModeRaw = 0, audLoopRaw = 1, audPlayRaw = 1, audTrigRaw = 0;
+            if (!reader.ReadPod(pegoTypeRaw) ||
+                !reader.ReadPod(pegoPresetRaw) ||
+                !reader.ReadPod(colShapeRaw) ||
+                !reader.ReadPod(obj.material.gravityFactor) ||
+                !reader.ReadPod(obj.softBody.pressure) ||
+                !reader.ReadPod(obj.softBody.stiffness) ||
+                !reader.ReadPod(obj.softBody.damping) ||
+                !reader.ReadPod(obj.softBody.friction) ||
+                !reader.ReadPod(obj.softBody.vertexRadius) ||
+                !reader.ReadPod(obj.softBody.numIterations) ||
+                !reader.ReadPod(fixTopRaw) ||
+                !reader.ReadPod(jTypeRaw) ||
+                !reader.ReadPod(obj.physicsJoint.connectedObjectId) ||
+                !reader.ReadPod(obj.physicsJoint.axisIndex) ||
+                !reader.ReadVec3(obj.physicsJoint.anchorOffset) ||
+                !reader.ReadPod(jLimitsRaw) ||
+                !reader.ReadPod(obj.physicsJoint.limitMin) ||
+                !reader.ReadPod(obj.physicsJoint.limitMax) ||
+                !reader.ReadPod(jMotorRaw) ||
+                !reader.ReadPod(obj.physicsJoint.motorTarget) ||
+                !reader.ReadPod(obj.physicsJoint.motorMaxForce) ||
+                !reader.ReadPod(trigActRaw) ||
+                !reader.ReadPod(obj.trigger.strength) ||
+                !reader.ReadPod(obj.trigger.targetAudioObjectId) ||
+                !reader.ReadPod(audModeRaw) ||
+                !reader.ReadString(obj.audio.fileName) ||
+                !reader.ReadString(obj.audio.sourcePath) ||
+                !reader.ReadPod(obj.audio.audioAssetId) ||
+                !reader.ReadPod(obj.audio.volume) ||
+                !reader.ReadPod(obj.audio.minDistanceMeters) ||
+                !reader.ReadPod(obj.audio.maxDistanceMeters) ||
+                !reader.ReadPod(obj.audio.occlusionDamping) ||
+                !reader.ReadPod(audLoopRaw) ||
+                !reader.ReadPod(audPlayRaw) ||
+                !reader.ReadPod(audTrigRaw)) {
+                SetError(outError, "Datos PEGO/Audio .oge v4 corruptos.");
+                return false;
+            }
+            obj.pegoType = static_cast<PegoPhysicsType>(pegoTypeRaw);
+            obj.pegoPreset = static_cast<PegoPreset>(pegoPresetRaw);
+            obj.collisionShape = static_cast<PegoCollisionShape>(colShapeRaw);
+            obj.softBody.fixTopEdge = (fixTopRaw != 0);
+            obj.physicsJoint.type = static_cast<PhysicsJointType>(jTypeRaw);
+            obj.physicsJoint.useLimits = (jLimitsRaw != 0);
+            obj.physicsJoint.motorMode = static_cast<JointMotorMode>(jMotorRaw);
+            obj.trigger.action = static_cast<TriggerActionType>(trigActRaw);
+            obj.audio.spatialMode = static_cast<AudioSpatialMode>(audModeRaw);
+            obj.audio.loop = (audLoopRaw != 0);
+            obj.audio.playing = (audPlayRaw != 0);
+            obj.audio.playOnTriggerOnly = (audTrigRaw != 0);
+        } else {
+            obj.InferPegoTypeFromLegacy();
+        }
+
+        if (version >= kFormatVersionV6) {
+            uint8_t togglePlayRaw = 1;
+            uint8_t trigInterRaw = 0;
+            if (!reader.ReadPod(obj.material.waterBuoyancyScale) ||
+                !reader.ReadPod(obj.water.buoyancy) ||
+                !reader.ReadPod(obj.water.linearDrag) ||
+                !reader.ReadPod(obj.water.angularDrag) ||
+                !reader.ReadVec3(obj.water.fluidVelocity) ||
+                !reader.ReadPod(obj.trigger.targetObjectId) ||
+                !reader.ReadPod(togglePlayRaw) ||
+                !reader.ReadPod(trigInterRaw) ||
+                !reader.ReadPod(obj.characterAssetId)) {
+                SetError(outError, "Datos v6 de Agua/Personaje corruptos en archivo .oge.");
+                return false;
+            }
+            obj.trigger.togglePlayOnInteract = (togglePlayRaw != 0);
+            obj.trigger.triggeredByInteract = (trigInterRaw != 0);
+        }
+
+        if (version >= kFormatVersionV7) {
+            if (!reader.ReadPod(obj.uvOffset) ||
+                !reader.ReadPod(obj.uvScale) ||
+                !reader.ReadPod(obj.uvRotationRad)) {
+                SetError(outError, "Datos v7 de UV corruptos en archivo .oge.");
+                return false;
+            }
+        }
+
+        if (version >= kFormatVersionV8) {
+            uint8_t grassEnRaw = 0, grassObjCullRaw = 1;
+            uint32_t maskCount = 0;
+            if (!reader.ReadPod(grassEnRaw) ||
+                !reader.ReadPod(grassObjCullRaw) ||
+                !reader.ReadPod(obj.grass.cullingMarginMeters) ||
+                !reader.ReadVec3(obj.grass.measuredDimensionsMeters) ||
+                !reader.ReadPod(obj.grass.measuredSurfaceAreaSqM) ||
+                !reader.ReadPod(obj.grass.suggestedHeightMeters) ||
+                !reader.ReadPod(obj.grass.suggestedDensityPerSqM) ||
+                !reader.ReadPod(obj.grass.heightMeters) ||
+                !reader.ReadPod(obj.grass.bladeWidthMeters) ||
+                !reader.ReadPod(obj.grass.densityPerSqM) ||
+                !reader.ReadPod(obj.grass.windStrength) ||
+                !reader.ReadPod(obj.grass.windSpeed) ||
+                !reader.ReadPod(obj.grass.brushRadiusMeters) ||
+                !reader.ReadVec3(obj.grass.baseColor) ||
+                !reader.ReadVec3(obj.grass.tipColor) ||
+                !reader.ReadPod(obj.grass.boundsMinXY) ||
+                !reader.ReadPod(obj.grass.boundsMaxXY) ||
+                !reader.ReadPod(maskCount) ||
+                maskCount > 65536u) {
+                SetError(outError, "Datos v8 de Pasto corruptos en archivo .oge.");
+                return false;
+            }
+            obj.grass.enabled = (grassEnRaw != 0);
+            obj.grass.objectCullingEnabled = (grassObjCullRaw != 0);
+            obj.grass.paintMask.resize(maskCount);
+            if (maskCount > 0 && !reader.ReadBytes(obj.grass.paintMask.data(), maskCount * sizeof(float))) {
+                SetError(outError, "Mascara de pintado de Pasto v8 corrupta.");
+                return false;
+            }
+            obj.grass.rebuildDirty = true;
+
+            uint8_t roleRaw = 0, presetRaw = 0, fillS = 1, fillB = 1, splashEn = 1;
+            if (!reader.ReadPod(roleRaw) ||
+                !reader.ReadPod(presetRaw) ||
+                !reader.ReadPod(obj.fluid.targetContainerId) ||
+                !reader.ReadPod(obj.fluid.sizeX) ||
+                !reader.ReadPod(obj.fluid.sizeY) ||
+                !reader.ReadPod(obj.fluid.maxDepth) ||
+                !reader.ReadPod(obj.fluid.ps2Resolution) ||
+                !reader.ReadPod(obj.fluid.timeScale) ||
+                !reader.ReadPod(obj.fluid.flowSpeed) ||
+                !reader.ReadPod(obj.fluid.damping) ||
+                !reader.ReadPod(obj.fluid.velocitySmooth) ||
+                !reader.ReadPod(obj.fluid.foamRate) ||
+                !reader.ReadPod(obj.fluid.foamDissolveSpeed) ||
+                !reader.ReadPod(obj.fluid.waveNoiseAmp) ||
+                !reader.ReadPod(fillS) ||
+                !reader.ReadPod(fillB) ||
+                !reader.ReadVec3(obj.fluid.deepColor) ||
+                !reader.ReadVec3(obj.fluid.shallowColor) ||
+                !reader.ReadVec3(obj.fluid.foamColor) ||
+                !reader.ReadPod(obj.fluid.alpha) ||
+                !reader.ReadPod(obj.fluid.emissiveBoost) ||
+                !reader.ReadPod(splashEn) ||
+                !reader.ReadPod(obj.fluid.splashRate) ||
+                !reader.ReadPod(obj.fluid.splashScale) ||
+                !reader.ReadPod(obj.fluid.splashVelocityScale) ||
+                !reader.ReadPod(obj.fluid.emitRateMetersPerSec) ||
+                !reader.ReadVec3(obj.fluid.inflowVelocity) ||
+                !reader.ReadPod(obj.fluid.effectorStrength)) {
+                SetError(outError, "Datos v8 de FEGO corruptos en archivo .oge.");
+                return false;
+            }
+            obj.fluid.role = static_cast<FegoFluidRole>(roleRaw);
+            obj.fluid.preset = static_cast<FegoPs2Preset>(presetRaw);
+            obj.fluid.fillSides = (fillS != 0);
+            obj.fluid.fillBottom = (fillB != 0);
+            obj.fluid.enableSplashes = (splashEn != 0);
+        }
+
+        parsed.objects.push_back(std::move(obj));
+    }
+
+    if (version >= kFormatVersionV6) {
+        uint8_t camEnabledRaw = 0;
+        if (!reader.ReadPod(camEnabledRaw) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.distanceMeters) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.heightOffsetMeters) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.shoulderOffsetMeters) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.yaw) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.pitch) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.sensitivity) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.smoothSpeed) ||
+            !reader.ReadPod(parsed.thirdPersonCamera.collisionRadiusMeters)) {
+            SetError(outError, "Datos de camara en 3ra persona .oge v6 corruptos.");
+            return false;
+        }
+        parsed.thirdPersonCamera.enabled = (camEnabledRaw != 0);
+        parsed.thirdPersonCamera.initialized = false;
+        if (version >= kFormatVersionV7) {
+            uint8_t cullingRaw = 1;
+            if (!reader.ReadPod(cullingRaw) ||
+                !reader.ReadPod(parsed.thirdPersonCamera.cullingMarginMeters)) {
+                SetError(outError, "Datos v7 de Camera Culling corruptos en archivo .oge.");
+                return false;
+            }
+            parsed.thirdPersonCamera.cameraCullingEnabled = (cullingRaw != 0);
+        }
+
+        uint32_t charCount = 0;
+        if (!reader.ReadPod(charCount) || charCount > 128) {
+            SetError(outError, "Cantidad de personajes .oge v6 invalida.");
+            return false;
+        }
+        parsed.characterAssets.resize(charCount);
+        for (uint32_t c = 0; c < charCount; ++c) {
+            CharacterAsset& ca = parsed.characterAssets[c];
+            uint32_t boneCount = 0, vertCount = 0, animCount = 0;
+            uint8_t physAppRaw = 0, footIkRaw = 1, wallIkRaw = 1;
+            if (!reader.ReadPod(ca.id) ||
+                !reader.ReadString(ca.name) ||
+                !reader.ReadString(ca.sourcePath) ||
+                !reader.ReadPod(ca.heightMeters) ||
+                !reader.ReadPod(ca.radiusMeters) ||
+                !reader.ReadVec3(ca.boundsMin) ||
+                !reader.ReadVec3(ca.boundsMax) ||
+                !reader.ReadPod(ca.nextAnimId) ||
+                !reader.ReadPod(physAppRaw) ||
+                !reader.ReadPod(ca.walkSpeed) ||
+                !reader.ReadPod(ca.runSpeed) ||
+                !reader.ReadPod(ca.crouchSpeed) ||
+                !reader.ReadPod(ca.swimSpeed) ||
+                !reader.ReadPod(ca.jumpSpeed) ||
+                !reader.ReadPod(ca.maxSlopeDeg) ||
+                !reader.ReadPod(ca.stepUpHeight) ||
+                !reader.ReadPod(footIkRaw) ||
+                !reader.ReadPod(wallIkRaw) ||
+                !reader.ReadPod(boneCount) ||
+                !reader.ReadPod(vertCount) ||
+                !reader.ReadPod(animCount) ||
+                boneCount > 512 || vertCount > 500000 || animCount > 256) {
+                SetError(outError, "Cabecera de personaje .oge v6 corrupta.");
+                return false;
+            }
+            ca.characterPhysicsApplied = (physAppRaw != 0);
+            ca.enableFootIK = (footIkRaw != 0);
+            ca.enableWallHandIK = (wallIkRaw != 0);
+
+            ca.bones.resize(boneCount);
+            for (uint32_t b = 0; b < boneCount; ++b) {
+                SkeletonBone& sb = ca.bones[b];
+                uint8_t regRaw = 0;
+                if (!reader.ReadString(sb.name) ||
+                    !reader.ReadPod(sb.parentIndex) ||
+                    !reader.ReadPod(regRaw) ||
+                    !reader.ReadVec3(sb.restLocalPos) ||
+                    !reader.ReadQuat(sb.restLocalRot) ||
+                    !reader.ReadMat4(sb.invBindMatrix)) {
+                    return false;
+                }
+                sb.region = static_cast<BoneBodyRegion>(regRaw);
+            }
+
+            ca.bindVertices.resize(vertCount);
+            if (vertCount > 0 && !reader.ReadBytes(ca.bindVertices.data(), vertCount * sizeof(SkinnedVertex))) {
+                return false;
+            }
+
+            ca.animations.resize(animCount);
+            for (uint32_t a = 0; a < animCount; ++a) {
+                CharacterAnimClip& clip = ca.animations[a];
+                uint8_t roleRaw = 0, trigRaw = 0, loopRaw = 1, upperRaw = 0, holdRaw = 0;
+                uint32_t sampleCount = 0;
+                if (!reader.ReadPod(clip.id) ||
+                    !reader.ReadString(clip.name) ||
+                    !reader.ReadString(clip.sourcePath) ||
+                    !reader.ReadPod(roleRaw) ||
+                    !reader.ReadPod(trigRaw) ||
+                    !reader.ReadPod(clip.binding.primaryKey) ||
+                    !reader.ReadPod(clip.binding.modifierMask) ||
+                    !reader.ReadString(clip.binding.displayLabel) ||
+                    !reader.ReadPod(clip.fps) ||
+                    !reader.ReadPod(clip.frameCount) ||
+                    !reader.ReadPod(clip.boneCount) ||
+                    !reader.ReadPod(loopRaw) ||
+                    !reader.ReadPod(upperRaw) ||
+                    !reader.ReadPod(holdRaw) ||
+                    !reader.ReadPod(clip.holdFrame) ||
+                    !reader.ReadPod(clip.releaseEndFrame) ||
+                    !reader.ReadPod(clip.speedScale) ||
+                    !reader.ReadPod(sampleCount) ||
+                    sampleCount > 2000000) {
+                    return false;
+                }
+                clip.role = static_cast<CharacterAnimRole>(roleRaw);
+                clip.binding.kind = static_cast<InputTriggerKind>(trigRaw);
+                clip.loop = (loopRaw != 0);
+                clip.upperBodyOnly = (upperRaw != 0);
+                clip.hasHoldPoint = (holdRaw != 0);
+                clip.samples.resize(sampleCount);
+                for (uint32_t s = 0; s < sampleCount; ++s) {
+                    AnimBonePoseSample& sp = clip.samples[s];
+                    uint8_t hasRaw = 0;
+                    if (!reader.ReadVec3(sp.localPos) ||
+                        !reader.ReadQuat(sp.localRot) ||
+                        !reader.ReadPod(hasRaw)) {
+                        return false;
+                    }
+                    sp.hasTrack = (hasRaw != 0);
+                }
+            }
+            ResolveSemanticBones(ca);
+        }
+    }
+
+    if (version >= kFormatVersionV8) {
+        uint8_t rainEn = 0, fegoSim = 1;
+        if (!reader.ReadPod(rainEn) ||
+            !reader.ReadPod(parsed.rain.intensity) ||
+            !reader.ReadPod(parsed.rain.fallSpeed) ||
+            !reader.ReadPod(parsed.rain.windXY) ||
+            !reader.ReadPod(parsed.rain.streakLengthMeters) ||
+            !reader.ReadPod(parsed.rain.splashIntensity) ||
+            !reader.ReadPod(parsed.rain.fogInfluence) ||
+            !reader.ReadPod(parsed.rain.wetnessGloss) ||
+            !reader.ReadPod(parsed.rain.alpha) ||
+            !reader.ReadVec3(parsed.rain.color) ||
+            !reader.ReadPod(fegoSim)) {
+            SetError(outError, "Datos v8 de Entorno/Lluvia/FEGO corruptos.");
+            return false;
+        }
+        parsed.rain.enabled = (rainEn != 0);
+        parsed.fegoSimulationActive = (fegoSim != 0);
+    }
+    return true;
+}
+
+} // namespace
+
+bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, std::string* /*outError*/) {
+    BinaryWriter payload;
+    payload.WriteString(scene.name);
+    payload.WriteVec3(scene.cameraTarget);
+    payload.WritePod(scene.cameraDistance);
+    payload.WritePod(scene.cameraYaw);
+    payload.WritePod(scene.cameraPitch);
+
+    // v2: timeline + meshAssets + full objects (animations, drivers, constraints, instances)
+    payload.WritePod(scene.timeline.frameStart);
+    payload.WritePod(scene.timeline.frameEnd);
+    payload.WritePod(scene.timeline.currentFrame);
+    payload.WritePod(scene.timeline.fps);
+
+    // v4: PEGO global settings
+    payload.WritePod(scene.pegoGlobal.gravityZ);
+    payload.WritePod(static_cast<uint8_t>(scene.pegoGlobal.simulationActive ? 1 : 0));
+    payload.WritePod(scene.pegoGlobal.solverSubsteps);
+
+    payload.WritePod(static_cast<uint32_t>(scene.meshAssets.size()));
+    for (const auto& asset : scene.meshAssets) {
+        payload.WritePod(asset.id);
+        payload.WritePod(static_cast<uint32_t>(asset.vertices.size()));
+        payload.WritePod(static_cast<uint32_t>(asset.curveSegments.size()));
+        payload.WritePod(static_cast<uint32_t>(asset.curvePath.size()));
+        payload.WritePod(static_cast<uint8_t>(asset.curveClosed ? 1 : 0));
+        payload.WriteVec3(asset.boundsMin);
+        payload.WriteVec3(asset.boundsMax);
+        if (!asset.vertices.empty()) {
+            payload.WriteBytes(asset.vertices.data(), asset.vertices.size() * sizeof(MeshVertex));
+        }
+        if (!asset.curveSegments.empty()) {
+            payload.WriteBytes(asset.curveSegments.data(), asset.curveSegments.size() * sizeof(glm::vec3));
+        }
+        if (!asset.curvePath.empty()) {
+            payload.WriteBytes(asset.curvePath.data(), asset.curvePath.size() * sizeof(glm::vec3));
+        }
+    }
+
+    for (const auto& obj : scene.objects) {
+        payload.WritePod(obj.id);
+        payload.WritePod(obj.parentId);
+        payload.WriteString(obj.name);
+        payload.WritePod(static_cast<uint8_t>(obj.shape));
+        payload.WritePod(static_cast<uint8_t>(obj.motion));
+        payload.WritePod(static_cast<uint8_t>(obj.physicsEnabled ? 1 : 0));
+
+        payload.WriteVec3(obj.halfExtents);
+        payload.WritePod(obj.meshAssetId);
+        payload.WriteMat4(obj.parentInverse);
+        payload.WriteVec3(obj.localPosition);
+        payload.WriteVec3(obj.localEulerXYZ);
+        payload.WriteQuat(glm::normalize(obj.localRotation));
+        payload.WriteVec3(obj.localScale);
+        payload.WritePod(static_cast<uint8_t>(obj.hasQuaternionChannels ? 1 : 0));
+
+        payload.WriteVec3(obj.initialPosition);
+        payload.WriteQuat(glm::normalize(obj.initialRotation));
+        payload.WriteVec3(obj.initialLinearVelocity);
+        payload.WriteVec3(obj.initialAngularVelocity);
+        payload.WriteVec3(obj.scale);
+        payload.WriteVec3(obj.initialColor);
+        payload.WritePod(obj.pathDuration);
+        payload.WritePod(obj.initialPathEvalTime);
+
+        payload.WritePod(obj.material.massKg);
+        payload.WritePod(obj.material.friction);
+        payload.WritePod(obj.material.restitution);
+        payload.WritePod(obj.material.linearDamping);
+        payload.WritePod(obj.material.angularDamping);
+
+        payload.WritePod(static_cast<uint8_t>(obj.kinematicBehavior));
+        payload.WritePod(obj.kinematicSpeed);
+        payload.WritePod(obj.kinematicAmplitude);
+
+        payload.WritePod(static_cast<uint32_t>(obj.instanceFrames.size()));
+        for (const auto& iframe : obj.instanceFrames) {
+            payload.WritePod(iframe.frame);
+            payload.WritePod(iframe.prototypeAssetId);
+            payload.WritePod(static_cast<uint32_t>(iframe.transforms.size()));
+            if (!iframe.transforms.empty()) {
+                payload.WriteBytes(iframe.transforms.data(), iframe.transforms.size() * sizeof(glm::mat4));
+            }
+        }
+
+        payload.WritePod(static_cast<uint32_t>(obj.meshFrames.size()));
+        for (const auto& mframe : obj.meshFrames) {
+            payload.WritePod(mframe.frame);
+            payload.WritePod(mframe.meshAssetId);
+        }
+
+        payload.WritePod(static_cast<uint32_t>(obj.animationChannels.size()));
+        for (const auto& ch : obj.animationChannels) {
+            payload.WritePod(static_cast<uint8_t>(ch.property));
+            payload.WritePod(static_cast<int32_t>(ch.arrayIndex));
+            payload.WritePod(static_cast<uint32_t>(ch.keyframes.size()));
+            for (const auto& kp : ch.keyframes) {
+                payload.WritePod(kp.frame);
+                payload.WritePod(kp.value);
+                payload.WritePod(static_cast<uint8_t>(kp.interpolation));
+                payload.WritePod(kp.handleLeft.x);
+                payload.WritePod(kp.handleLeft.y);
+                payload.WritePod(kp.handleRight.x);
+                payload.WritePod(kp.handleRight.y);
+            }
+        }
+
+        payload.WritePod(static_cast<uint32_t>(obj.drivers.size()));
+        for (const auto& drv : obj.drivers) {
+            payload.WritePod(static_cast<uint8_t>(drv.property));
+            payload.WritePod(static_cast<int32_t>(drv.arrayIndex));
+            payload.WriteString(drv.expression);
+        }
+
+        payload.WritePod(static_cast<uint32_t>(obj.constraints.size()));
+        for (const auto& con : obj.constraints) {
+            payload.WritePod(static_cast<uint8_t>(con.type));
+            payload.WritePod(con.targetId);
+            payload.WritePod(con.influence);
+            for (int ax = 0; ax < 3; ++ax) payload.WritePod(static_cast<uint8_t>(con.useAxis[ax] ? 1 : 0));
+            for (int ax = 0; ax < 3; ++ax) payload.WritePod(static_cast<uint8_t>(con.invertAxis[ax] ? 1 : 0));
+            payload.WritePod(static_cast<uint8_t>(con.useOffset ? 1 : 0));
+            payload.WritePod(static_cast<uint8_t>(con.trackAxis));
+            payload.WritePod(static_cast<uint8_t>(con.upAxis));
+            for (int ax = 0; ax < 3; ++ax) payload.WritePod(static_cast<uint8_t>(con.useMin[ax] ? 1 : 0));
+            for (int ax = 0; ax < 3; ++ax) payload.WritePod(static_cast<uint8_t>(con.useMax[ax] ? 1 : 0));
+            payload.WriteVec3(con.minVal);
+            payload.WriteVec3(con.maxVal);
+            payload.WritePod(con.pathOffsetFactor);
+            payload.WritePod(con.pathOffsetFrames);
+            payload.WritePod(static_cast<uint8_t>(con.useFixedLocation ? 1 : 0));
+            payload.WritePod(static_cast<uint8_t>(con.followCurveOrientation ? 1 : 0));
+            payload.WriteMat4(con.childOfInverse);
+        }
+
+        // v3: materialId & LightData
+        payload.WritePod(obj.materialId);
+        payload.WritePod(static_cast<uint8_t>(obj.light.type));
+        payload.WriteVec3(obj.light.color);
+        payload.WritePod(obj.light.intensity);
+        payload.WritePod(obj.light.rangeMeters);
+        payload.WritePod(obj.light.spotAngleDeg);
+        payload.WritePod(obj.light.spotBlend);
+        payload.WritePod(obj.light.areaSize);
+        payload.WritePod(static_cast<uint8_t>(obj.light.castShadows ? 1 : 0));
+
+        // v4: PEGO + SoftBody + PhysicsJoint + Trigger + Audio
+        payload.WritePod(static_cast<uint8_t>(obj.pegoType));
+        payload.WritePod(static_cast<uint8_t>(obj.pegoPreset));
+        payload.WritePod(static_cast<uint8_t>(obj.collisionShape));
+        payload.WritePod(obj.material.gravityFactor);
+        payload.WritePod(obj.softBody.pressure);
+        payload.WritePod(obj.softBody.stiffness);
+        payload.WritePod(obj.softBody.damping);
+        payload.WritePod(obj.softBody.friction);
+        payload.WritePod(obj.softBody.vertexRadius);
+        payload.WritePod(obj.softBody.numIterations);
+        payload.WritePod(static_cast<uint8_t>(obj.softBody.fixTopEdge ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.physicsJoint.type));
+        payload.WritePod(obj.physicsJoint.connectedObjectId);
+        payload.WritePod(obj.physicsJoint.axisIndex);
+        payload.WriteVec3(obj.physicsJoint.anchorOffset);
+        payload.WritePod(static_cast<uint8_t>(obj.physicsJoint.useLimits ? 1 : 0));
+        payload.WritePod(obj.physicsJoint.limitMin);
+        payload.WritePod(obj.physicsJoint.limitMax);
+        payload.WritePod(static_cast<uint8_t>(obj.physicsJoint.motorMode));
+        payload.WritePod(obj.physicsJoint.motorTarget);
+        payload.WritePod(obj.physicsJoint.motorMaxForce);
+        payload.WritePod(static_cast<uint8_t>(obj.trigger.action));
+        payload.WritePod(obj.trigger.strength);
+        payload.WritePod(obj.trigger.targetAudioObjectId);
+        payload.WritePod(static_cast<uint8_t>(obj.audio.spatialMode));
+        payload.WriteString(obj.audio.fileName);
+        payload.WriteString(obj.audio.sourcePath);
+        payload.WritePod(obj.audio.audioAssetId);
+        payload.WritePod(obj.audio.volume);
+        payload.WritePod(obj.audio.minDistanceMeters);
+        payload.WritePod(obj.audio.maxDistanceMeters);
+        payload.WritePod(obj.audio.occlusionDamping);
+        payload.WritePod(static_cast<uint8_t>(obj.audio.loop ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.audio.playing ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.audio.playOnTriggerOnly ? 1 : 0));
+
+        // v6: Water Buoyancy + Interact Trigger + Character Asset Ref
+        payload.WritePod(obj.material.waterBuoyancyScale);
+        payload.WritePod(obj.water.buoyancy);
+        payload.WritePod(obj.water.linearDrag);
+        payload.WritePod(obj.water.angularDrag);
+        payload.WriteVec3(obj.water.fluidVelocity);
+        payload.WritePod(obj.trigger.targetObjectId);
+        payload.WritePod(static_cast<uint8_t>(obj.trigger.togglePlayOnInteract ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.trigger.triggeredByInteract ? 1 : 0));
+        payload.WritePod(obj.characterAssetId);
+
+        // v7: UV Adjust transform
+        payload.WritePod(obj.uvOffset);
+        payload.WritePod(obj.uvScale);
+        payload.WritePod(obj.uvRotationRad);
+
+        // v8: Entorno Grass + FEGO Fluid data
+        payload.WritePod(static_cast<uint8_t>(obj.grass.enabled ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.grass.objectCullingEnabled ? 1 : 0));
+        payload.WritePod(obj.grass.cullingMarginMeters);
+        payload.WriteVec3(obj.grass.measuredDimensionsMeters);
+        payload.WritePod(obj.grass.measuredSurfaceAreaSqM);
+        payload.WritePod(obj.grass.suggestedHeightMeters);
+        payload.WritePod(obj.grass.suggestedDensityPerSqM);
+        payload.WritePod(obj.grass.heightMeters);
+        payload.WritePod(obj.grass.bladeWidthMeters);
+        payload.WritePod(obj.grass.densityPerSqM);
+        payload.WritePod(obj.grass.windStrength);
+        payload.WritePod(obj.grass.windSpeed);
+        payload.WritePod(obj.grass.brushRadiusMeters);
+        payload.WriteVec3(obj.grass.baseColor);
+        payload.WriteVec3(obj.grass.tipColor);
+        payload.WritePod(obj.grass.boundsMinXY);
+        payload.WritePod(obj.grass.boundsMaxXY);
+        const uint32_t maskCount = static_cast<uint32_t>(obj.grass.paintMask.size());
+        payload.WritePod(maskCount);
+        if (maskCount > 0) {
+            payload.WriteBytes(obj.grass.paintMask.data(), maskCount * sizeof(float));
+        }
+
+        payload.WritePod(static_cast<uint8_t>(obj.fluid.role));
+        payload.WritePod(static_cast<uint8_t>(obj.fluid.preset));
+        payload.WritePod(obj.fluid.targetContainerId);
+        payload.WritePod(obj.fluid.sizeX);
+        payload.WritePod(obj.fluid.sizeY);
+        payload.WritePod(obj.fluid.maxDepth);
+        payload.WritePod(obj.fluid.ps2Resolution);
+        payload.WritePod(obj.fluid.timeScale);
+        payload.WritePod(obj.fluid.flowSpeed);
+        payload.WritePod(obj.fluid.damping);
+        payload.WritePod(obj.fluid.velocitySmooth);
+        payload.WritePod(obj.fluid.foamRate);
+        payload.WritePod(obj.fluid.foamDissolveSpeed);
+        payload.WritePod(obj.fluid.waveNoiseAmp);
+        payload.WritePod(static_cast<uint8_t>(obj.fluid.fillSides ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(obj.fluid.fillBottom ? 1 : 0));
+        payload.WriteVec3(obj.fluid.deepColor);
+        payload.WriteVec3(obj.fluid.shallowColor);
+        payload.WriteVec3(obj.fluid.foamColor);
+        payload.WritePod(obj.fluid.alpha);
+        payload.WritePod(obj.fluid.emissiveBoost);
+        payload.WritePod(static_cast<uint8_t>(obj.fluid.enableSplashes ? 1 : 0));
+        payload.WritePod(obj.fluid.splashRate);
+        payload.WritePod(obj.fluid.splashScale);
+        payload.WritePod(obj.fluid.splashVelocityScale);
+        payload.WritePod(obj.fluid.emitRateMetersPerSec);
+        payload.WriteVec3(obj.fluid.inflowVelocity);
+        payload.WritePod(obj.fluid.effectorStrength);
+    }
+
+    // v6/v7: Third-Person Camera + Camera Culling + Skinned Characters & ALS Animations
+    payload.WritePod(static_cast<uint8_t>(scene.thirdPersonCamera.enabled ? 1 : 0));
+    payload.WritePod(scene.thirdPersonCamera.distanceMeters);
+    payload.WritePod(scene.thirdPersonCamera.heightOffsetMeters);
+    payload.WritePod(scene.thirdPersonCamera.shoulderOffsetMeters);
+    payload.WritePod(scene.thirdPersonCamera.yaw);
+    payload.WritePod(scene.thirdPersonCamera.pitch);
+    payload.WritePod(scene.thirdPersonCamera.sensitivity);
+    payload.WritePod(scene.thirdPersonCamera.smoothSpeed);
+    payload.WritePod(scene.thirdPersonCamera.collisionRadiusMeters);
+    payload.WritePod(static_cast<uint8_t>(scene.thirdPersonCamera.cameraCullingEnabled ? 1 : 0));
+    payload.WritePod(scene.thirdPersonCamera.cullingMarginMeters);
+
+    payload.WritePod(static_cast<uint32_t>(scene.characterAssets.size()));
+    for (const auto& ca : scene.characterAssets) {
+        payload.WritePod(ca.id);
+        payload.WriteString(ca.name);
+        payload.WriteString(ca.sourcePath);
+        payload.WritePod(ca.heightMeters);
+        payload.WritePod(ca.radiusMeters);
+        payload.WriteVec3(ca.boundsMin);
+        payload.WriteVec3(ca.boundsMax);
+        payload.WritePod(ca.nextAnimId);
+        payload.WritePod(static_cast<uint8_t>(ca.characterPhysicsApplied ? 1 : 0));
+        payload.WritePod(ca.walkSpeed);
+        payload.WritePod(ca.runSpeed);
+        payload.WritePod(ca.crouchSpeed);
+        payload.WritePod(ca.swimSpeed);
+        payload.WritePod(ca.jumpSpeed);
+        payload.WritePod(ca.maxSlopeDeg);
+        payload.WritePod(ca.stepUpHeight);
+        payload.WritePod(static_cast<uint8_t>(ca.enableFootIK ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(ca.enableWallHandIK ? 1 : 0));
+        payload.WritePod(static_cast<uint32_t>(ca.bones.size()));
+        payload.WritePod(static_cast<uint32_t>(ca.bindVertices.size()));
+        payload.WritePod(static_cast<uint32_t>(ca.animations.size()));
+
+        for (const auto& sb : ca.bones) {
+            payload.WriteString(sb.name);
+            payload.WritePod(sb.parentIndex);
+            payload.WritePod(static_cast<uint8_t>(sb.region));
+            payload.WriteVec3(sb.restLocalPos);
+            payload.WriteQuat(glm::normalize(sb.restLocalRot));
+            payload.WriteMat4(sb.invBindMatrix);
+        }
+        if (!ca.bindVertices.empty()) {
+            payload.WriteBytes(ca.bindVertices.data(), ca.bindVertices.size() * sizeof(SkinnedVertex));
+        }
+        for (const auto& clip : ca.animations) {
+            payload.WritePod(clip.id);
+            payload.WriteString(clip.name);
+            payload.WriteString(clip.sourcePath);
+            payload.WritePod(static_cast<uint8_t>(clip.role));
+            payload.WritePod(static_cast<uint8_t>(clip.binding.kind));
+            payload.WritePod(clip.binding.primaryKey);
+            payload.WritePod(clip.binding.modifierMask);
+            payload.WriteString(clip.binding.displayLabel);
+            payload.WritePod(clip.fps);
+            payload.WritePod(clip.frameCount);
+            payload.WritePod(clip.boneCount);
+            payload.WritePod(static_cast<uint8_t>(clip.loop ? 1 : 0));
+            payload.WritePod(static_cast<uint8_t>(clip.upperBodyOnly ? 1 : 0));
+            payload.WritePod(static_cast<uint8_t>(clip.hasHoldPoint ? 1 : 0));
+            payload.WritePod(clip.holdFrame);
+            payload.WritePod(clip.releaseEndFrame);
+            payload.WritePod(clip.speedScale);
+            payload.WritePod(static_cast<uint32_t>(clip.samples.size()));
+            for (const auto& sp : clip.samples) {
+                payload.WriteVec3(sp.localPos);
+                payload.WriteQuat(glm::normalize(sp.localRot));
+                payload.WritePod(static_cast<uint8_t>(sp.hasTrack ? 1 : 0));
+            }
+        }
+    }
+
+    // v8: Scene Rain (Entorno) + FEGO global simulation flag
+    payload.WritePod(static_cast<uint8_t>(scene.rain.enabled ? 1 : 0));
+    payload.WritePod(scene.rain.intensity);
+    payload.WritePod(scene.rain.fallSpeed);
+    payload.WritePod(scene.rain.windXY);
+    payload.WritePod(scene.rain.streakLengthMeters);
+    payload.WritePod(scene.rain.splashIntensity);
+    payload.WritePod(scene.rain.fogInfluence);
+    payload.WritePod(scene.rain.wetnessGloss);
+    payload.WritePod(scene.rain.alpha);
+    payload.WriteVec3(scene.rain.color);
+    payload.WritePod(static_cast<uint8_t>(scene.fegoSimulationActive ? 1 : 0));
+
+    const auto& bytes = payload.Data();
+    OgeFileHeader header{};
+    std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
+    std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
+    header.formatVersion = kFormatVersionV8;
+    header.unitSystem = metric::kMetricUnitSystemId;
+    header.metersPerUnit = metric::kMetersPerUnit;
+    header.gravityZ = scene.pegoGlobal.gravityZ;
+    header.objectCount = static_cast<uint32_t>(scene.objects.size());
+    header.payloadCrc32 = ComputeCrc32(bytes.data(), bytes.size());
+
+    outBytes.resize(sizeof(header) + bytes.size());
+    std::memcpy(outBytes.data(), &header, sizeof(header));
+    if (!bytes.empty()) {
+        std::memcpy(outBytes.data() + sizeof(header), bytes.data(), bytes.size());
+    }
+    return true;
+}
+
+bool DeserializeSceneFromBytes(
+    const uint8_t* data,
+    size_t size,
+    const std::string& sourceLabel,
+    Scene& outScene,
+    std::string* outError
+) {
+    if (!data || size < sizeof(OgeFileHeader)) {
+        SetError(outError, "Archivo invalido: no corresponde al formato exclusivo de OGE.");
+        return false;
+    }
+
+    OgeFileHeader header{};
+    std::memcpy(&header, data, sizeof(header));
+
+    if (std::memcmp(header.magic, kOgeMagic.data(), kOgeMagic.size()) != 0 ||
+        std::memcmp(header.signature, kOgeSignature.data(), kOgeSignature.size()) != 0) {
+        SetError(outError, "Firma invalida: este archivo no pertenece a Otro Game Engine (.oge).");
+        return false;
+    }
+
+    if (header.formatVersion != kFormatVersionV1 &&
+        header.formatVersion != kFormatVersionV2 &&
+        header.formatVersion != kFormatVersionV3 &&
+        header.formatVersion != kFormatVersionV4 &&
+        header.formatVersion != kFormatVersionV6 &&
+        header.formatVersion != kFormatVersionV7 &&
+        header.formatVersion != kFormatVersionV8) {
+        SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
+        return false;
+    }
+
+    if (header.unitSystem != metric::kMetricUnitSystemId || header.metersPerUnit <= 0.0f) {
+        SetError(outError, "Sistema de medidas incompatible: OGE requiere sistema metrico.");
+        return false;
+    }
+
+    if (header.objectCount > kMaxObjectsInScene) {
+        SetError(outError, "El archivo .oge excede el limite de objetos soportado.");
+        return false;
+    }
+
+    const size_t payloadSize = size - sizeof(OgeFileHeader);
+    const uint8_t* payloadPtr = data + sizeof(OgeFileHeader);
+    const uint32_t actualCrc = ComputeCrc32(payloadPtr, payloadSize);
+    if (actualCrc != header.payloadCrc32) {
+        SetError(outError, "Verificacion de integridad fallida: el archivo .oge esta corrupto o modificado.");
+        return false;
+    }
+
+    BinaryReader reader(payloadPtr, payloadSize);
+    Scene parsed;
+    parsed.sourcePath = sourceLabel;
+
+    if (!reader.ReadString(parsed.name) ||
+        !reader.ReadVec3(parsed.cameraTarget) ||
+        !reader.ReadPod(parsed.cameraDistance) ||
+        !reader.ReadPod(parsed.cameraYaw) ||
+        !reader.ReadPod(parsed.cameraPitch)) {
+        SetError(outError, "Metadatos de escena .oge invalidos.");
+        return false;
+    }
+
+    const bool ok = (header.formatVersion == kFormatVersionV1)
+        ? ParseV1Payload(reader, header.objectCount, parsed, outError)
+        : ParseV2OrV3Payload(reader, header.objectCount, header.formatVersion, parsed, outError);
+
+    if (!ok) {
+        return false;
+    }
+
+    if (!reader.AtEnd()) {
+        SetError(outError, "Datos inesperados al final del archivo .oge.");
+        return false;
+    }
+
+    outScene = std::move(parsed);
+    return true;
+}
+
+bool WriteOgeEnvelopeFile(
+    const std::string& filePath,
+    uint32_t formatVersion,
+    float gravityZ,
+    uint32_t objectCount,
+    const std::vector<uint8_t>& payload,
+    std::string* outError
+) {
+    const std::filesystem::path path = PathFromUtf8(filePath);
+    if (!HasOgeExtension(path)) {
+        SetError(outError, "El archivo debe tener extension .oge.");
+        return false;
+    }
+
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+
+    OgeFileHeader header{};
+    std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
+    std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
+    header.formatVersion = formatVersion;
+    header.unitSystem = metric::kMetricUnitSystemId;
+    header.metersPerUnit = metric::kMetersPerUnit;
+    header.gravityZ = gravityZ;
+    header.objectCount = objectCount;
+    header.payloadCrc32 = ComputeCrc32(payload.data(), payload.size());
+
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+        SetError(outError, "No se pudo crear el archivo .oge.");
+        return false;
+    }
+
+    file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    if (!payload.empty()) {
+        file.write(reinterpret_cast<const char*>(payload.data()), static_cast<std::streamsize>(payload.size()));
+    }
+    if (!file.good()) {
+        SetError(outError, "Error al escribir el archivo .oge.");
+        return false;
+    }
+    return true;
+}
+
+bool ReadOgeEnvelopeFile(
+    const std::string& filePath,
+    uint32_t& outFormatVersion,
+    std::vector<uint8_t>& outPayload,
+    std::string* outError
+) {
+    const std::filesystem::path path = PathFromUtf8(filePath);
+    if (!HasOgeExtension(path)) {
+        SetError(outError, "Formato incompatible: OGE solo abre archivos exclusivos .oge.");
+        return false;
+    }
+
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        SetError(outError, "No se pudo abrir el archivo .oge seleccionado.");
+        return false;
+    }
+
+    const std::streampos fileSizePos = file.tellg();
+    if (fileSizePos < static_cast<std::streampos>(sizeof(OgeFileHeader))) {
+        SetError(outError, "Archivo invalido: no corresponde al formato exclusivo de OGE.");
+        return false;
+    }
+    const size_t totalSize = static_cast<size_t>(fileSizePos);
+    file.seekg(0, std::ios::beg);
+
+    OgeFileHeader header{};
+    if (!file.read(reinterpret_cast<char*>(&header), sizeof(header))) {
+        SetError(outError, "No se pudo leer la cabecera del archivo .oge.");
+        return false;
+    }
+
+    if (std::memcmp(header.magic, kOgeMagic.data(), kOgeMagic.size()) != 0 ||
+        std::memcmp(header.signature, kOgeSignature.data(), kOgeSignature.size()) != 0) {
+        SetError(outError, "Firma invalida: este archivo no pertenece a Otro Game Engine (.oge).");
+        return false;
+    }
+
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV8) {
+        SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
+        return false;
+    }
+
+    if (header.unitSystem != metric::kMetricUnitSystemId || header.metersPerUnit <= 0.0f) {
+        SetError(outError, "Sistema de medidas incompatible: OGE requiere sistema metrico.");
+        return false;
+    }
+
+    if (header.objectCount > kMaxObjectsInScene) {
+        SetError(outError, "El archivo .oge excede el limite de objetos soportado.");
+        return false;
+    }
+
+    const size_t payloadSize = totalSize - sizeof(OgeFileHeader);
+    outPayload.resize(payloadSize);
+    if (payloadSize > 0 && !file.read(reinterpret_cast<char*>(outPayload.data()), static_cast<std::streamsize>(payloadSize))) {
+        SetError(outError, "Archivo .oge truncado o danado.");
+        return false;
+    }
+
+    if (ComputeCrc32(outPayload.data(), outPayload.size()) != header.payloadCrc32) {
+        SetError(outError, "Verificacion de integridad fallida: el archivo .oge esta corrupto o modificado.");
+        return false;
+    }
+
+    outFormatVersion = header.formatVersion;
+    return true;
+}
+
+bool SaveOgeScene(const std::string& filePath, const Scene& scene, std::string* outError) {
+    const std::filesystem::path path = PathFromUtf8(filePath);
+    if (!HasOgeExtension(path)) {
+        SetError(outError, "El archivo debe tener extension .oge.");
+        return false;
+    }
+
+    std::vector<uint8_t> bytes;
+    if (!SerializeSceneToBytes(scene, bytes, outError)) {
+        return false;
+    }
+
+    if (path.has_parent_path()) {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+    }
+
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    if (!file.is_open()) {
+        SetError(outError, "No se pudo crear el archivo .oge.");
+        return false;
+    }
+
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file.good()) {
+        SetError(outError, "Error al escribir el archivo .oge.");
+        return false;
+    }
+    return true;
+}
+
+bool LoadOgeScene(const std::string& filePath, Scene& outScene, std::string* outError) {
+    uint32_t version = 0;
+    std::vector<uint8_t> payload;
+    if (!ReadOgeEnvelopeFile(filePath, version, payload, outError)) {
+        return false;
+    }
+
+    if (version == kFormatVersionV5) {
+        // V5 payload starts with GameBundle PackHeader (24 bytes) + titleLen + title + sceneBlobLen + sceneBlob
+        constexpr size_t kPackHeaderSize = 24;
+        if (payload.size() <= kPackHeaderSize + 8) {
+            SetError(outError, "Proyecto .oge v5 invalido.");
+            return false;
+        }
+        BinaryReader br(payload.data() + kPackHeaderSize, payload.size() - kPackHeaderSize);
+        std::string title;
+        uint32_t sceneBlobLen = 0;
+        if (!br.ReadString(title) || !br.ReadPod(sceneBlobLen) || sceneBlobLen == 0) {
+            SetError(outError, "Escena embebida invalida en proyecto .oge v5.");
+            return false;
+        }
+        std::vector<uint8_t> sceneBytes(sceneBlobLen);
+        if (!br.ReadBytes(sceneBytes.data(), sceneBlobLen)) {
+            SetError(outError, "Escena truncada en proyecto .oge v5.");
+            return false;
+        }
+        return DeserializeSceneFromBytes(sceneBytes.data(), sceneBytes.size(), filePath, outScene, outError);
+    }
+
+    const std::filesystem::path path = PathFromUtf8(filePath);
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        SetError(outError, "No se pudo abrir el archivo .oge seleccionado.");
+        return false;
+    }
+    const size_t totalSize = static_cast<size_t>(file.tellg());
+    file.seekg(0, std::ios::beg);
+    std::vector<uint8_t> fileBytes(totalSize);
+    if (!file.read(reinterpret_cast<char*>(fileBytes.data()), static_cast<std::streamsize>(totalSize))) {
+        SetError(outError, "Archivo .oge truncado o danado.");
+        return false;
+    }
+    return DeserializeSceneFromBytes(fileBytes.data(), fileBytes.size(), filePath, outScene, outError);
+}
+
+} // namespace oge
