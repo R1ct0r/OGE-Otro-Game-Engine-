@@ -368,11 +368,14 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
     std::vector<glm::mat4> localBases(scene.objects.size(), glm::mat4(1.0f));
     for (size_t i = 0; i < scene.objects.size(); ++i) {
         auto& obj = scene.objects[i];
-        obj.evaluatedFrame = frame;
+        const float objFrame = (obj.triggerAnim.state != TriggerAnimState::IdleUncontrolled)
+            ? obj.triggerAnim.currentAnimFrame
+            : frame;
+        obj.evaluatedFrame = objFrame;
 
-        // Skip physics-only objects without animation/drivers/constraints/parents
+        // Skip physics-only (or live Character / NPC) objects without animation/drivers/constraints/parents
         const bool isAnimControlled =
-            !obj.physicsEnabled ||
+            (obj.shape != ShapeType::Character && obj.shape != ShapeType::Npc && !obj.physicsEnabled) ||
             !obj.animationChannels.empty() ||
             !obj.drivers.empty() ||
             !obj.constraints.empty() ||
@@ -423,12 +426,12 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
         };
 
         for (const auto& ch : obj.animationChannels) {
-            applyProp(ch.property, ch.arrayIndex, EvaluateAnimationChannel(ch, frame));
+            applyProp(ch.property, ch.arrayIndex, EvaluateAnimationChannel(ch, objFrame));
         }
 
         for (const auto& drv : obj.drivers) {
             bool valid = false;
-            const float val = EvaluateDriverExpression(drv.expression, frame, &valid);
+            const float val = EvaluateDriverExpression(drv.expression, objFrame, &valid);
             if (valid) {
                 applyProp(drv.property, drv.arrayIndex, val);
             }
@@ -616,7 +619,7 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
     for (size_t i = 0; i < scene.objects.size(); ++i) {
         auto& obj = scene.objects[i];
         const bool isAnimControlled =
-            !obj.physicsEnabled ||
+            (obj.shape != ShapeType::Character && obj.shape != ShapeType::Npc && !obj.physicsEnabled) ||
             !obj.animationChannels.empty() ||
             !obj.drivers.empty() ||
             !obj.constraints.empty() ||
@@ -629,6 +632,181 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
 
 glm::vec3 QuaternionToEulerXYZ(const glm::quat& q) {
     return Mat3ToEulerXYZ(glm::mat3_cast(glm::normalize(q)));
+}
+
+void BuildObjectLocalTriangles(const Scene& scene, const SceneObject& obj, std::vector<MeshVertex>& outTris) {
+    outTris.clear();
+    auto pushTri = [&](const glm::vec3& p0, const glm::vec3& n0,
+                       const glm::vec3& p1, const glm::vec3& n1,
+                       const glm::vec3& p2, const glm::vec3& n2) {
+        outTris.push_back({p0, n0});
+        outTris.push_back({p1, n1});
+        outTris.push_back({p2, n2});
+    };
+    constexpr float kPi = 3.14159265359f;
+    constexpr float kTwoPi = 6.28318530718f;
+
+    switch (obj.shape) {
+    case ShapeType::Mesh: {
+        uint32_t assetId = obj.meshAssetId;
+        if (const MeshFrame* mf = obj.FindMeshFrame(obj.evaluatedFrame)) {
+            assetId = mf->meshAssetId;
+        }
+        if (const MeshAsset* asset = scene.FindMeshAsset(assetId)) {
+            outTris = asset->vertices;
+        }
+        break;
+    }
+    case ShapeType::Box: {
+        const float hx = obj.halfExtents.x;
+        const float hy = obj.halfExtents.y;
+        const float hz = obj.halfExtents.z;
+        const MeshVertex verts[36] = {
+            {{-hx,-hy, hz}, {0,0,1}}, {{ hx,-hy, hz}, {0,0,1}}, {{ hx, hy, hz}, {0,0,1}},
+            {{-hx,-hy, hz}, {0,0,1}}, {{ hx, hy, hz}, {0,0,1}}, {{-hx, hy, hz}, {0,0,1}},
+            {{-hx, hy,-hz}, {0,0,-1}},{{ hx, hy,-hz}, {0,0,-1}},{{ hx,-hy,-hz}, {0,0,-1}},
+            {{-hx, hy,-hz}, {0,0,-1}},{{ hx,-hy,-hz}, {0,0,-1}},{{-hx,-hy,-hz}, {0,0,-1}},
+            {{ hx,-hy,-hz}, {1,0,0}}, {{ hx, hy,-hz}, {1,0,0}}, {{ hx, hy, hz}, {1,0,0}},
+            {{ hx,-hy,-hz}, {1,0,0}}, {{ hx, hy, hz}, {1,0,0}}, {{ hx,-hy, hz}, {1,0,0}},
+            {{-hx, hy,-hz}, {-1,0,0}},{{-hx,-hy,-hz}, {-1,0,0}},{{-hx,-hy, hz}, {-1,0,0}},
+            {{-hx, hy,-hz}, {-1,0,0}},{{-hx,-hy, hz}, {-1,0,0}},{{-hx, hy, hz}, {-1,0,0}},
+            {{ hx, hy,-hz}, {0,1,0}}, {{-hx, hy,-hz}, {0,1,0}}, {{-hx, hy, hz}, {0,1,0}},
+            {{ hx, hy,-hz}, {0,1,0}}, {{-hx, hy, hz}, {0,1,0}}, {{ hx, hy, hz}, {0,1,0}},
+            {{-hx,-hy,-hz}, {0,-1,0}},{{ hx,-hy,-hz}, {0,-1,0}},{{ hx,-hy, hz}, {0,-1,0}},
+            {{-hx,-hy,-hz}, {0,-1,0}},{{ hx,-hy, hz}, {0,-1,0}},{{-hx,-hy, hz}, {0,-1,0}},
+        };
+        outTris.assign(verts, verts + 36);
+        break;
+    }
+    case ShapeType::Sphere: {
+        constexpr int kSlices = 28, kStacks = 16;
+        const float r = obj.halfExtents.x;
+        for (int i = 0; i < kStacks; ++i) {
+            const float phi0 = -kPi * 0.5f + kPi * static_cast<float>(i) / kStacks;
+            const float phi1 = -kPi * 0.5f + kPi * static_cast<float>(i + 1) / kStacks;
+            for (int j = 0; j < kSlices; ++j) {
+                const float theta0 = kTwoPi * static_cast<float>(j) / kSlices;
+                const float theta1 = kTwoPi * static_cast<float>(j + 1) / kSlices;
+                auto pt = [](float phi, float theta) {
+                    const float cp = std::cos(phi);
+                    return glm::vec3(cp * std::cos(theta), cp * std::sin(theta), std::sin(phi));
+                };
+                const glm::vec3 n00 = pt(phi0, theta0), n10 = pt(phi0, theta1);
+                const glm::vec3 n11 = pt(phi1, theta1), n01 = pt(phi1, theta0);
+                pushTri(n00 * r, n00, n10 * r, n10, n11 * r, n11);
+                pushTri(n00 * r, n00, n11 * r, n11, n01 * r, n01);
+            }
+        }
+        break;
+    }
+    case ShapeType::Cylinder: {
+        constexpr int kSlices = 28;
+        const float r = obj.halfExtents.x;
+        const float hh = obj.halfExtents.z;
+        for (int j = 0; j < kSlices; ++j) {
+            const float a0 = kTwoPi * static_cast<float>(j) / kSlices;
+            const float a1 = kTwoPi * static_cast<float>(j + 1) / kSlices;
+            const glm::vec3 n0(std::cos(a0), std::sin(a0), 0.0f);
+            const glm::vec3 n1(std::cos(a1), std::sin(a1), 0.0f);
+            const glm::vec3 b0(n0.x * r, n0.y * r, -hh), b1(n1.x * r, n1.y * r, -hh);
+            const glm::vec3 t0(n0.x * r, n0.y * r,  hh), t1(n1.x * r, n1.y * r,  hh);
+            pushTri(b0, n0, b1, n1, t1, n1);
+            pushTri(b0, n0, t1, n1, t0, n0);
+            pushTri({0,0,hh}, {0,0,1}, t0, {0,0,1}, t1, {0,0,1});
+            pushTri({0,0,-hh}, {0,0,-1}, b1, {0,0,-1}, b0, {0,0,-1});
+        }
+        break;
+    }
+    case ShapeType::Capsule: {
+        constexpr int kSlices = 28, kStacks = 8;
+        const float r = obj.halfExtents.x;
+        const float hh = obj.halfExtents.z;
+        for (int j = 0; j < kSlices; ++j) {
+            const float a0 = kTwoPi * static_cast<float>(j) / kSlices;
+            const float a1 = kTwoPi * static_cast<float>(j + 1) / kSlices;
+            const glm::vec3 n0(std::cos(a0), std::sin(a0), 0.0f);
+            const glm::vec3 n1(std::cos(a1), std::sin(a1), 0.0f);
+            const glm::vec3 b0(n0.x * r, n0.y * r, -hh), b1(n1.x * r, n1.y * r, -hh);
+            const glm::vec3 t0(n0.x * r, n0.y * r,  hh), t1(n1.x * r, n1.y * r,  hh);
+            pushTri(b0, n0, b1, n1, t1, n1);
+            pushTri(b0, n0, t1, n1, t0, n0);
+        }
+        for (int i = 0; i < kStacks; ++i) {
+            const float phi0 = (kPi * 0.5f) * static_cast<float>(i) / kStacks;
+            const float phi1 = (kPi * 0.5f) * static_cast<float>(i + 1) / kStacks;
+            for (int j = 0; j < kSlices; ++j) {
+                const float theta0 = kTwoPi * static_cast<float>(j) / kSlices;
+                const float theta1 = kTwoPi * static_cast<float>(j + 1) / kSlices;
+                auto pt = [](float phi, float theta) {
+                    const float cp = std::cos(phi);
+                    return glm::vec3(cp * std::cos(theta), cp * std::sin(theta), std::sin(phi));
+                };
+                const glm::vec3 n00 = pt(phi0, theta0), n10 = pt(phi0, theta1);
+                const glm::vec3 n11 = pt(phi1, theta1), n01 = pt(phi1, theta0);
+                const glm::vec3 off(0.0f, 0.0f, hh);
+                pushTri(n00 * r + off, n00, n10 * r + off, n10, n11 * r + off, n11);
+                pushTri(n00 * r + off, n00, n11 * r + off, n11, n01 * r + off, n01);
+            }
+        }
+        for (int i = 0; i < kStacks; ++i) {
+            const float phi0 = (kPi * 0.5f) * static_cast<float>(i) / kStacks;
+            const float phi1 = (kPi * 0.5f) * static_cast<float>(i + 1) / kStacks;
+            for (int j = 0; j < kSlices; ++j) {
+                const float theta0 = kTwoPi * static_cast<float>(j) / kSlices;
+                const float theta1 = kTwoPi * static_cast<float>(j + 1) / kSlices;
+                auto ptBot = [](float phi, float theta) {
+                    const float cp = std::cos(phi);
+                    return glm::vec3(cp * std::cos(theta), -cp * std::sin(theta), -std::sin(phi));
+                };
+                const glm::vec3 n00 = ptBot(phi0, theta0), n10 = ptBot(phi0, theta1);
+                const glm::vec3 n11 = ptBot(phi1, theta1), n01 = ptBot(phi1, theta0);
+                const glm::vec3 off(0.0f, 0.0f, -hh);
+                pushTri(n00 * r + off, n00, n10 * r + off, n10, n11 * r + off, n11);
+                pushTri(n00 * r + off, n00, n11 * r + off, n11, n01 * r + off, n01);
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+size_t FindCoplanarQuadPartnerTriangle(const std::vector<MeshVertex>& tris, size_t triIdx) {
+    const size_t triCount = tris.size() / 3;
+    if (triIdx >= triCount) return SIZE_MAX;
+
+    auto triNormal = [&](size_t t) {
+        const glm::vec3& a = tris[t * 3 + 0].position;
+        const glm::vec3& b = tris[t * 3 + 1].position;
+        const glm::vec3& c = tris[t * 3 + 2].position;
+        const glm::vec3 cr = glm::cross(b - a, c - a);
+        const float len = glm::length(cr);
+        return (len > 1e-6f) ? (cr / len) : glm::vec3(0.0f, 0.0f, 1.0f);
+    };
+
+    const glm::vec3 nA = triNormal(triIdx);
+    const glm::vec3* va = &tris[triIdx * 3 + 0].position;
+    for (size_t cand = 0; cand < triCount; ++cand) {
+        if (cand == triIdx) continue;
+        if (glm::dot(nA, triNormal(cand)) < 0.996f) continue;
+
+        int shared = 0;
+        for (int i = 0; i < 3; ++i) {
+            const glm::vec3& p = tris[triIdx * 3 + i].position;
+            for (int j = 0; j < 3; ++j) {
+                if (glm::length(p - tris[cand * 3 + j].position) < 1e-3f) {
+                    ++shared;
+                    break;
+                }
+            }
+        }
+        (void)va;
+        if (shared >= 2) {
+            return cand;
+        }
+    }
+    return SIZE_MAX;
 }
 
 } // namespace oge

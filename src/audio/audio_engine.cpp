@@ -29,6 +29,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -304,19 +306,100 @@ uint32_t AudioEngine::InsertPackedAsset(AudioAsset asset) {
 void AudioEngine::TriggerObjectPlayback(uint32_t objectId) {
     if (!impl_) return;
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    auto it = impl_->voices.find(objectId);
-    if (it != impl_->voices.end()) {
-        it->second.playing = true;
-        it->second.cursorFrame = 0.0;
+    VoiceState& v = impl_->voices[objectId];
+    v.objectId = objectId;
+    v.playing = true;
+    v.cursorFrame = 0.0;
+}
+
+void AudioEngine::TriggerByTriggerBox(Scene& scene, uint32_t triggerObjectId, uint32_t legacyTargetAudioId) {
+    if (!impl_) return;
+    for (auto& obj : scene.objects) {
+        if (obj.shape != ShapeType::Audio) continue;
+        const bool linkedDirect = (triggerObjectId != 0 && obj.audio.linkedTriggerId == triggerObjectId);
+        const bool linkedLegacy = (obj.audio.linkedTriggerId == 0 && legacyTargetAudioId != 0 && obj.id == legacyTargetAudioId);
+        if (!linkedDirect && !linkedLegacy) continue;
+
+        // Ambient / independent audio (!playOnTriggerOnly) must NEVER be restarted by a Trigger Volume!
+        if (!obj.audio.playOnTriggerOnly) continue;
+
+        if (obj.audio.playOncePerTrigger && obj.audio.hasTriggeredOnce) continue;
+
+        obj.audio.hasTriggeredOnce = true;
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        VoiceState& v = impl_->voices[obj.id];
+        v.objectId = obj.id;
+        v.audioAssetId = obj.audio.audioAssetId;
+        v.mode = obj.audio.spatialMode;
+        v.loop = obj.audio.loop;
+        v.playing = true;
+        v.cursorFrame = 0.0;
     }
+}
+
+void AudioEngine::StopByTriggerBox(Scene& scene, uint32_t triggerObjectId) {
+    if (!impl_ || triggerObjectId == 0) return;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (auto& obj : scene.objects) {
+        if (obj.shape != ShapeType::Audio || !obj.audio.playOnTriggerOnly) continue;
+        if (obj.audio.linkedTriggerId != triggerObjectId) continue;
+        obj.audio.hasTriggeredOnce = false;
+        auto it = impl_->voices.find(obj.id);
+        if (it != impl_->voices.end()) {
+            it->second.playing = false;
+            it->second.cursorFrame = 0.0;
+        }
+    }
+}
+
+void AudioEngine::ResetPlaySessionAudio(Scene& scene) {
+    if (!impl_) return;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    for (auto& obj : scene.objects) {
+        if (obj.shape != ShapeType::Audio) continue;
+        obj.audio.hasTriggeredOnce = false;
+        if (obj.audio.playOnTriggerOnly) {
+            auto it = impl_->voices.find(obj.id);
+            if (it != impl_->voices.end()) {
+                it->second.playing = false;
+                it->second.cursorFrame = 0.0;
+            }
+        }
+    }
+}
+
+double AudioEngine::GetVoiceCursorFrame(uint32_t objectId, bool* outPlaying) const {
+    if (!impl_) {
+        if (outPlaying) *outPlaying = false;
+        return 0.0;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->voices.find(objectId);
+    if (it == impl_->voices.end()) {
+        if (outPlaying) *outPlaying = false;
+        return 0.0;
+    }
+    if (outPlaying) *outPlaying = it->second.playing;
+    return it->second.cursorFrame;
 }
 
 void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
     if (!impl_) return;
 
-    const glm::vec3 listenerPos = listenerCamera.Position();
-    const glm::vec3 forward = glm::normalize(listenerCamera.Target() - listenerPos);
-    const glm::vec3 right = glm::normalize(glm::cross(forward, Camera::WorldUp));
+    glm::vec3 listenerPos = listenerCamera.Position();
+    if (scene.thirdPersonCamera.enabled && scene.thirdPersonCamera.initialized) {
+        for (const auto& chObj : scene.objects) {
+            if (chObj.shape == ShapeType::Character && chObj.characterAssetId != 0) {
+                const float earHeight = std::clamp(2.0f * chObj.halfExtents.z * std::abs(chObj.scale.z) * 0.84f, 1.15f, 1.85f);
+                listenerPos = chObj.position + glm::vec3(0.0f, 0.0f, earHeight);
+                break;
+            }
+        }
+    }
+    const glm::vec3 camDir = listenerCamera.Target() - listenerCamera.Position();
+    const glm::vec3 forward = (glm::length(camDir) > 1e-4f) ? glm::normalize(camDir) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 camCross = glm::cross(forward, Camera::WorldUp);
+    const glm::vec3 right = (glm::length(camCross) > 1e-4f) ? glm::normalize(camCross) : glm::vec3(1.0f, 0.0f, 0.0f);
 
     std::unordered_map<uint32_t, bool> activeAudioIds;
     const float smoothT = std::clamp(dt * 12.0f, 0.0f, 1.0f);
@@ -337,7 +420,9 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
                 voicePlaying = vit->second.playing;
             }
         }
-        const bool shouldEmit = obj.audio.playOnTriggerOnly ? voicePlaying : obj.audio.playing;
+        const bool shouldEmit = obj.audio.playOnTriggerOnly
+            ? (obj.audio.hasTriggeredOnce && voicePlaying)
+            : obj.audio.playing;
 
         if (shouldEmit) {
             if (obj.audio.spatialMode == AudioSpatialMode::General) {
@@ -416,8 +501,13 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         auto [vit, inserted] = impl_->voices.try_emplace(obj.id);
         VoiceState& v = vit->second;
-        if (inserted && obj.audio.playOnTriggerOnly) {
-            v.playing = false;
+        if (obj.audio.playOnTriggerOnly) {
+            if (inserted || !obj.audio.hasTriggeredOnce) {
+                v.playing = false;
+                v.cursorFrame = 0.0;
+            }
+        } else {
+            v.playing = obj.audio.playing;
         }
         const bool assetChanged = (v.audioAssetId != obj.audio.audioAssetId);
         v.objectId = obj.id;
@@ -426,9 +516,6 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         v.loop = obj.audio.loop;
         if (assetChanged) {
             v.cursorFrame = 0.0;
-        }
-        if (!obj.audio.playOnTriggerOnly) {
-            v.playing = obj.audio.playing;
         }
         v.gainL += (targetGainL - v.gainL) * smoothT;
         v.gainR += (targetGainR - v.gainR) * smoothT;
@@ -443,6 +530,171 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
             ++it;
         }
     }
+}
+
+AcousticSceneAnalysis EvaluateSceneAcousticsForLocalizedSound(
+    const Scene& scene,
+    SceneObject& audioObj,
+    uint32_t ignoreOwnerObjId
+) {
+    AcousticSceneAnalysis res;
+    audioObj.audio.spatialMode = AudioSpatialMode::Localized;
+    audioObj.audio.loop = true;
+
+    // 1. Estimate radiating visual screen/source physical scale
+    float sourceRadius = 1.0f;
+    if (ignoreOwnerObjId != 0) {
+        if (const SceneObject* owner = scene.FindById(ignoreOwnerObjId)) {
+            sourceRadius = std::clamp(glm::length(owner->halfExtents * owner->scale), 0.35f, 12.0f);
+        }
+    }
+
+    // 2. Cast 14 spherical rays (6 axis + 8 corner directions) to measure enclosure & room size
+    static const glm::vec3 kProbeDirs[14] = {
+        { 1.0f,  0.0f,  0.0f}, {-1.0f,  0.0f,  0.0f},
+        { 0.0f,  1.0f,  0.0f}, { 0.0f, -1.0f,  0.0f},
+        { 0.0f,  0.0f,  1.0f}, { 0.0f,  0.0f, -1.0f},
+        { 0.577f,  0.577f,  0.577f}, {-0.577f,  0.577f,  0.577f},
+        { 0.577f, -0.577f,  0.577f}, {-0.577f, -0.577f,  0.577f},
+        { 0.577f,  0.577f, -0.577f}, {-0.577f,  0.577f, -0.577f},
+        { 0.577f, -0.577f, -0.577f}, {-0.577f, -0.577f, -0.577f}
+    };
+
+    int enclosedRays = 0;
+    std::vector<float> hitDistances;
+    hitDistances.reserve(14);
+    for (const glm::vec3& rawDir : kProbeDirs) {
+        const glm::vec3 dir = glm::normalize(rawDir);
+        float closest = 60.0f;
+        bool anyHit = false;
+        for (const auto& blocker : scene.objects) {
+            if (blocker.id == audioObj.id || blocker.id == ignoreOwnerObjId || !IsOccluderObject(blocker)) continue;
+            float hitD = 0.0f;
+            if (IntersectRaySceneObject(audioObj.position, dir, scene, blocker, hitD)) {
+                if (hitD > 0.15f && hitD < closest) {
+                    closest = hitD;
+                    anyHit = true;
+                }
+            }
+        }
+        if (anyHit) {
+            hitDistances.push_back(closest);
+            if (closest <= 14.0f) {
+                ++enclosedRays;
+            }
+        }
+    }
+
+    res.enclosureRatio = static_cast<float>(enclosedRays) / 14.0f;
+    if (!hitDistances.empty()) {
+        std::sort(hitDistances.begin(), hitDistances.end());
+        res.medianWallDistanceMeters = hitDistances[hitDistances.size() / 2];
+    } else {
+        res.medianWallDistanceMeters = 45.0f;
+    }
+
+    // 3. Measure obstacles between sound source and Character/Camera listener reference
+    glm::vec3 refListener = scene.cameraTarget;
+    for (const auto& ch : scene.objects) {
+        if (ch.shape == ShapeType::Character) {
+            refListener = ch.position + glm::vec3(0.0f, 0.0f, 1.4f);
+            break;
+        }
+    }
+    const glm::vec3 toRef = refListener - audioObj.position;
+    const float distToRef = glm::length(toRef);
+    if (distToRef > 0.25f) {
+        const glm::vec3 rDir = toRef / distToRef;
+        for (const auto& blocker : scene.objects) {
+            if (blocker.id == audioObj.id || blocker.id == ignoreOwnerObjId || !IsOccluderObject(blocker)) continue;
+            float hitD = 0.0f;
+            if (IntersectRaySceneObject(audioObj.position, rDir, scene, blocker, hitD)) {
+                if (hitD > 0.1f && hitD < distToRef - 0.15f) {
+                    ++res.obstacleHitsTowardListener;
+                }
+            }
+        }
+    }
+
+    // 4. Count neighboring audio sources within 12m to balance mix headroom
+    for (const auto& other : scene.objects) {
+        if (other.id == audioObj.id || other.shape != ShapeType::Audio) continue;
+        if (glm::length(other.position - audioObj.position) < 12.0f) {
+            ++res.nearbyLocalizedSources;
+        }
+    }
+
+    // 5. Apply acoustic calibration derived from measured environment
+    if (res.enclosureRatio >= 0.50f) {
+        res.environmentClass = "Interior";
+        audioObj.audio.minDistanceMeters = std::clamp(sourceRadius * 1.15f, 1.1f, 4.0f);
+        audioObj.audio.maxDistanceMeters = std::clamp(res.medianWallDistanceMeters * 1.45f, 8.0f, 26.0f);
+        audioObj.audio.occlusionDamping = std::clamp(0.68f + res.enclosureRatio * 0.18f, 0.58f, 0.88f);
+        audioObj.audio.volume = std::clamp(0.78f + std::min(res.obstacleHitsTowardListener * 0.06f, 0.16f), 0.65f, 1.05f);
+    } else if (res.enclosureRatio >= 0.20f) {
+        res.environmentClass = "Semicerrado";
+        audioObj.audio.minDistanceMeters = std::clamp(sourceRadius * 1.35f + 0.3f, 1.5f, 5.5f);
+        audioObj.audio.maxDistanceMeters = std::clamp(std::max(res.medianWallDistanceMeters * 1.65f, 22.0f), 16.0f, 40.0f);
+        audioObj.audio.occlusionDamping = 0.72f;
+        audioObj.audio.volume = std::clamp(0.86f + std::min(res.obstacleHitsTowardListener * 0.05f, 0.14f), 0.75f, 1.10f);
+    } else {
+        res.environmentClass = "Exterior";
+        audioObj.audio.minDistanceMeters = std::clamp(sourceRadius * 1.55f + 0.8f, 2.0f, 8.0f);
+        audioObj.audio.maxDistanceMeters = std::clamp(32.0f + sourceRadius * 3.0f, 28.0f, 65.0f);
+        audioObj.audio.occlusionDamping = 0.56f;
+        audioObj.audio.volume = std::clamp(0.95f + std::min(sourceRadius * 0.03f, 0.15f), 0.85f, 1.15f);
+    }
+
+    if (res.nearbyLocalizedSources > 0) {
+        audioObj.audio.volume *= std::max(0.75f, 1.0f - static_cast<float>(res.nearbyLocalizedSources) * 0.08f);
+    }
+
+    char buf[192];
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "%s (encierro %.0f%%) | Rango %.1f-%.1fm | Vol %.2f | Ocl %.2f",
+        res.environmentClass.c_str(),
+        res.enclosureRatio * 100.0f,
+        audioObj.audio.minDistanceMeters,
+        audioObj.audio.maxDistanceMeters,
+        audioObj.audio.volume,
+        audioObj.audio.occlusionDamping
+    );
+    res.summary = buf;
+    return res;
+}
+
+std::vector<uint8_t> BuildSilentWavBytes(float durationSec) {
+    const uint32_t sampleRate = 44100;
+    const uint16_t channels = 2;
+    const uint16_t bits = 16;
+    const uint32_t frames = static_cast<uint32_t>(std::clamp(durationSec, 0.05f, 2.0f) * sampleRate);
+    const uint32_t dataSize = frames * channels * (bits / 8u);
+    std::vector<uint8_t> out(44u + dataSize, 0);
+    auto wr32 = [&](size_t off, uint32_t v) {
+        out[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        out[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+        out[off + 2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
+        out[off + 3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
+    };
+    auto wr16 = [&](size_t off, uint16_t v) {
+        out[off + 0] = static_cast<uint8_t>(v & 0xFFu);
+        out[off + 1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
+    };
+    std::memcpy(out.data() + 0, "RIFF", 4);
+    wr32(4, 36u + dataSize);
+    std::memcpy(out.data() + 8, "WAVEfmt ", 8);
+    wr32(16, 16u);
+    wr16(20, 1u);
+    wr16(22, channels);
+    wr32(24, sampleRate);
+    wr32(28, sampleRate * channels * (bits / 8u));
+    wr16(32, static_cast<uint16_t>(channels * (bits / 8u)));
+    wr16(34, bits);
+    std::memcpy(out.data() + 36, "data", 4);
+    wr32(40, dataSize);
+    return out;
 }
 
 } // namespace oge

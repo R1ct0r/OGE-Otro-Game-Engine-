@@ -488,13 +488,43 @@ bool IntersectRaySceneObject(
         hit = IntersectRaySphere(localOrigin, normLocalDir, glm::vec3(0.0f), 0.28f, localT);
         break;
     case ShapeType::Trigger:
+        if (object.meshAssetId != 0) {
+            if (const MeshAsset* asset = scene.FindMeshAsset(object.meshAssetId)) {
+                if (asset->vertices.size() >= 3 &&
+                    IntersectRayAABBBounds(localOrigin, normLocalDir, asset->boundsMin, asset->boundsMax)) {
+                    float best = std::numeric_limits<float>::max();
+                    for (size_t i = 0; i + 2 < asset->vertices.size(); i += 3) {
+                        float t = 0.0f;
+                        if (IntersectRayTriangle(
+                                localOrigin,
+                                normLocalDir,
+                                asset->vertices[i].position,
+                                asset->vertices[i + 1].position,
+                                asset->vertices[i + 2].position,
+                                t
+                            )) {
+                            if (t < best) {
+                                best = t;
+                                hit = true;
+                            }
+                        }
+                    }
+                    if (hit) localT = best;
+                    break;
+                }
+            }
+        }
+        hit = IntersectRayAABB(localOrigin, normLocalDir, object.halfExtents, localT);
+        break;
     case ShapeType::Fluid:
+    case ShapeType::GodRay:
         hit = IntersectRayAABB(localOrigin, normLocalDir, object.halfExtents, localT);
         break;
     case ShapeType::Audio:
         hit = IntersectRaySphere(localOrigin, normLocalDir, glm::vec3(0.0f), 0.34f, localT);
         break;
-    case ShapeType::Character: {
+    case ShapeType::Character:
+    case ShapeType::Npc: {
         glm::vec3 minB(-0.4f, -0.4f, 0.0f), maxB(0.4f, 0.4f, 1.9f);
         if (const CharacterAsset* ca = scene.FindCharacterAsset(object.characterAssetId)) {
             minB = ca->boundsMin;

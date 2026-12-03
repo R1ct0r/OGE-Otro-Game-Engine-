@@ -131,6 +131,11 @@ const OgreMaterialGraph* OgreMaterialLibrary::FindGraph(uint32_t materialId) con
     return (it != graphs_.end()) ? &it->second : nullptr;
 }
 
+bool OgreMaterialLibrary::RemoveGraph(uint32_t materialId) {
+    if (graphs_.size() <= 1) return false;
+    return graphs_.erase(materialId) > 0;
+}
+
 EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) const {
     EvaluatedOgreSurface out;
     const OgreMaterialGraph* graph = FindGraph(materialId);
@@ -168,6 +173,10 @@ EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) c
         out.roughness = surfaceNode->roughness;
         out.gsSpecular = surfaceNode->gsSpecular;
         out.normalStrength = surfaceNode->normalStrength;
+        out.clearCoat = surfaceNode->clearCoat;
+        out.rimBoost = surfaceNode->rimBoost;
+        out.wrapDiffuse = surfaceNode->wrapDiffuse;
+        out.detailGrit = surfaceNode->detailGrit;
 
         // Inspect connected TextureImage / LightBaker inputs on Base node
         for (const auto& l : graph->links) {
@@ -175,7 +184,10 @@ EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) c
             const OgreNode* src = graph->FindNode(l.fromNodeId);
             if (!src) continue;
             if (src->type == OgreNodeType::TextureImage && src->textureId != 0) {
-                if (l.toSocket == 0) out.colorTexId = src->textureId;
+                if (l.toSocket == 0) {
+                    out.colorTexId = src->textureId;
+                    if (src->isVideo) out.hasVideo = true;
+                }
                 else if (l.toSocket == 1) out.alphaTexId = src->textureId;
                 else if (l.toSocket == 2) out.roughnessTexId = src->textureId;
                 else if (l.toSocket == 3) out.normalTexId = src->textureId;
@@ -198,6 +210,9 @@ EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) c
         out.roughness = surfaceNode->roughness;
         out.gsSpecular = surfaceNode->envReflection;
         out.paramC = surfaceNode->anisotropy;
+        out.clearCoat = surfaceNode->clearCoat;
+        out.rimBoost = surfaceNode->rimBoost;
+        out.detailGrit = surfaceNode->detailGrit;
         break;
 
     case OgreNodeType::Glass:
@@ -224,6 +239,15 @@ EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) c
         out.color = surfaceNode->emissiveColor;
         out.paramA = surfaceNode->emissiveIntensity;
         out.paramB = surfaceNode->emissivePulseHz;
+        for (const auto& l : graph->links) {
+            if (l.toNodeId != surfaceNode->id || l.toSocket != 0) continue;
+            const OgreNode* src = graph->FindNode(l.fromNodeId);
+            if (src && src->type == OgreNodeType::TextureImage && src->textureId != 0) {
+                out.colorTexId = src->textureId;
+                if (src->isVideo) out.hasVideo = true;
+                break;
+            }
+        }
         break;
 
     case OgreNodeType::Fur:
@@ -275,6 +299,14 @@ EvaluatedOgreEnvironment OgreMaterialLibrary::EvaluateEnvironment() const {
         }
     }
     return env;
+}
+
+bool OgreMaterialLibrary::HasAnyVideoMaterial(uint32_t primaryMaterialId, const std::vector<uint32_t>& extraSlots) const {
+    if (EvaluateSurface(primaryMaterialId).hasVideo) return true;
+    for (uint32_t sid : extraSlots) {
+        if (sid != 0 && EvaluateSurface(sid).hasVideo) return true;
+    }
+    return false;
 }
 
 } // namespace oge

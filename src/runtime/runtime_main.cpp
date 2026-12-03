@@ -27,6 +27,7 @@ struct RuntimeState {
     oge::Camera camera;
     oge::Renderer renderer;
     oge::PhysicsWorld physics;
+    oge::BogeBlastWorld bogeBlast;
     oge::FegoFluidWorld fegoFluids;
     oge::GameBundle bundle;
     oge::PlayCharacterSession characterSession;
@@ -136,6 +137,7 @@ bool InitializeBundleScene(RuntimeState& st, oge::TextureManager& texMgr) {
 
     st.bundle.scene.timeline.currentFrame = st.bundle.scene.timeline.frameStart;
     st.bundle.scene.timeline.isPlaying = oge::SceneHasAnimatedPlayback(st.bundle.scene);
+    oge::PrepareInteractTriggerAnimations(st.bundle.scene);
 
     st.renderer.UploadSceneAssets(st.bundle.scene);
     oge::EvaluateSceneAtFrame(st.bundle.scene, st.bundle.scene.timeline.currentFrame);
@@ -144,6 +146,7 @@ bool InitializeBundleScene(RuntimeState& st, oge::TextureManager& texMgr) {
     if (!st.physics.BuildFromScene(st.bundle.scene)) {
         return false;
     }
+    st.bogeBlast.BuildFromScene(st.bundle.scene, st.physics);
     st.fegoFluids.BuildFromScene(st.bundle.scene, &st.physics);
 
     st.characterSession.Reset(st.bundle.scene);
@@ -205,6 +208,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    oge::ApplyAppWindowIcon(window);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(verifyEmbedded ? 0 : 1);
 
@@ -233,11 +237,18 @@ int main(int argc, char** argv) {
         glfwTerminate();
         return 1;
     }
+    textures.ApplyGsTextureSettings(
+        static_cast<int>(st->bundle.scene.ogreSettings.textureFilter),
+        st->bundle.scene.ogreSettings.clutPaletteQuantize,
+        st->bundle.scene.ogreSettings.clutColorLevels
+    );
+    textures.ResetAllVideosToStart();
+    audio.ResetPlaySessionAudio(st->bundle.scene);
 
     if (verifyEmbedded) {
         for (int i = 0; i < 30; ++i) {
             oge::StepPlaySimulation(
-                st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, 1.0f / 60.0f, &audio, &st->camera, &st->fegoFluids
+                st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, 1.0f / 60.0f, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast
             );
         }
         int fbW = 0, fbH = 0;
@@ -248,6 +259,7 @@ int main(int argc, char** argv) {
             st->camera, fbW, fbH, vp, st->bundle.scene, st->bundle.materials, textures,
             0, st->bundle.renderMode, 0.5f, st->bundle.ogreBloomIntensity, st->bundle.ogreBlurIntensity, guide, true
         );
+        st->bogeBlast.Clear(&st->physics);
         st->physics.Clear();
         audio.Shutdown();
         textures.Shutdown();
@@ -305,13 +317,15 @@ int main(int argc, char** argv) {
                 cinp,
                 st->frameMouseDx,
                 st->frameMouseDy,
-                dt
+                dt,
+                &st->bogeBlast
             );
             st->frameMouseDx = 0.0f;
             st->frameMouseDy = 0.0f;
         }
 
-        oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids);
+        oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast);
+        textures.StepVideos(dt, true, oge::BuildTriggerVideoActiveMap(st->bundle.scene, st->bundle.materials));
 
         int fbW = 0, fbH = 0;
         glfwGetFramebufferSize(window, &fbW, &fbH);
@@ -327,6 +341,7 @@ int main(int argc, char** argv) {
         glfwSwapBuffers(window);
     }
 
+    st->bogeBlast.Clear(&st->physics);
     st->physics.Clear();
     audio.Shutdown();
     textures.Shutdown();

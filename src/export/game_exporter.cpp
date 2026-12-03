@@ -65,6 +65,7 @@ std::filesystem::path FindVcVars64() {
 
 struct CompileArtifacts {
     std::filesystem::path ogeCoreLib;
+    std::filesystem::path blastLib;
     std::filesystem::path glfwLib;
     std::filesystem::path joltLib;
     std::filesystem::path runtimeMainObj;
@@ -84,10 +85,12 @@ CompileArtifacts LocateCompileArtifacts() {
     for (const auto& root : buildRoots) {
         CompileArtifacts a;
         a.ogeCoreLib = root / "Release" / "OGE_Core.lib";
+        a.blastLib = root / "Release" / "BlastSDK.lib";
         a.glfwLib = root / "third_party" / "glfw" / "src" / "Release" / "glfw3.lib";
         a.joltLib = root / "third_party" / "joltphysics" / "Build" / "Release" / "Jolt.lib";
         a.runtimeMainObj = root / "OGE_GameRuntime.dir" / "Release" / "runtime_main.obj";
         if (std::filesystem::exists(a.ogeCoreLib, ec) &&
+            std::filesystem::exists(a.blastLib, ec) &&
             std::filesystem::exists(a.glfwLib, ec) &&
             std::filesystem::exists(a.joltLib, ec) &&
             std::filesystem::exists(a.runtimeMainObj, ec)) {
@@ -104,6 +107,21 @@ std::filesystem::path LocateRuntimeTemplateExe() {
     const std::array<std::filesystem::path, 2> candidates = {
         exeDir / L"OGE_GameRuntime.exe",
         std::filesystem::path(L"C:\\OGE\\build\\bin\\Release\\OGE_GameRuntime.exe")
+    };
+    for (const auto& c : candidates) {
+        if (!c.empty() && std::filesystem::exists(c, ec)) return c;
+    }
+    return {};
+}
+
+std::filesystem::path LocateOgeIconPath() {
+    std::error_code ec;
+    const auto exeDir = GetCurrentExeDir();
+    const std::array<std::filesystem::path, 4> candidates = {
+        exeDir.empty() ? std::filesystem::path{} : (exeDir / L"ico" / L"OGE.ico"),
+        exeDir.empty() ? std::filesystem::path{} : (exeDir.parent_path().parent_path().parent_path() / L"ico" / L"OGE.ico"),
+        std::filesystem::current_path(ec) / L"ico" / L"OGE.ico",
+        std::filesystem::path(L"C:\\OGE\\ico\\OGE.ico")
     };
     for (const auto& c : candidates) {
         if (!c.empty() && std::filesystem::exists(c, ec)) return c;
@@ -146,11 +164,23 @@ bool TryCompileAndLinkStandaloneExe(
         }
     }
 
+    const auto icoSrc = LocateOgeIconPath();
+    bool hasIcon = false;
+    if (!icoSrc.empty()) {
+        hasIcon = std::filesystem::copy_file(
+            icoSrc, workDir / "oge_app.ico",
+            std::filesystem::copy_options::overwrite_existing, ec
+        );
+    }
+
     {
         std::ofstream rcOut(packRc, std::ios::trunc);
         if (!rcOut.is_open()) {
             std::filesystem::remove_all(workDir, ec);
             return false;
+        }
+        if (hasIcon) {
+            rcOut << "1 ICON \"oge_app.ico\"\n";
         }
         rcOut << kGameBundleResourceId << " RCDATA \"game_pack.bin\"\n";
     }
@@ -188,9 +218,10 @@ bool TryCompileAndLinkStandaloneExe(
                << "\"" << metaObj.string() << "\" "
                << "\"" << packRes.string() << "\" "
                << "\"" << arts.ogeCoreLib.string() << "\" "
+               << "\"" << arts.blastLib.string() << "\" "
                << "\"" << arts.glfwLib.string() << "\" "
                << "\"" << arts.joltLib.string() << "\" "
-               << "opengl32.lib winmm.lib kernel32.lib user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib uuid.lib >nul\r\n"
+               << "opengl32.lib winmm.lib kernel32.lib user32.lib gdi32.lib shell32.lib advapi32.lib ole32.lib uuid.lib rpcrt4.lib mfplat.lib mfreadwrite.lib mfuuid.lib shlwapi.lib >nul\r\n"
                << "exit /b %ERRORLEVEL%\r\n";
     }
 

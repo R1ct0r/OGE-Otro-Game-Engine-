@@ -1,10 +1,13 @@
 #include "ui/editor_ui.hpp"
 
+#include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <imgui.h>
@@ -37,6 +40,8 @@ std::vector<SocketLayout> GetNodeInputs(OgreNodeType type, bool isEnvironmentGra
             {3, "Normal",       IM_COL32(135, 135, 240, 255)},
             {4, "Hornear Luz",  IM_COL32(255, 178, 84, 255)},
         };
+    case OgreNodeType::Emissive:
+        return {{0, "Color / Video", IM_COL32(235, 200, 75, 255)}};
     default:
         return {};
     }
@@ -80,16 +85,16 @@ ImU32 HeaderColorForNode(OgreNodeType type) {
 glm::vec2 ComputeNodeBodySize(const OgreNode& node) {
     switch (node.type) {
     case OgreNodeType::Output:       return {165.0f, 84.0f};
-    case OgreNodeType::Base:         return {235.0f, 256.0f};
-    case OgreNodeType::Metal:        return {220.0f, 152.0f};
+    case OgreNodeType::Base:         return {235.0f, 368.0f};
+    case OgreNodeType::Metal:        return {220.0f, 224.0f};
     case OgreNodeType::Glass:        return {220.0f, 152.0f};
     case OgreNodeType::Water:        return {228.0f, 212.0f};
-    case OgreNodeType::Emissive:     return {215.0f, 132.0f};
+    case OgreNodeType::Emissive:     return {225.0f, 178.0f};
     case OgreNodeType::Fur:          return {230.0f, 206.0f};
     case OgreNodeType::Volume:       return {220.0f, 152.0f};
     case OgreNodeType::Environment:  return {235.0f, 178.0f};
     case OgreNodeType::LightBaker:   return {215.0f, 112.0f};
-    case OgreNodeType::TextureImage: return {195.0f, 92.0f};
+    case OgreNodeType::TextureImage: return {205.0f, 102.0f};
     }
     return {190.0f, 110.0f};
 }
@@ -254,11 +259,211 @@ void EditorUI::DrawOgrePostFxPanel(float& bloomIntensity, float& blurIntensity) 
     ImGui::End();
 }
 
+void EditorUI::DrawOutlinerPanel(
+    const Scene& scene,
+    const SceneObject* selectedObject,
+    float leftX,
+    float topY,
+    UIActions& actions
+) {
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    const float panelW = 248.0f;
+    const float maxH = std::min(std::max(viewport->WorkSize.y - topY - 102.0f, 120.0f), 320.0f);
+
+    ImGui::SetNextWindowPos(
+        ImVec2(viewport->WorkPos.x + leftX + 14.0f, viewport->WorkPos.y + topY),
+        ImGuiCond_Always
+    );
+    ImGui::SetNextWindowSizeConstraints(ImVec2(panelW, 34.0f), ImVec2(panelW, maxH));
+    ImGui::SetNextWindowSize(ImVec2(panelW, 0.0f), ImGuiCond_Always);
+
+    constexpr ImGuiWindowFlags kOutlinerFlags =
+        ImGuiWindowFlags_NoTitleBar |
+        ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings;
+
+    if (ImGui::Begin("##OGE_OutlinerPanel", nullptr, kOutlinerFlags)) {
+        ImGui::TextColored(ImVec4(0.75f, 0.86f, 1.0f, 1.0f), "Outliner");
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%d)", static_cast<int>(scene.objects.size()));
+        if (!scene.linkedBlendPath.empty()) {
+            ImGui::SameLine(panelW - 82.0f);
+            if (ImGui::SmallButton("Sync")) {
+                actions.syncLinkedBlendRequested = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Sincronizacion automatica activa con:\n%s\n(Click para resincronizar ahora)", scene.linkedBlendPath.c_str());
+            }
+        } else {
+            ImGui::SameLine(panelW - 142.0f);
+            if (ImGui::SmallButton("Vincular .blend")) {
+                actions.linkBlendFileRequested = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Selecciona el .blend original de Blender para sincronizar cambios automaticamente");
+            }
+        }
+        ImGui::SameLine(panelW - 34.0f);
+        if (ImGui::SmallButton(outlinerExpanded_ ? " - " : " + ")) {
+            outlinerExpanded_ = !outlinerExpanded_;
+        }
+
+        if (outlinerExpanded_) {
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputTextWithHint("##OutlinerFilter", "Filtrar...", outlinerFilter_, sizeof(outlinerFilter_));
+
+            std::string filterLower(outlinerFilter_);
+            for (char& ch : filterLower) {
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            }
+            auto matchesFilter = [&](const SceneObject& o) -> bool {
+                if (filterLower.empty()) return true;
+                std::string nameLower = o.name;
+                for (char& ch : nameLower) {
+                    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                }
+                return nameLower.find(filterLower) != std::string::npos;
+            };
+
+            auto shapeTag = [](const SceneObject& o, const char*& tag, ImVec4& col) {
+                switch (o.shape) {
+                case ShapeType::Mesh:
+                    tag = "[M]";
+                    col = o.boge.enabled ? ImVec4(1.0f, 0.72f, 0.30f, 1.0f) : ImVec4(0.68f, 0.80f, 0.96f, 1.0f);
+                    break;
+                case ShapeType::Character:
+                    tag = "[P]";
+                    col = ImVec4(0.38f, 0.82f, 1.0f, 1.0f);
+                    break;
+                case ShapeType::Trigger:
+                    if (o.trigger.action == TriggerActionType::WaterSwimVolume) {
+                        tag = "[N]";
+                        col = ImVec4(0.28f, 0.86f, 1.0f, 1.0f);
+                    } else {
+                        tag = "[T]";
+                        col = ImVec4(0.38f, 0.92f, 0.56f, 1.0f);
+                    }
+                    break;
+                case ShapeType::Light:
+                    tag = "[L]";
+                    col = ImVec4(1.0f, 0.82f, 0.34f, 1.0f);
+                    break;
+                case ShapeType::Audio:
+                    tag = "[S]";
+                    col = ImVec4(0.96f, 0.52f, 0.82f, 1.0f);
+                    break;
+                case ShapeType::Fluid:
+                    tag = "[F]";
+                    col = ImVec4(0.28f, 0.90f, 0.88f, 1.0f);
+                    break;
+                case ShapeType::GodRay:
+                    tag = "[G]";
+                    col = ImVec4(1.0f, 0.86f, 0.38f, 1.0f);
+                    break;
+                case ShapeType::Npc:
+                    tag = "[C]";
+                    col = ImVec4(0.45f, 0.96f, 0.65f, 1.0f);
+                    break;
+                case ShapeType::Curve:
+                    tag = "[C]";
+                    col = ImVec4(0.75f, 0.70f, 0.96f, 1.0f);
+                    break;
+                case ShapeType::Empty:
+                    tag = "[E]";
+                    col = ImVec4(0.65f, 0.65f, 0.70f, 1.0f);
+                    break;
+                default:
+                    tag = (o.pegoType == PegoPhysicsType::WaterVolume) ? "[A]" : "[O]";
+                    col = (o.pegoType == PegoPhysicsType::WaterVolume)
+                        ? ImVec4(0.28f, 0.78f, 1.0f, 1.0f)
+                        : ImVec4(0.84f, 0.86f, 0.90f, 1.0f);
+                    break;
+                }
+            };
+
+            const float childH = std::max(maxH - 68.0f, 70.0f);
+            if (ImGui::BeginChild("##OGE_OutlinerTree", ImVec2(-1.0f, childH), false)) {
+                std::unordered_set<uint32_t> presentIds;
+                presentIds.reserve(scene.objects.size());
+                for (const auto& o : scene.objects) {
+                    presentIds.insert(o.id);
+                }
+                std::unordered_set<uint32_t> drawnIds;
+                drawnIds.reserve(scene.objects.size());
+
+                auto drawRow = [&](const SceneObject& o, int depth) {
+                    const bool isSel = (selectedObject != nullptr && selectedObject->id == o.id);
+                    const char* tag = "[O]";
+                    ImVec4 col(0.85f, 0.85f, 0.85f, 1.0f);
+                    shapeTag(o, tag, col);
+
+                    ImGui::PushID(static_cast<int>(o.id));
+                    if (depth > 0) {
+                        ImGui::Indent(static_cast<float>(std::min(depth, 4)) * 10.0f);
+                    }
+                    ImGui::TextColored(col, "%s", tag);
+                    ImGui::SameLine(0.0f, 5.0f);
+                    if (isSel) {
+                        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.95f, 0.56f, 0.14f, 0.42f));
+                        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.95f, 0.60f, 0.18f, 0.58f));
+                    }
+                    std::string label = o.name.empty() ? ("Objeto " + std::to_string(o.id)) : o.name;
+                    if (o.boge.enabled) label += " [B]";
+                    if (ImGui::Selectable(label.c_str(), isSel)) {
+                        actions.selectObjectIdRequested = o.id;
+                    }
+                    if (isSel) {
+                        ImGui::PopStyleColor(2);
+                    }
+                    if (depth > 0) {
+                        ImGui::Unindent(static_cast<float>(std::min(depth, 4)) * 10.0f);
+                    }
+                    ImGui::PopID();
+                };
+
+                auto visitNode = [&](auto& self, const SceneObject& obj, int depth) -> void {
+                    if (!drawnIds.insert(obj.id).second || depth > 8) return;
+                    if (matchesFilter(obj)) {
+                        drawRow(obj, depth);
+                    }
+                    for (const auto& child : scene.objects) {
+                        if (child.parentId == obj.id) {
+                            self(self, child, depth + 1);
+                        }
+                    }
+                };
+
+                if (filterLower.empty()) {
+                    for (const auto& obj : scene.objects) {
+                        if (obj.parentId == 0 || presentIds.count(obj.parentId) == 0) {
+                            visitNode(visitNode, obj, 0);
+                        }
+                    }
+                    for (const auto& obj : scene.objects) {
+                        if (drawnIds.count(obj.id) == 0) {
+                            visitNode(visitNode, obj, 0);
+                        }
+                    }
+                } else {
+                    for (const auto& obj : scene.objects) {
+                        if (matchesFilter(obj)) {
+                            drawRow(obj, 0);
+                        }
+                    }
+                }
+            }
+            ImGui::EndChild();
+        }
+    }
+    ImGui::End();
+}
+
 void EditorUI::DrawLightPropertiesPanel(SceneObject& lightObj, float topY) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
 
     ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 318.0f, viewport->WorkPos.y + topY),
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 360.0f, viewport->WorkPos.y + topY),
         ImGuiCond_Always,
         ImVec2(1.0f, 0.0f)
     );
@@ -302,14 +507,147 @@ void EditorUI::DrawLightPropertiesPanel(SceneObject& lightObj, float topY) {
     ImGui::End();
 }
 
+void EditorUI::Draw3DNavGizmo(const Camera& camera, float rightEdgeX, float topY, UIActions& actions) {
+    constexpr float kSize = 108.0f;
+    constexpr float kArmRadius = 35.0f;
+    constexpr float kPosDiscR = 10.5f;
+    constexpr float kNegDiscR = 7.5f;
+
+    const float winX = std::max(rightEdgeX - kSize, 12.0f);
+    ImGui::SetNextWindowPos(ImVec2(winX, topY), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(kSize, kSize), ImGuiCond_Always);
+
+    constexpr ImGuiWindowFlags kGizmoFlags =
+        ImGuiWindowFlags_NoDecoration |
+        ImGuiWindowFlags_NoBackground |
+        ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav |
+        ImGuiWindowFlags_NoMove;
+
+    if (ImGui::Begin("##OGE_NavGizmo3D", nullptr, kGizmoFlags)) {
+        const ImVec2 winPos = ImGui::GetWindowPos();
+        const ImVec2 center(winPos.x + kSize * 0.5f, winPos.y + kSize * 0.5f);
+
+        ImGui::SetCursorScreenPos(winPos);
+        ImGui::InvisibleButton("##OGE_NavGizmoCanvas", ImVec2(kSize, kSize));
+        const bool areaHovered = ImGui::IsItemHovered();
+        const bool areaActive = ImGui::IsItemActive();
+
+        const glm::mat3 viewRot(camera.ViewMatrix());
+
+        struct AxisHandle {
+            int id = 0; // 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
+            bool positive = true;
+            glm::vec3 worldDir{0.0f};
+            glm::vec3 viewDir{0.0f};
+            ImVec2 screenPos{0.0f, 0.0f};
+            ImU32 fillCol = 0;
+            ImU32 rimCol = 0;
+            const char* label = "";
+            const char* tip = "";
+        };
+
+        std::array<AxisHandle, 6> handles = {{
+            {0, true,  { 1, 0, 0}, {}, {}, IM_COL32(236, 76, 98, 255),  IM_COL32(255, 130, 148, 255), "X",  "Eje +X (Vista Lateral Derecha / Clic repite: -X)"},
+            {1, false, {-1, 0, 0}, {}, {}, IM_COL32(115, 38, 48, 220),  IM_COL32(236, 76, 98, 235),  "-X", "Eje -X (Vista Lateral Izquierda)"},
+            {2, true,  { 0, 1, 0}, {}, {}, IM_COL32(116, 198, 70, 255), IM_COL32(162, 235, 118, 255), "Y",  "Eje +Y (Vista Trasera / Clic repite: -Y)"},
+            {3, false, { 0,-1, 0}, {}, {}, IM_COL32(52, 94, 34, 220),   IM_COL32(116, 198, 70, 235), "-Y", "Eje -Y (Vista Frontal)"},
+            {4, true,  { 0, 0, 1}, {}, {}, IM_COL32(64, 140, 240, 255), IM_COL32(128, 186, 255, 255), "Z",  "Eje +Z (Vista Cenital Superior / Clic repite: -Z)"},
+            {5, false, { 0, 0,-1}, {}, {}, IM_COL32(34, 68, 122, 220),  IM_COL32(64, 140, 240, 235), "-Z", "Eje -Z (Vista Cenital Inferior)"}
+        }};
+
+        for (auto& h : handles) {
+            h.viewDir = viewRot * h.worldDir;
+            h.screenPos = ImVec2(center.x + h.viewDir.x * kArmRadius, center.y - h.viewDir.y * kArmRadius);
+        }
+
+        // Depth-sort back to front (smaller viewDir.z is farther away)
+        std::sort(handles.begin(), handles.end(), [](const AxisHandle& a, const AxisHandle& b) {
+            return a.viewDir.z < b.viewDir.z;
+        });
+
+        const ImVec2 mp = ImGui::GetIO().MousePos;
+        int hoveredHandleId = -1;
+        const char* hoveredTip = nullptr;
+        if (areaHovered) {
+            // Iterate front-to-back so the foreground handle wins when overlapping
+            for (auto it = handles.rbegin(); it != handles.rend(); ++it) {
+                const float rHit = (it->positive ? kPosDiscR : kNegDiscR) + 4.0f;
+                const float dx = mp.x - it->screenPos.x;
+                const float dy = mp.y - it->screenPos.y;
+                if (dx * dx + dy * dy <= rHit * rHit) {
+                    hoveredHandleId = it->id;
+                    hoveredTip = it->tip;
+                    break;
+                }
+            }
+        }
+
+        if (areaActive) {
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+                gizmoDragging_ = true;
+                const ImVec2 d = ImGui::GetIO().MouseDelta;
+                actions.gizmoOrbitDelta = glm::vec2(d.x, d.y);
+            }
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+            if (!gizmoDragging_ && areaHovered && hoveredHandleId >= 0) {
+                actions.gizmoSnapAxis = hoveredHandleId;
+            }
+            gizmoDragging_ = false;
+        }
+
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        if (areaHovered || gizmoDragging_) {
+            draw->AddCircleFilled(center, kArmRadius + kPosDiscR + 4.0f, IM_COL32(255, 255, 255, 28), 32);
+            draw->AddCircle(center, kArmRadius + kPosDiscR + 4.0f, IM_COL32(255, 255, 255, 52), 32, 1.0f);
+        } else {
+            draw->AddCircleFilled(center, kArmRadius + kPosDiscR + 4.0f, IM_COL32(18, 22, 30, 82), 32);
+        }
+
+        // Draw arms and discs back-to-front
+        for (const auto& h : handles) {
+            const bool isHov = (h.id == hoveredHandleId);
+            const float discR = (h.positive ? kPosDiscR : kNegDiscR) + (isHov ? 1.8f : 0.0f);
+            if (h.positive) {
+                draw->AddLine(center, h.screenPos, h.fillCol, isHov ? 2.8f : 2.2f);
+            } else {
+                draw->AddLine(center, h.screenPos, IM_COL32(180, 190, 205, 70), 1.2f);
+            }
+            draw->AddCircleFilled(h.screenPos, discR, isHov ? h.rimCol : h.fillCol, 20);
+            draw->AddCircle(h.screenPos, discR, h.rimCol, 20, isHov ? 1.6f : 1.0f);
+
+            if (h.positive || isHov) {
+                const ImVec2 txtSz = ImGui::CalcTextSize(h.label);
+                draw->AddText(
+                    ImVec2(h.screenPos.x - txtSz.x * 0.5f, h.screenPos.y - txtSz.y * 0.5f),
+                    h.positive ? IM_COL32(20, 22, 26, 255) : IM_COL32(245, 248, 255, 255),
+                    h.label
+                );
+            }
+        }
+
+        if (hoveredTip) {
+            ImGui::SetTooltip("%s", hoveredTip);
+        }
+    }
+    ImGui::End();
+}
+
 void EditorUI::DrawPegoAndAudioPanel(
     Scene& scene,
     SceneObject* selectedObject,
+    const OgreMaterialLibrary& materials,
+    const TextureManager& textures,
+    RenderMode renderMode,
+    float& ogreBloomIntensity,
+    float& ogreBlurIntensity,
     float topY,
     UIActions& actions
 ) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float panelW = 296.0f;
+    const float panelW = 338.0f;
     const float maxH = std::max(viewport->WorkSize.y - topY - 102.0f, 180.0f);
 
     ImGui::SetNextWindowPos(
@@ -333,8 +671,19 @@ void EditorUI::DrawPegoAndAudioPanel(
     };
 
     if (ImGui::Begin("##OGE_PegoAudioPanel", nullptr, kPanelFlags)) {
-        if (ImGui::BeginTabBar("##OGE_InspectorTabs")) {
-            if (ImGui::BeginTabItem("PEGO")) {
+        const ImVec2 winPos = ImGui::GetWindowPos();
+        const ImVec2 winSz = ImGui::GetWindowSize();
+        inspectorPanelMin_ = glm::vec2(winPos.x, winPos.y);
+        inspectorPanelMax_ = glm::vec2(winPos.x + winSz.x, winPos.y + winSz.y);
+        inspectorPanelBoundsValid_ = (winSz.x > 10.0f && winSz.y > 10.0f);
+
+        auto tabFlagsFor = [&](int idx) -> ImGuiTabItemFlags {
+            return (pendingInspectorTabSelectIdx_ == idx) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        };
+
+        if (ImGui::BeginTabBar("##OGE_InspectorTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+            if (ImGui::BeginTabItem("PEGO", nullptr, tabFlagsFor(0))) {
+                activeInspectorTabIdx_ = 0;
                 ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "PEGO - Fisicas Globales");
                 ImGui::SetNextItemWidth(135.0f);
                 if (ImGui::DragFloat("Gravedad Z", &scene.pegoGlobal.gravityZ, 0.1f, -40.0f, 20.0f, "%.2f m/s2")) {
@@ -383,11 +732,12 @@ void EditorUI::DrawPegoAndAudioPanel(
                         "Activar Sonido (Audio)",
                         "Box de Nado (Agua)",
                         "Trigger Pared (Manos)",
-                        "Trigger de Interaccion (F)"
+                        "Trigger de Interaccion (F)",
+                        "Iniciador de Animacion"
                     };
                     int actIdx = static_cast<int>(selectedObject->trigger.action);
                     ImGui::SetNextItemWidth(188.0f);
-                    if (ImGui::Combo("Accion", &actIdx, trigActions, 8)) {
+                    if (ImGui::Combo("Accion", &actIdx, trigActions, 9)) {
                         selectedObject->trigger.action = static_cast<TriggerActionType>(actIdx);
                     }
                     if (selectedObject->trigger.action == TriggerActionType::ImpulseUp) {
@@ -404,15 +754,19 @@ void EditorUI::DrawPegoAndAudioPanel(
                         }
                         ImGui::SetNextItemWidth(175.0f);
                         if (ImGui::BeginCombo("Sonido", previewAudio.c_str())) {
-                            for (const auto& ao : scene.objects) {
+                            for (auto& ao : scene.objects) {
                                 if (ao.shape != ShapeType::Audio) continue;
                                 const bool isSel = (ao.id == selectedObject->trigger.targetAudioObjectId);
                                 if (ImGui::Selectable(ao.name.c_str(), isSel)) {
                                     selectedObject->trigger.targetAudioObjectId = ao.id;
+                                    ao.audio.playOnTriggerOnly = true;
+                                    ao.audio.linkedTriggerId = selectedObject->id;
+                                    ao.audio.hasTriggeredOnce = false;
                                 }
                             }
                             ImGui::EndCombo();
                         }
+                        hint("Solo reproduce el audio vinculado al entrar en este Box Trigger (sin reiniciar audios ambiente).");
                     } else if (selectedObject->trigger.action == TriggerActionType::InteractCharacter) {
                         std::string previewTgt = "(Ninguno)";
                         for (const auto& cand : scene.objects) {
@@ -422,6 +776,7 @@ void EditorUI::DrawPegoAndAudioPanel(
                             }
                         }
                         ImGui::SetNextItemWidth(175.0f);
+                        ImGui::BeginDisabled(selectedObject->trigger.lockedToObject);
                         if (ImGui::BeginCombo("Objetivo (F)", previewTgt.c_str())) {
                             if (ImGui::Selectable("(Ninguno)", selectedObject->trigger.targetObjectId == 0)) {
                                 selectedObject->trigger.targetObjectId = 0;
@@ -434,11 +789,85 @@ void EditorUI::DrawPegoAndAudioPanel(
                             }
                             ImGui::EndCombo();
                         }
-                        ImGui::Checkbox("Alternar estado al pulsar F", &selectedObject->trigger.togglePlayOnInteract);
-                        hint("Cuando el personaje esta dentro y pulsa F, ejecuta la animacion de interactuar y activa el objetivo.");
+                        ImGui::EndDisabled();
+                        int modeIdx = static_cast<int>(selectedObject->trigger.interactPlayMode);
+                        const char* interactModes[] = {
+                            "Reproducir",
+                            "Reproducir y Reversa"
+                        };
+                        ImGui::SetNextItemWidth(175.0f);
+                        if (ImGui::Combo("Modo Animacion", &modeIdx, interactModes, 2)) {
+                            selectedObject->trigger.interactPlayMode = (modeIdx == 1)
+                                ? TriggerInteractPlayMode::PlayAndReverse
+                                : TriggerInteractPlayMode::PlayOnce;
+                        }
+                        if (selectedObject->trigger.interactPlayMode == TriggerInteractPlayMode::PlayOnce) {
+                            ImGui::Checkbox("Alternar estado al pulsar F", &selectedObject->trigger.togglePlayOnInteract);
+                        }
+
+                        const bool hasTarget = (selectedObject->trigger.targetObjectId != 0);
+                        if (selectedObject->trigger.lockedToObject && hasTarget) {
+                            ImGui::TextColored(ImVec4(0.32f, 0.92f, 0.54f, 1.0f), "Fijado permanentemente a: %s", previewTgt.c_str());
+                            ImGui::BeginDisabled(true);
+                            ImGui::Button("Fijado a Objeto", ImVec2(175.0f, 24.0f));
+                            ImGui::EndDisabled();
+                            const SceneObject* tgtObj = scene.FindById(selectedObject->trigger.targetObjectId);
+                            if (tgtObj != nullptr && materials.HasAnyVideoMaterial(tgtObj->materialId, tgtObj->materialSlots)) {
+                                ImGui::Checkbox("Reproducir Video", &selectedObject->trigger.playVideoOnInteract);
+                                hint("Reproduce en bucle los videos de los materiales de este objeto al pulsar F.");
+                            }
+                        } else {
+                            ImGui::BeginDisabled(!hasTarget);
+                            if (ImGui::Button("Fijar a Objeto", ImVec2(175.0f, 24.0f))) {
+                                actions.lockTriggerToObjectRequested = true;
+                                actions.targetLockTriggerId = selectedObject->id;
+                            }
+                            ImGui::EndDisabled();
+                        }
+                        hint("El objeto inicia pausado en Modo Prueba/Juego y reproduce su animacion al interactuar (F). 'Reproducir y Reversa' espera 1s tras salir y revierte al estado original. 'Fijar a Objeto' vincula para siempre este trigger al objeto y evita que Shift+S futuros lo muevan.");
+                    } else if (selectedObject->trigger.action == TriggerActionType::AnimationTrigger) {
+                        std::string previewAnim = "(Ninguna malla animada)";
+                        for (const auto& cand : scene.objects) {
+                            if (cand.id == selectedObject->trigger.targetObjectId) {
+                                previewAnim = cand.name;
+                                break;
+                            }
+                        }
+                        int animatedCount = 0;
+                        ImGui::SetNextItemWidth(185.0f);
+                        if (ImGui::BeginCombo("Malla Animada", previewAnim.c_str())) {
+                            if (ImGui::Selectable("(Ninguna)", selectedObject->trigger.targetObjectId == 0)) {
+                                selectedObject->trigger.targetObjectId = 0;
+                            }
+                            for (const auto& cand : scene.objects) {
+                                if (cand.id == selectedObject->id) continue;
+                                const bool hasAnim = !cand.animationChannels.empty() || !cand.meshFrames.empty() ||
+                                                     !cand.drivers.empty() || cand.kinematicBehavior != KinematicBehavior::None;
+                                if (!hasAnim) continue;
+                                ++animatedCount;
+                                if (ImGui::Selectable(cand.name.c_str(), cand.id == selectedObject->trigger.targetObjectId)) {
+                                    selectedObject->trigger.targetObjectId = cand.id;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        if (animatedCount == 0 && selectedObject->trigger.targetObjectId == 0) {
+                            hint("No hay mallas con animacion en la escena (importa o anade keyframes primero).");
+                        }
+                        ImGui::Checkbox("Reproducir en Bucle (Loop)", &selectedObject->trigger.animTriggerLoop);
+                        hint("Iniciador automatico: entra al Box Trigger y reproduce la animacion sin pulsar ninguna tecla. Desmarca Bucle para reproducir una vez (inicio a fin).");
                     } else if (selectedObject->trigger.action == TriggerActionType::WaterSwimVolume) {
                         hint("Superficie superior = nivel del agua. El personaje flotara y nadara al sumergirse.");
                     } else if (selectedObject->trigger.action == TriggerActionType::WallTouchIK) {
+                        if (selectedObject->trigger.lockedToObject && selectedObject->trigger.targetObjectId != 0) {
+                            const SceneObject* tgt = scene.FindById(selectedObject->trigger.targetObjectId);
+                            ImGui::TextColored(
+                                ImVec4(0.32f, 0.92f, 0.54f, 1.0f),
+                                "Fijado a: %s%s",
+                                tgt ? tgt->name.c_str() : "(Objeto)",
+                                selectedObject->trigger.matchTargetShape ? " [Forma copiada]" : ""
+                            );
+                        }
                         hint("Activa IK procedural de brazos/manos para tocar muros cercanos.");
                     }
 
@@ -447,6 +876,25 @@ void EditorUI::DrawPegoAndAudioPanel(
                         ImGui::TextDisabled("Ultimo: %s", selectedObject->trigger.lastEnteredName.c_str());
                     }
                     hint("G: Mover | R: Rotar | S: Escalar | Shift+S sobre una malla mueve el Trigger a su centro de masa.");
+                } else if (selectedObject->shape == ShapeType::GodRay) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.36f, 1.0f), "GodRay Volumetrico: %s", selectedObject->name.c_str());
+                    ImGui::ColorEdit3("Color Rayos", &selectedObject->godRay.color.x, ImGuiColorEditFlags_NoInputs);
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Intensidad", &selectedObject->godRay.intensity, 0.05f, 2.5f, "%.2f");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Densidad Haces", &selectedObject->godRay.beamDensity, 0.1f, 1.5f, "%.2f");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Suavidad Bordes", &selectedObject->godRay.edgeSoftness, 0.10f, 0.95f, "%.2f");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Polvo Flotante", &selectedObject->godRay.dustSpeed, 0.0f, 2.0f, "%.2f");
+                    ImGui::Checkbox("Alinear con Sol/Luz", &selectedObject->godRay.alignToSunLight);
+                    if (!selectedObject->godRay.alignToSunLight) {
+                        ImGui::SetNextItemWidth(145.0f);
+                        ImGui::SliderFloat("Inclinacion", &selectedObject->godRay.beamPitchDeg, 5.0f, 89.0f, "%.0f deg");
+                        ImGui::SetNextItemWidth(145.0f);
+                        ImGui::SliderFloat("Azimut", &selectedObject->godRay.beamYawDeg, -180.0f, 180.0f, "%.0f deg");
+                    }
+                    hint("Box Volumetrico PS2: usa G (mover), R (rotar), S (escalar) y Suprimir para eliminar.");
                 } else {
                     ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.22f, 1.0f), "Objeto: %s", selectedObject->name.c_str());
 
@@ -723,7 +1171,8 @@ void EditorUI::DrawPegoAndAudioPanel(
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Audio")) {
+            if (ImGui::BeginTabItem("Audio", nullptr, tabFlagsFor(1))) {
+                activeInspectorTabIdx_ = 1;
                 ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "Sistema de Audio 3D");
                 hint("Crea objetos de sonido en el viewport (muevelos con G + X/Y/Z).");
 
@@ -738,7 +1187,33 @@ void EditorUI::DrawPegoAndAudioPanel(
 
                 ImGui::Separator();
 
+                // Always-visible selectable list of all Audio sources in the scene
+                int audioCount = 0;
+                for (const auto& ao : scene.objects) {
+                    if (ao.shape == ShapeType::Audio) ++audioCount;
+                }
+                ImGui::TextDisabled("Fuentes de Audio (%d):", audioCount);
+                if (ImGui::BeginChild("##OGE_AudioSourceList", ImVec2(-1.0f, 88.0f), true)) {
+                    for (const auto& ao : scene.objects) {
+                        if (ao.shape != ShapeType::Audio) continue;
+                        const bool isSel = (selectedObject && selectedObject->id == ao.id);
+                        const char* tag = (ao.audio.spatialMode == AudioSpatialMode::Localized) ? "[Local]" : "[Gen]";
+                        std::string label = std::string(tag) + " " + ao.name;
+                        if (ao.audio.playOnTriggerOnly) {
+                            label += ao.audio.playOncePerTrigger ? " [Trigger 1x]" : " [Trigger]";
+                        }
+                        if (ImGui::Selectable(label.c_str(), isSel)) {
+                            actions.selectObjectIdRequested = ao.id;
+                        }
+                    }
+                    if (audioCount == 0) {
+                        ImGui::TextDisabled("Sin fuentes. Crea una arriba.");
+                    }
+                }
+                ImGui::EndChild();
+
                 if (selectedObject && selectedObject->shape == ShapeType::Audio) {
+                    ImGui::Separator();
                     const bool isLoc = (selectedObject->audio.spatialMode == AudioSpatialMode::Localized);
                     ImGui::TextColored(
                         isLoc ? ImVec4(1.0f, 0.52f, 0.84f, 1.0f) : ImVec4(0.35f, 0.85f, 1.0f, 1.0f),
@@ -763,7 +1238,58 @@ void EditorUI::DrawPegoAndAudioPanel(
                     ImGui::Checkbox("Reproducir", &selectedObject->audio.playing);
                     ImGui::SameLine();
                     ImGui::Checkbox("Loop", &selectedObject->audio.loop);
-                    ImGui::Checkbox("Solo al activar Trigger", &selectedObject->audio.playOnTriggerOnly);
+
+                    if (ImGui::Checkbox("Dependiente de Box Trigger", &selectedObject->audio.playOnTriggerOnly)) {
+                        if (!selectedObject->audio.playOnTriggerOnly) {
+                            selectedObject->audio.hasTriggeredOnce = false;
+                        }
+                    }
+                    if (selectedObject->audio.playOnTriggerOnly) {
+                        ImGui::Indent(10.0f);
+                        ImGui::Checkbox("Sonar solo una vez", &selectedObject->audio.playOncePerTrigger);
+
+                        std::string trigPreview = "(Ninguno)";
+                        for (const auto& tObj : scene.objects) {
+                            if (tObj.shape == ShapeType::Trigger && tObj.id == selectedObject->audio.linkedTriggerId) {
+                                trigPreview = tObj.name;
+                                break;
+                            }
+                        }
+                        ImGui::SetNextItemWidth(135.0f);
+                        if (ImGui::BeginCombo("##AudioTrigLink", trigPreview.c_str())) {
+                            if (ImGui::Selectable("(Ninguno)", selectedObject->audio.linkedTriggerId == 0)) {
+                                selectedObject->audio.linkedTriggerId = 0;
+                            }
+                            for (auto& tObj : scene.objects) {
+                                if (tObj.shape != ShapeType::Trigger) continue;
+                                const bool isCur = (tObj.id == selectedObject->audio.linkedTriggerId);
+                                if (ImGui::Selectable(tObj.name.c_str(), isCur)) {
+                                    selectedObject->audio.linkedTriggerId = tObj.id;
+                                    tObj.trigger.action = TriggerActionType::TriggerAudio;
+                                    tObj.trigger.targetAudioObjectId = selectedObject->id;
+                                }
+                            }
+                            ImGui::EndCombo();
+                        }
+                        ImGui::SameLine();
+                        const bool eyeActive = (audioEyedropperSourceId_ == selectedObject->id);
+                        if (eyeActive) {
+                            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.72f, 0.88f, 1.0f));
+                        }
+                        if (ImGui::Button(eyeActive ? "Eligiendo..." : "Cuentagotas")) {
+                            actions.startAudioTriggerEyedropperRequested = true;
+                            actions.eyedropperAudioObjId = selectedObject->id;
+                        }
+                        if (eyeActive) {
+                            ImGui::PopStyleColor();
+                        }
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("Cuentagotas: haz clic en un Box Trigger en el espacio 3D para vincularlo a este audio.");
+                        }
+                        ImGui::Unindent(10.0f);
+                    } else {
+                        hint("Audio independiente/ambiente: inicia normal en Modo Prueba/Juego y no se reinicia por triggers.");
+                    }
 
                     ImGui::SetNextItemWidth(145.0f);
                     ImGui::SliderFloat("Volumen", &selectedObject->audio.volume, 0.0f, 2.0f, "%.2f");
@@ -783,25 +1309,14 @@ void EditorUI::DrawPegoAndAudioPanel(
                         hint("Emite siempre a volumen constante sin atenuacion ni oclusion.");
                         ImGui::Text("Nivel: %.0f%%", selectedObject->audio.effectiveGain * 100.0f);
                     }
-                } else {
-                    int audioCount = 0;
-                    for (const auto& ao : scene.objects) {
-                        if (ao.shape != ShapeType::Audio) continue;
-                        ++audioCount;
-                        const char* tag = (ao.audio.spatialMode == AudioSpatialMode::Localized) ? "[Local]" : "[General]";
-                        const std::string label = std::string(tag) + " " + ao.name;
-                        if (ImGui::Selectable(label.c_str(), false)) {
-                            actions.selectObjectIdRequested = ao.id;
-                        }
-                    }
-                    if (audioCount == 0) {
-                        hint("No hay objetos de sonido aun. Usa los botones superiores para crear uno.");
-                    }
+                } else if (audioCount > 0) {
+                    hint("Selecciona una fuente de audio en la lista superior o en el espacio 3D.");
                 }
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Personaje")) {
+            if (ImGui::BeginTabItem("Personaje", nullptr, tabFlagsFor(2))) {
+                activeInspectorTabIdx_ = 2;
                 ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.34f, 1.0f), "ALS - Personaje y Animacion");
                 hint("Importa tu .fbx con rig de Mixamo y manipulalo en 3D con G / R / S.");
 
@@ -815,7 +1330,8 @@ void EditorUI::DrawPegoAndAudioPanel(
                 }
                 if (fbxImportBusy_) ImGui::EndDisabled();
 
-                const bool hasChar = !scene.characterAssets.empty();
+                CharacterAsset* playableChar = scene.FindPlayableCharacterAsset();
+                const bool hasChar = (playableChar != nullptr);
                 const bool disableAnimImport = !hasChar || fbxImportBusy_;
                 if (disableAnimImport) ImGui::BeginDisabled();
                 if (ImGui::Button("Importar Animaciones (.fbx)", ImVec2(-1.0f, 28.0f))) {
@@ -848,7 +1364,7 @@ void EditorUI::DrawPegoAndAudioPanel(
                 }
 
                 if (hasChar) {
-                    CharacterAsset& ch = scene.characterAssets.front();
+                    CharacterAsset& ch = *playableChar;
                     ImGui::Separator();
                     ImGui::TextColored(ImVec4(0.55f, 0.90f, 0.62f, 1.0f), "%s", ch.name.c_str());
                     ImGui::TextDisabled("Huesos: %d | Vertices: %d | Clips: %d",
@@ -955,7 +1471,8 @@ void EditorUI::DrawPegoAndAudioPanel(
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("Entorno")) {
+            if (ImGui::BeginTabItem("Entorno", nullptr, tabFlagsFor(3))) {
+                activeInspectorTabIdx_ = 3;
                 ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.98f, 1.0f), "Clima y Vegetacion PS2");
 
                 // 1. PS2 Rain System
@@ -1044,7 +1561,7 @@ void EditorUI::DrawPegoAndAudioPanel(
                         gr.rebuildDirty = true;
                     }
                     ImGui::SetNextItemWidth(135.0f);
-                    if (ImGui::SliderFloat("Densidad", &gr.densityPerSqM, 1.0f, 45.0f, "%.1f /m2")) {
+                    if (ImGui::SliderFloat("Densidad", &gr.densityPerSqM, 1.0f, 120.0f, "%.1f /m2")) {
                         gr.rebuildDirty = true;
                     }
                     ImGui::SetNextItemWidth(135.0f);
@@ -1070,7 +1587,8 @@ void EditorUI::DrawPegoAndAudioPanel(
                 ImGui::EndTabItem();
             }
 
-            if (ImGui::BeginTabItem("FEGO")) {
+            if (ImGui::BeginTabItem("FEGO", nullptr, tabFlagsFor(4))) {
+                activeInspectorTabIdx_ = 4;
                 ImGui::TextColored(ImVec4(0.28f, 0.85f, 1.0f, 1.0f), "FEGO - Fluidos en Tiempo Real (PS2)");
                 hint("Inspirado en Cell Fluids: dominio celular 2.5D + emisores, drenajes, fluido inicial y efectores.");
 
@@ -1099,6 +1617,31 @@ void EditorUI::DrawPegoAndAudioPanel(
                     actions.fegoAddEffectorRequested = true;
                 }
 
+                // Seguir Personaje (dynamic effector tracking the Character on real-time sims OR baked flowmaps)
+                bool hasFollowCharEff = false;
+                for (const auto& obj : scene.objects) {
+                    if (obj.shape == ShapeType::Fluid && obj.fluid.role == FegoFluidRole::Effector && obj.fluid.followCharacter) {
+                        hasFollowCharEff = true;
+                        break;
+                    }
+                }
+                if (hasFollowCharEff) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.56f, 0.42f, 1.0f));
+                }
+                if (ImGui::Button(hasFollowCharEff ? "Seguir Personaje (Activo)" : "Seguir Personaje", ImVec2(-1.0f, 25.0f))) {
+                    actions.fegoFollowCharacterRequested = true;
+                }
+                if (hasFollowCharEff) {
+                    ImGui::PopStyleColor();
+                }
+                hint("Asigna/vincula un efector al personaje para generar olas e interactuar con simulaciones o flowmaps.");
+                int fluidInteractCount = 0;
+                for (const auto& obj : scene.objects) {
+                    if (obj.interactsWithFluid) ++fluidInteractCount;
+                }
+                ImGui::TextDisabled("Terrenos/Mallas activas con fluido: %d", fluidInteractCount);
+                hint("Clic derecho en una malla/objeto 3D -> 'Interactua con Fluidos' para que su porcion dentro del box afecte al agua.");
+
                 // Sub-volume parameters when an Inflow / Outflow / Initial / Effector is selected
                 if (selectedObject && selectedObject->shape == ShapeType::Fluid &&
                     selectedObject->fluid.role != FegoFluidRole::Container) {
@@ -1119,6 +1662,7 @@ void EditorUI::DrawPegoAndAudioPanel(
                     } else if (selectedObject->fluid.role == FegoFluidRole::Effector) {
                         ImGui::SetNextItemWidth(135.0f);
                         ImGui::SliderFloat("Fuerza Efector", &selectedObject->fluid.effectorStrength, 0.1f, 5.0f, "%.2f");
+                        ImGui::Checkbox("Seguir al Personaje", &selectedObject->fluid.followCharacter);
                     }
                 }
 
@@ -1142,6 +1686,25 @@ void EditorUI::DrawPegoAndAudioPanel(
                     ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.65f, 1.0f), "Contenedor: %s (%dx%d)",
                         activeCont->name.c_str(), fd.gridCellsX, fd.gridCellsY);
 
+                    if (fd.bakedFlowmap) {
+                        ImGui::TextColored(ImVec4(0.32f, 0.92f, 0.54f, 1.0f), "Flowmap Horneado (Infinito Activo)");
+                        if (ImGui::Button("Re-Hornear Fluido", ImVec2(142.0f, 25.0f))) {
+                            actions.fegoBakeFlowmapRequested = true;
+                            actions.fegoTargetContainerId = activeCont->id;
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Volver a Tiempo Real", ImVec2(142.0f, 25.0f))) {
+                            actions.fegoUnbakeFlowmapRequested = true;
+                            actions.fegoTargetContainerId = activeCont->id;
+                        }
+                    } else {
+                        if (ImGui::Button("Hornear Fluido (Flowmap)", ImVec2(-1.0f, 26.0f))) {
+                            actions.fegoBakeFlowmapRequested = true;
+                            actions.fegoTargetContainerId = activeCont->id;
+                        }
+                    }
+                    hint("Hornea la simulacion actual como Flowmap continuo (cascadas, fuentes, rios infinitos) con soporte interactivo.");
+
                     const char* fegoPresets[] = {
                         "Agua PS2 (Rio / Olas)", "Lava PS2 (Emisiva)", "Petroleo / Lodo Viscoso", "Acido Retro", "Personalizado"
                     };
@@ -1156,11 +1719,12 @@ void EditorUI::DrawPegoAndAudioPanel(
                         }
                     }
 
-                    const char* resLabels[] = {"PS2 Bajo (1.5x)", "PS2 Retro (3.0x)", "PS2 Detalle (5.0x)"};
-                    int resIdx = (fd.ps2Resolution < 2.2f) ? 0 : ((fd.ps2Resolution < 4.0f) ? 1 : 2);
+                    const char* resLabels[] = {"PS2 Bajo (1.5x)", "PS2 Retro (3.0x)", "PS2 Detalle (5.0x)", "PS2 Alta Prec. (7.0x)"};
+                    int resIdx = (fd.ps2Resolution < 2.2f) ? 0 : ((fd.ps2Resolution < 4.0f) ? 1 : ((fd.ps2Resolution < 6.0f) ? 2 : 3));
                     ImGui::SetNextItemWidth(195.0f);
-                    if (ImGui::Combo("Calidad Malla", &resIdx, resLabels, 3)) {
-                        fd.ps2Resolution = (resIdx == 0) ? 1.5f : ((resIdx == 1) ? 3.0f : 5.0f);
+                    if (ImGui::Combo("Calidad Malla", &resIdx, resLabels, 4)) {
+                        const float resTable[4] = {1.5f, 3.0f, 5.0f, 7.0f};
+                        fd.ps2Resolution = resTable[resIdx];
                         fd.resetRequested = true;
                     }
 
@@ -1202,6 +1766,427 @@ void EditorUI::DrawPegoAndAudioPanel(
                 }
                 ImGui::EndTabItem();
             }
+
+            if (ImGui::BeginTabItem("BOGE", nullptr, tabFlagsFor(5))) {
+                activeInspectorTabIdx_ = 5;
+                ImGui::TextColored(ImVec4(1.0f, 0.56f, 0.24f, 1.0f), "BOGE - Destruccion (NVIDIA Blast)");
+                hint("Fractura Voronoi real integrada con colisiones dinamicas de PEGO y acciones del personaje.");
+
+                const bool eligibleForBoge = selectedObject && (
+                    selectedObject->shape == ShapeType::Box ||
+                    selectedObject->shape == ShapeType::Sphere ||
+                    selectedObject->shape == ShapeType::Cylinder ||
+                    selectedObject->shape == ShapeType::Capsule ||
+                    selectedObject->shape == ShapeType::Mesh
+                );
+
+                if (!eligibleForBoge) ImGui::BeginDisabled();
+                if (ImGui::Button("Convertir en Destructible", ImVec2(-1.0f, 28.0f))) {
+                    actions.bogeConvertSelectedRequested = true;
+                    actions.targetBogeObjId = selectedObject ? selectedObject->id : 0;
+                }
+                if (!eligibleForBoge) ImGui::EndDisabled();
+
+                if (!eligibleForBoge) {
+                    hint("Selecciona un objeto o conjunto de mallas 3D en la escena para hacerlo destructible.");
+                } else if (selectedObject->boge.enabled) {
+                    ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.58f, 1.0f), "Destructible Activo: %s", selectedObject->name.c_str());
+                    if (selectedObject->boge.detectedPartIslands > 1) {
+                        ImGui::TextDisabled("Partes/mallas detectadas: %d", selectedObject->boge.detectedPartIslands);
+                    }
+                    if (ImGui::Button("Desactivar Destructible", ImVec2(-1.0f, 22.0f))) {
+                        actions.bogeDisableSelectedRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+
+                    ImGui::Separator();
+                    const char* compLevels[] = {
+                        "Alta (Voronoi Preciso - Defecto)",
+                        "Media (Equilibrada)",
+                        "Rapida (Ligera)",
+                        "Personalizada"
+                    };
+                    int compIdx = static_cast<int>(selectedObject->boge.complexity);
+                    ImGui::SetNextItemWidth(205.0f);
+                    if (ImGui::Combo("Complejidad", &compIdx, compLevels, 4)) {
+                        const auto chosen = static_cast<BogeComplexityLevel>(compIdx);
+                        if (chosen != BogeComplexityLevel::Custom) {
+                            ApplyBogeComplexityPreset(selectedObject->boge, chosen);
+                        } else {
+                            selectedObject->boge.complexity = BogeComplexityLevel::Custom;
+                        }
+                        actions.bogeRebuildRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+
+                    ImGui::SetNextItemWidth(135.0f);
+                    if (ImGui::SliderInt("Fragmentos", &selectedObject->boge.fragmentCount, 4, 64)) {
+                        selectedObject->boge.complexity = BogeComplexityLevel::Custom;
+                        actions.bogeRebuildRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+                    ImGui::SetNextItemWidth(135.0f);
+                    if (ImGui::SliderFloat("Resistencia", &selectedObject->boge.bondStrength, 5.0f, 1500.0f, "%.0f")) {
+                        actions.bogeRebuildRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Umbral PEGO", &selectedObject->boge.impactThreshold, 1.0f, 150.0f, "%.1f Ns");
+                    hint("Impulso minimo de un objeto dinamico de PEGO para fracturar este objeto.");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Radio Dano", &selectedObject->boge.damageRadiusMeters, 0.3f, 8.0f, "%.2f m");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Dispersion", &selectedObject->boge.scatterImpulse, 0.0f, 20.0f, "%.1f");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Masa Trozos", &selectedObject->boge.fragmentMassScale, 0.1f, 5.0f, "%.2fx");
+                    if (ImGui::Checkbox("Anclar Base (Estructura)", &selectedObject->boge.supportAnchoredBase)) {
+                        actions.bogeRebuildRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+                    ImGui::Checkbox("Precalcular y Desvanecer Trozos", &selectedObject->boge.prebakedDebrisFadeOut);
+                    hint("Si esta activo, calcula la trayectoria fisica exacta al romperse, desactiva las colisiones en vivo de las piezas y las desvanece suavemente al quedar quietas. Si esta desactivado, conservan colisiones fisicas normales.");
+                    ImGui::ColorEdit3("Color Interior", &selectedObject->boge.interiorColor.x, ImGuiColorEditFlags_NoInputs);
+                    ImGui::SetNextItemWidth(120.0f);
+                    if (ImGui::InputInt("Semilla", &selectedObject->boge.randomSeed)) {
+                        actions.bogeRebuildRequested = true;
+                        actions.targetBogeObjId = selectedObject->id;
+                    }
+
+                    ImGui::Separator();
+                    ImGui::Text("Acciones que Destruyen:");
+                    ImGui::SameLine();
+                    if (ImGui::Button("+", ImVec2(26.0f, 20.0f))) {
+                        ImGui::OpenPopup("##OGE_BogeAddActionPopup");
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Anadir accion del personaje que rompe este destructible.");
+                    }
+
+                    if (ImGui::BeginPopup("##OGE_BogeAddActionPopup")) {
+                        auto addBogeAction = [&](CharacterAnimRole role, uint32_t clipId, const std::string& label) {
+                            for (const auto& ex : selectedObject->boge.destroyActions) {
+                                if (ex.role == role && ex.clipId == clipId) return;
+                            }
+                            selectedObject->boge.destroyActions.push_back({role, clipId, label});
+                        };
+
+                        const CharacterAnimRole baseRoles[] = {
+                            CharacterAnimRole::AttackPrimary,
+                            CharacterAnimRole::AttackSecondary,
+                            CharacterAnimRole::AimShoot,
+                            CharacterAnimRole::Interact,
+                            CharacterAnimRole::Run,
+                            CharacterAnimRole::Jump
+                        };
+                        for (CharacterAnimRole r : baseRoles) {
+                            const std::string lbl = FormatCharacterActionLabel(r);
+                            if (ImGui::MenuItem(lbl.c_str())) {
+                                addBogeAction(r, 0, lbl);
+                            }
+                        }
+                        if (!scene.characterAssets.empty() && !scene.characterAssets.front().animations.empty()) {
+                            ImGui::Separator();
+                            for (const auto& clip : scene.characterAssets.front().animations) {
+                                if (clip.role == CharacterAnimRole::Idle || clip.role == CharacterAnimRole::Walk ||
+                                    clip.role == CharacterAnimRole::Swim) {
+                                    continue;
+                                }
+                                const std::string lbl = "[Anim] " + clip.name;
+                                if (ImGui::MenuItem(lbl.c_str())) {
+                                    addBogeAction(clip.role, clip.id, lbl);
+                                }
+                            }
+                        }
+                        ImGui::EndPopup();
+                    }
+
+                    if (ImGui::BeginChild("##OGE_BogeActionsList", ImVec2(-1.0f, 84.0f), true)) {
+                        int removeIdx = -1;
+                        for (size_t i = 0; i < selectedObject->boge.destroyActions.size(); ++i) {
+                            const auto& act = selectedObject->boge.destroyActions[i];
+                            ImGui::PushID(static_cast<int>(i));
+                            if (ImGui::SmallButton("X")) {
+                                removeIdx = static_cast<int>(i);
+                            }
+                            ImGui::SameLine();
+                            ImGui::TextUnformatted(act.displayName.c_str());
+                            ImGui::PopID();
+                        }
+                        if (removeIdx >= 0) {
+                            selectedObject->boge.destroyActions.erase(
+                                selectedObject->boge.destroyActions.begin() + removeIdx
+                            );
+                        }
+                        if (selectedObject->boge.destroyActions.empty()) {
+                            ImGui::TextDisabled("Lista vacia. Pulsa + para anadir acciones.");
+                        }
+                    }
+                    ImGui::EndChild();
+                } else {
+                    hint("Pulsa 'Convertir en Destructible' para aplicar fractura Voronoi Blast (tambien interactua con objetos dinamicos de PEGO).");
+                }
+                ImGui::Separator();
+                if (ImGui::Button("Cargar Escena Demo Destruccion", ImVec2(-1.0f, 24.0f))) {
+                    actions.loadBogeDemoRequested = true;
+                }
+                hint("Abre una arena lista con muro rompible, esfera PEGO, ariete kinematico y choque mutuo (pulsa P).");
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("OGRE", nullptr, tabFlagsFor(6))) {
+                activeInspectorTabIdx_ = 6;
+                auto& og = scene.ogreSettings;
+                ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "OGRE Render Engine (PS2 EE+GS)");
+                if (renderMode != RenderMode::OGRE) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.42f, 0.72f, 1.0f));
+                    if (ImGui::Button("Activar Motor OGRE (PS2)", ImVec2(-1.0f, 24.0f))) {
+                        actions.toggleRenderModeRequested = true;
+                    }
+                    ImGui::PopStyleColor();
+                    hint("Cambia la vista de 'Normal' a 'OGRE' para visualizar todos los ajustes PS2 en tiempo real.");
+                } else {
+                    hint("Motor activo: Pipeline Graphics Synthesizer + Emotion Engine.");
+                }
+
+                ImGui::Separator();
+                const char* presetLabels[] = {
+                    "Personalizado",
+                    "PS2 Clasico (Base)",
+                    "Shadow of the Colossus (Bloom/Niebla)",
+                    "God of War II (Contraste/Rim)",
+                    "Gran Turismo 4 (480p/ClearCoat)",
+                    "Metal Gear Solid 3 (Jungla/Grano)",
+                    "Burnout 3 / Black (Velocity/Grit)",
+                    "Tekken 5 (60fps/Piel Wrap)",
+                    "Prince of Persia: Two Thrones (Arenas)"
+                };
+                int presetIdx = static_cast<int>(og.preset);
+                ImGui::SetNextItemWidth(-1.0f);
+                if (ImGui::Combo("##OgreShowcasePreset", &presetIdx, presetLabels, 9)) {
+                    const auto chosen = static_cast<OgreShowcasePreset>(presetIdx);
+                    if (chosen != OgreShowcasePreset::Custom) {
+                        ApplyOgreShowcasePreset(og, chosen);
+                        ogreBloomIntensity = og.bloomIntensity;
+                        ogreBlurIntensity = og.defocusBlur;
+                        actions.ogreApplyTextureSettingsRequested = true;
+                    } else {
+                        og.preset = chosen;
+                    }
+                }
+                hint("Perfil maestro inspirado en los juegos insignia de PS2.");
+
+                auto markCustom = [&]() { og.preset = OgreShowcasePreset::Custom; };
+
+                if (ImGui::CollapsingHeader("1. Graphics Synthesizer & CRT", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const char* resModes[] = {
+                        "512x448i (SotC / MGS3)",
+                        "640x448i (NTSC Estandar)",
+                        "640x448p (Progresivo GT4/T5)",
+                        "800x448 (Widescreen)"
+                    };
+                    int rIdx = static_cast<int>(og.gsResolution);
+                    ImGui::SetNextItemWidth(165.0f);
+                    if (ImGui::Combo("Resolucion GS", &rIdx, resModes, 4)) {
+                        og.gsResolution = static_cast<OgreGsResolutionMode>(rIdx);
+                        markCustom();
+                    }
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Scanlines CRT", &og.interlaceScanlines, 0.0f, 1.0f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Curvatura CRT", &og.crtCurvature, 0.0f, 0.35f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Chroma RCA", &og.rcaCompositeChroma, 0.0f, 0.60f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Dither Bayer", &og.gsDitherStrength, 0.0f, 1.0f, "%.2f")) markCustom();
+                    if (ImGui::Checkbox("16-bit RGB555 GS", &og.gs16BitQuantize)) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Snap Vertices", &og.vertexSnapJitter, 0.0f, 1.0f, "%.2f")) markCustom();
+                }
+
+                if (ImGui::CollapsingHeader("2. Bloom & Motion Blur (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Bloom PS2", &og.bloomIntensity, 0.0f, 2.0f, "%.2f")) {
+                        ogreBloomIntensity = og.bloomIntensity;
+                        markCustom();
+                    }
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Umbral Bloom", &og.bloomThreshold, 0.25f, 1.25f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Calidez Bloom", &og.bloomTintWarmth, 0.0f, 1.0f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Defocus Blur", &og.defocusBlur, 0.0f, 1.0f, "%.2f")) {
+                        ogreBlurIntensity = og.defocusBlur;
+                        markCustom();
+                    }
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Motion Blur", &og.motionBlurAmount, 0.0f, 0.90f, "%.2f")) markCustom();
+                }
+
+                if (ImGui::CollapsingHeader("3. Texturas & eDRAM 4 MB", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const float usedMb = static_cast<float>(textures.GetTotalVramBytes()) / (1024.0f * 1024.0f);
+                    const float budgetFrac = std::clamp(usedMb / 4.0f, 0.0f, 1.5f);
+                    char vramBuf[64];
+                    std::snprintf(vramBuf, sizeof(vramBuf), "%.2f / 4.00 MB GS eDRAM", usedMb);
+                    if (usedMb > 4.0f) {
+                        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.88f, 0.28f, 0.22f, 1.0f));
+                    }
+                    ImGui::ProgressBar(std::min(budgetFrac, 1.0f), ImVec2(-1.0f, 18.0f), vramBuf);
+                    if (usedMb > 4.0f) {
+                        ImGui::PopStyleColor();
+                    }
+
+                    const char* filtModes[] = {"Bilineal Mipmap", "Anisotropico (GT4/Black)", "Nearest Retro"};
+                    int fIdx = static_cast<int>(og.textureFilter);
+                    ImGui::SetNextItemWidth(165.0f);
+                    if (ImGui::Combo("Filtrado", &fIdx, filtModes, 3)) {
+                        og.textureFilter = static_cast<OgreTextureFilterMode>(fIdx);
+                        actions.ogreApplyTextureSettingsRequested = true;
+                        markCustom();
+                    }
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Mip LOD Bias", &og.textureMipLodBias, -1.5f, 1.5f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Micro-Grano", &og.surfaceMicroGrit, 0.0f, 1.2f, "%.2f")) markCustom();
+                    if (ImGui::Checkbox("Paleta CLUT Cuantizada", &og.clutPaletteQuantize)) {
+                        actions.ogreApplyTextureSettingsRequested = true;
+                        markCustom();
+                    }
+                    if (og.clutPaletteQuantize) {
+                        ImGui::SetNextItemWidth(145.0f);
+                        if (ImGui::SliderInt("Niveles CLUT", &og.clutColorLevels, 8, 64)) {
+                            actions.ogreApplyTextureSettingsRequested = true;
+                            markCustom();
+                        }
+                    }
+                }
+
+                if (ImGui::CollapsingHeader("4. Iluminacion, Niebla & Baking", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Exposicion", &og.exposure, 0.50f, 2.20f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Contraste EE", &og.shadowContrast, 0.70f, 1.80f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Rim Light", &og.rimLightIntensity, 0.0f, 1.50f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Clear Coat GT4", &og.globalClearCoat, 0.0f, 1.0f, "%.2f")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Wrap Piel/Tela", &og.globalWrapDiffuse, 0.0f, 1.0f, "%.2f")) markCustom();
+
+                    ImGui::Separator();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Niebla Inicio", &og.fogStartMeters, 4.0f, 100.0f, "%.1f m")) markCustom();
+                    ImGui::SetNextItemWidth(145.0f);
+                    if (ImGui::SliderFloat("Densidad Niebla", &og.fogDensity, 0.0f, 2.0f, "%.2f")) markCustom();
+                    if (ImGui::ColorEdit3("Color Niebla", &og.fogColor.x, ImGuiColorEditFlags_NoInputs)) markCustom();
+                    if (ImGui::ColorEdit3("Grado Color", &og.colorGradeTint.x, ImGuiColorEditFlags_NoInputs)) markCustom();
+
+                    ImGui::Separator();
+                    ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.40f, 1.0f), "LightBaker PS2 (AO + Rebote)");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("AO Hemisferica", &og.bakeAoStrength, 0.0f, 1.0f, "%.2f");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Rebote Indirecto", &og.bakeBounceIntensity, 0.0f, 1.0f, "%.2f");
+                    ImGui::SetNextItemWidth(145.0f);
+                    ImGui::SliderFloat("Penumbra Suave", &og.bakeSoftness, 0.0f, 1.0f, "%.2f");
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.68f, 0.44f, 0.16f, 1.0f));
+                    if (ImGui::Button("Hornear Toda la Escena", ImVec2(-1.0f, 24.0f))) {
+                        actions.ogreBakeAllSceneRequested = true;
+                    }
+                    ImGui::PopStyleColor();
+                    hint("Precalcula AO hemisferica, penumbra 5-tap y radiosity bounce en las mallas.");
+                }
+
+                if (ImGui::CollapsingHeader("5. GodRays Volumetricos (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.66f, 0.50f, 0.16f, 1.0f));
+                    if (ImGui::Button("Anadir Box Volumetrico GodRay", ImVec2(-1.0f, 25.0f))) {
+                        actions.addGodRayBoxRequested = true;
+                    }
+                    ImGui::PopStyleColor();
+                    hint("Crea un volumen de haces volumetricos estilo PS2. Manipula con G / R / S y Suprimir.");
+                    if (selectedObject && selectedObject->shape == ShapeType::GodRay) {
+                        ImGui::Separator();
+                        ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.36f, 1.0f), "Activo: %s", selectedObject->name.c_str());
+                        ImGui::ColorEdit3("Color##OGREGR", &selectedObject->godRay.color.x, ImGuiColorEditFlags_NoInputs);
+                        ImGui::SetNextItemWidth(145.0f);
+                        ImGui::SliderFloat("Intensidad##OGREGR", &selectedObject->godRay.intensity, 0.05f, 2.5f, "%.2f");
+                        ImGui::SetNextItemWidth(145.0f);
+                        ImGui::SliderFloat("Haces##OGREGR", &selectedObject->godRay.beamDensity, 0.1f, 1.5f, "%.2f");
+                        ImGui::SetNextItemWidth(145.0f);
+                        ImGui::SliderFloat("Suavidad##OGREGR", &selectedObject->godRay.edgeSoftness, 0.10f, 0.95f, "%.2f");
+                    }
+                }
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("NPCs", nullptr, tabFlagsFor(7))) {
+                activeInspectorTabIdx_ = 7;
+                ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.65f, 1.0f), "NPCs - Companero IA (Mixamo)");
+                hint("Importa un personaje riggeado (Mixamo .fbx) y su carpeta de animaciones.");
+
+                if (fbxImportBusy_) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.28f, 1.0f), "Importando FBX en segundo plano...");
+                }
+
+                SceneObject* npcObj = scene.FindNpcObject();
+                CharacterAsset* npcChar = scene.FindNpcCharacterAsset();
+
+                if (fbxImportBusy_) ImGui::BeginDisabled();
+                if (ImGui::Button("Importar Companero (.fbx)", ImVec2(-1.0f, 28.0f))) {
+                    actions.importNpcFbxRequested = true;
+                }
+                if (fbxImportBusy_) ImGui::EndDisabled();
+
+                const bool disableNpcAnim = (npcChar == nullptr) || fbxImportBusy_;
+                if (disableNpcAnim) ImGui::BeginDisabled();
+                if (ImGui::Button("Importar Animaciones Companero (.fbx)", ImVec2(-1.0f, 26.0f))) {
+                    actions.importNpcAnimationsFolderRequested = true;
+                }
+                if (disableNpcAnim) ImGui::EndDisabled();
+
+                if (!npcObj || !npcChar) ImGui::BeginDisabled();
+                if (ImGui::Button("Aplicar Fisicas de Companero", ImVec2(-1.0f, 26.0f))) {
+                    actions.applyNpcPhysicsRequested = true;
+                }
+                if (!npcObj || !npcChar) ImGui::EndDisabled();
+
+                if (npcObj && npcChar) {
+                    ImGui::Separator();
+                    ImGui::Checkbox("Companero Activo", &npcObj->npc.enabled);
+                    ImGui::TextColored(ImVec4(0.55f, 0.94f, 0.72f, 1.0f), "%s", npcChar->name.c_str());
+                    ImGui::TextDisabled("Huesos: %d | Clips: %d | Fisica: %s",
+                        static_cast<int>(npcChar->bones.size()),
+                        static_cast<int>(npcChar->animations.size()),
+                        npcChar->characterPhysicsApplied ? "Activa" : "Pendiente");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Dist. Companero", &npcObj->npc.followDistanceMeters, 1.2f, 6.0f, "%.1f m");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Vel. Caminar##NPC", &npcObj->npc.walkSpeed, 1.0f, 5.0f, "%.1f m/s");
+                    ImGui::SetNextItemWidth(135.0f);
+                    ImGui::SliderFloat("Vel. Correr##NPC", &npcObj->npc.runSpeed, 2.5f, 10.0f, "%.1f m/s");
+                    ImGui::Checkbox("Foot IK##NPC", &npcChar->enableFootIK);
+                    ImGui::Checkbox("Hand IK##NPC", &npcChar->enableWallHandIK);
+
+                    if (!npcObj->npc.runtimeScheduleSummary.empty()) {
+                        ImGui::Separator();
+                        ImGui::TextDisabled("Plan IA (60%% seguir / 40%% extras):");
+                        ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX());
+                        ImGui::TextUnformatted(npcObj->npc.runtimeScheduleSummary.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                    if (!npcObj->npc.runtimeStateLabel.empty()) {
+                        ImGui::TextColored(ImVec4(0.45f, 0.90f, 1.0f, 1.0f), "Estado: %s", npcObj->npc.runtimeStateLabel.c_str());
+                    }
+                    if (!npcChar->animations.empty() && ImGui::CollapsingHeader("Clips Detectados (Mixamo)")) {
+                        for (const auto& clip : npcChar->animations) {
+                            ImGui::TextDisabled(" - %s (%d fr)", clip.name.c_str(), clip.frameCount);
+                        }
+                    }
+                } else {
+                    hint("Importa X Bot.fbx u otra malla Mixamo para crear tu Companero.");
+                }
+                ImGui::EndTabItem();
+            }
+            pendingInspectorTabSelectIdx_ = -1;
             ImGui::EndTabBar();
         }
     }
@@ -1220,8 +2205,22 @@ void EditorUI::DrawMaterialNodeEditor(
     const float halfW = std::floor(viewport->WorkSize.x * 0.5f);
     const float fullH = viewport->WorkSize.y;
 
-    const uint32_t activeMatId = (selectedObject && selectedObject->shape != ShapeType::Light)
-        ? selectedObject->materialId
+    const bool hasSelectableObj = (!editingEnvironment_ && selectedObject != nullptr && selectedObject->shape != ShapeType::Light);
+    if (hasSelectableObj) {
+        if (selectedObject->id != lastSelectedSlotObjId_) {
+            activeMaterialSlot_ = 0;
+            lastSelectedSlotObjId_ = selectedObject->id;
+        }
+        const int slotCount = std::max(1, std::min(9, static_cast<int>(selectedObject->materialSlots.size())));
+        activeMaterialSlot_ = std::clamp(activeMaterialSlot_, 0, slotCount - 1);
+    } else {
+        activeMaterialSlot_ = 0;
+        lastSelectedSlotObjId_ = 0;
+    }
+    actions.activeMaterialSlotIdx = activeMaterialSlot_;
+
+    const uint32_t activeMatId = hasSelectableObj
+        ? selectedObject->GetSlotMaterialId(static_cast<size_t>(activeMaterialSlot_))
         : 1;
     actions.targetMaterialId = activeMatId;
     actions.editingEnvironment = editingEnvironment_;
@@ -1293,6 +2292,220 @@ void EditorUI::DrawMaterialNodeEditor(
         if (ImGui::Button("X", ImVec2(kCloseW, 22.0f))) {
             nodeGrabActive_ = false;
             actions.closeMaterialEditorRequested = true;
+        }
+
+        // Blender-style Material Manager Bar (dropdown list, rename, + New, Duplicate)
+        if (!editingEnvironment_) {
+            if (hasSelectableObj) {
+                const int slotCount = std::max(1, std::min(9, static_cast<int>(selectedObject->materialSlots.size())));
+                ImGui::TextDisabled("Slots:");
+                for (int si = 0; si < slotCount; ++si) {
+                    ImGui::SameLine(0.0f, 4.0f);
+                    const uint32_t sMatId = selectedObject->GetSlotMaterialId(static_cast<size_t>(si));
+                    const EvaluatedOgreSurface sEv = materials.EvaluateSurface(sMatId);
+                    const bool isCur = (si == activeMaterialSlot_);
+                    char sLbl[32];
+                    std::snprintf(sLbl, sizeof(sLbl), "%d%s##SlotBtn_%d", si + 1, sEv.hasVideo ? "*" : "", si);
+                    if (isCur) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.54f, 0.88f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.32f, 0.62f, 0.95f, 1.0f));
+                    }
+                    if (ImGui::SmallButton(sLbl)) {
+                        activeMaterialSlot_ = si;
+                        actions.activeMaterialSlotIdx = si;
+                    }
+                    if (isCur) ImGui::PopStyleColor(2);
+                    if (ImGui::IsItemHovered()) {
+                        const OgreMaterialGraph* sg = materials.FindGraph(sMatId);
+                        ImGui::SetTooltip(
+                            "Slot %d: %s%s\n(Pulsa Q en 3D para seleccionar caras y tecla %d para asignar)",
+                            si + 1,
+                            sg ? sg->name.c_str() : "Material",
+                            sEv.hasVideo ? " [VIDEO]" : "",
+                            si + 1
+                        );
+                    }
+                }
+                if (slotCount < 9) {
+                    ImGui::SameLine(0.0f, 6.0f);
+                    if (ImGui::SmallButton("+##AddMatSlot")) {
+                        actions.addMaterialSlotRequested = true;
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Agregar nuevo slot de material (max 9)");
+                    }
+                }
+                if (slotCount > 1) {
+                    ImGui::SameLine(0.0f, 3.0f);
+                    if (ImGui::SmallButton("-##RemMatSlot")) {
+                        actions.removeMaterialSlotRequested = true;
+                        actions.removeMaterialSlotIdx = (activeMaterialSlot_ > 0) ? activeMaterialSlot_ : (slotCount - 1);
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Quitar el slot de material seleccionado");
+                    }
+                }
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::TextDisabled("(Tecla Q en 3D: Asignar caras)");
+            }
+
+            int usageCount = 0;
+            for (const auto& so : scene.objects) {
+                if (so.shape == ShapeType::Light) continue;
+                bool uses = (so.materialId == activeMatId);
+                for (uint32_t sid : so.materialSlots) {
+                    if (sid == activeMatId) uses = true;
+                }
+                if (uses) ++usageCount;
+            }
+
+            const char* canAssignHint = (selectedObject && selectedObject->shape != ShapeType::Light)
+                ? "Desplegar lista de materiales existentes para asignar al objeto seleccionado"
+                : "Lista de materiales existentes (selecciona una malla u objeto para reasignar)";
+
+            const std::string dropLabel = std::string("v Materiales (") + std::to_string(materials.Graphs().size()) + ")";
+            if (ImGui::Button(dropLabel.c_str(), ImVec2(138.0f, 22.0f))) {
+                ImGui::OpenPopup("##OGE_MaterialManagerPopup");
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", canAssignHint);
+            }
+
+            if (ImGui::BeginPopup("##OGE_MaterialManagerPopup")) {
+                static char matFilter[64] = {};
+                ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "Gestor de Materiales OGRE");
+                ImGui::SetNextItemWidth(260.0f);
+                ImGui::InputTextWithHint("##MatSearchFilter", "Buscar material...", matFilter, sizeof(matFilter));
+                ImGui::Separator();
+
+                std::string fLow(matFilter);
+                for (char& ch : fLow) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+
+                std::vector<uint32_t> sortedMatIds;
+                sortedMatIds.reserve(materials.Graphs().size());
+                for (const auto& [mid, _g] : materials.Graphs()) {
+                    sortedMatIds.push_back(mid);
+                }
+                std::sort(sortedMatIds.begin(), sortedMatIds.end());
+
+                auto surfaceTagFor = [](const EvaluatedOgreSurface& s) -> const char* {
+                    if (!s.hasCustomSurface) return "Por defecto";
+                    switch (s.surfaceType) {
+                    case OgreNodeType::Base:     return "Base";
+                    case OgreNodeType::Metal:    return "Metal";
+                    case OgreNodeType::Glass:    return "Vidrio";
+                    case OgreNodeType::Water:    return "Agua";
+                    case OgreNodeType::Emissive: return "Emisivo";
+                    case OgreNodeType::Fur:      return "Pelaje";
+                    case OgreNodeType::Volume:   return "Volumen";
+                    default:                     return "Personalizado";
+                    }
+                };
+
+                const bool canAssignToObj = (selectedObject != nullptr && selectedObject->shape != ShapeType::Light);
+                if (!canAssignToObj) {
+                    ImGui::TextDisabled("Selecciona un objeto en 3D para asignarle un material.");
+                }
+
+                for (uint32_t mid : sortedMatIds) {
+                    const OgreMaterialGraph* gPtr = materials.FindGraph(mid);
+                    if (!gPtr) continue;
+                    std::string nLow = gPtr->name;
+                    for (char& ch : nLow) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                    if (!fLow.empty() && nLow.find(fLow) == std::string::npos) continue;
+
+                    int objUsers = 0;
+                    for (const auto& so : scene.objects) {
+                        if (so.shape == ShapeType::Light) continue;
+                        bool u = (so.materialId == mid);
+                        for (uint32_t sid : so.materialSlots) {
+                            if (sid == mid) u = true;
+                        }
+                        if (u) ++objUsers;
+                    }
+                    const EvaluatedOgreSurface ev = materials.EvaluateSurface(mid);
+
+                    ImGui::PushID(static_cast<int>(mid));
+                    ImGui::ColorButton(
+                        "##MatSwatch",
+                        ImVec4(ev.color.r, ev.color.g, ev.color.b, 1.0f),
+                        ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker | ImGuiColorEditFlags_NoBorder,
+                        ImVec2(14.0f, 14.0f)
+                    );
+                    ImGui::SameLine();
+
+                    char rowText[192];
+                    std::snprintf(
+                        rowText,
+                        sizeof(rowText),
+                        "%s  [%s | %d %s]",
+                        gPtr->name.c_str(),
+                        surfaceTagFor(ev),
+                        objUsers,
+                        (objUsers == 1) ? "obj" : "objs"
+                    );
+                    if (ImGui::Selectable(
+                            rowText,
+                            mid == activeMatId,
+                            canAssignToObj ? ImGuiSelectableFlags_AllowOverlap : (ImGuiSelectableFlags_Disabled | ImGuiSelectableFlags_AllowOverlap),
+                            ImVec2(238.0f, 18.0f)
+                        )) {
+                        if (canAssignToObj && mid != activeMatId) {
+                            actions.assignMaterialIdRequested = mid;
+                        }
+                        ImGui::CloseCurrentPopup();
+                    }
+                    if (materials.Graphs().size() > 1) {
+                        ImGui::SameLine(0.0f, 8.0f);
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.56f, 0.20f, 0.20f, 0.85f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.25f, 0.25f, 1.0f));
+                        if (ImGui::SmallButton("-##DelMatRow")) {
+                            actions.deleteMaterialIdRequested = mid;
+                        }
+                        ImGui::PopStyleColor(2);
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("Eliminar material '%s'", gPtr->name.c_str());
+                        }
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndPopup();
+            }
+
+            ImGui::SameLine();
+            const float availBarW = std::max(halfW - 24.0f, 360.0f);
+            const float nameW = std::clamp(availBarW - 355.0f, 110.0f, 240.0f);
+            char matNameBuf[96] = {};
+            std::snprintf(matNameBuf, sizeof(matNameBuf), "%s", graph.name.c_str());
+            ImGui::SetNextItemWidth(nameW);
+            if (ImGui::InputText("##OgreMatNameEdit", matNameBuf, sizeof(matNameBuf))) {
+                graph.name = matNameBuf;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit() && graph.name.empty()) {
+                graph.name = "Material #" + std::to_string(graph.id);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Nombre del material activo (ID #%u)", graph.id);
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("+ Nuevo", ImVec2(64.0f, 22.0f))) {
+                actions.createNewMaterialRequested = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Crear un material nuevo independiente para el objeto activo");
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Duplicar", ImVec2(64.0f, 22.0f))) {
+                actions.duplicateMaterialRequested = true;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Duplicar este material (con todos sus nodos) y asignarlo al objeto activo");
+            }
+
+            ImGui::SameLine();
+            ImGui::TextDisabled("(%d %s)", usageCount, (usageCount == 1) ? "obj" : "objs");
         }
         ImGui::Separator();
 
@@ -1528,6 +2741,14 @@ void EditorUI::DrawMaterialNodeEditor(
                     ImGui::SliderFloat("Rugos.", &node.roughness, 0.05f, 1.0f, "%.2f");
                     ImGui::SliderFloat("Spec GS", &node.gsSpecular, 0.0f, 1.2f, "%.2f");
                     ImGui::SliderFloat("Normal", &node.normalStrength, 0.0f, 2.0f, "%.2f");
+                    ImGui::SliderFloat("Clear Coat", &node.clearCoat, 0.0f, 1.2f, "%.2f");
+                    ImGui::SliderFloat("Rim Luz", &node.rimBoost, 0.0f, 1.2f, "%.2f");
+                    ImGui::SliderFloat("Wrap Piel", &node.wrapDiffuse, 0.0f, 1.0f, "%.2f");
+                    ImGui::SliderFloat("Micro Grano", &node.detailGrit, 0.0f, 1.2f, "%.2f");
+                    if (ImGui::Button("Cargar Video / Img", ImVec2(itemW, 20.0f * graph.zoom))) {
+                        actions.loadVideoForBaseRequested = true;
+                        actions.targetVideoBaseNodeId = node.id;
+                    }
                     break;
                 }
                 case OgreNodeType::Metal:
@@ -1536,6 +2757,9 @@ void EditorUI::DrawMaterialNodeEditor(
                     ImGui::SliderFloat("Cromo", &node.envReflection, 0.0f, 1.5f, "%.2f");
                     ImGui::SliderFloat("Rugos.", &node.roughness, 0.05f, 1.0f, "%.2f");
                     ImGui::SliderFloat("Aniso", &node.anisotropy, 0.0f, 1.0f, "%.2f");
+                    ImGui::SliderFloat("Clear Coat", &node.clearCoat, 0.0f, 1.2f, "%.2f");
+                    ImGui::SliderFloat("Rim Luz", &node.rimBoost, 0.0f, 1.2f, "%.2f");
+                    ImGui::SliderFloat("Micro Grano", &node.detailGrit, 0.0f, 1.2f, "%.2f");
                     break;
                 case OgreNodeType::Glass:
                     ImGui::ColorEdit3("Tinte", &node.baseColor.x, ImGuiColorEditFlags_NoInputs);
@@ -1557,6 +2781,10 @@ void EditorUI::DrawMaterialNodeEditor(
                     ImGui::ColorEdit3("Emision", &node.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
                     ImGui::SliderFloat("Intens.", &node.emissiveIntensity, 0.2f, 5.0f, "%.2f");
                     ImGui::SliderFloat("Pulso Hz", &node.emissivePulseHz, 0.0f, 4.0f, "%.2f");
+                    if (ImGui::Button("Cargar Video / Img", ImVec2(itemW, 20.0f * graph.zoom))) {
+                        actions.loadVideoForBaseRequested = true;
+                        actions.targetVideoBaseNodeId = node.id;
+                    }
                     break;
                 case OgreNodeType::Fur:
                     ImGui::ColorEdit3("Raiz", &node.furRootColor.x, ImGuiColorEditFlags_NoInputs);
@@ -1602,10 +2830,19 @@ void EditorUI::DrawMaterialNodeEditor(
                     break;
                 case OgreNodeType::TextureImage: {
                     const LoadedTexture* tex = textures.FindTexture(node.textureId);
-                    if (tex) {
+                    if (tex && tex->isVideo) {
+                        ImGui::TextColored(
+                            ImVec4(0.45f, 0.90f, 1.0f, 1.0f),
+                            "[VIDEO] %s (%dx%d | %.0ffps)",
+                            tex->displayName.c_str(),
+                            tex->width,
+                            tex->height,
+                            tex->videoFps
+                        );
+                    } else if (tex) {
                         ImGui::TextDisabled("%s (%dx%d PS2)", tex->displayName.c_str(), tex->width, tex->height);
                     } else {
-                        ImGui::TextDisabled("Sin imagen");
+                        ImGui::TextDisabled("Sin imagen / video");
                     }
                     break;
                 }
@@ -1690,7 +2927,7 @@ void EditorUI::DrawMaterialNodeEditor(
 
         // Bottom subtle Node Editor shortcuts hint
         ImGui::SetCursorScreenPos(ImVec2(canvasP0.x + 10.0f, canvasP1.y - 22.0f));
-        ImGui::TextDisabled("Shift+A: Agregar Nodo | G: Mover Nodo | Ctrl+T (en Base): Texturas | Rueda: Zoom/Pan");
+        ImGui::TextDisabled("Shift+A: Agregar Nodo | G: Mover Nodo | Ctrl+T (en Base/Emisivo): Texturas/Video | Rueda: Zoom/Pan");
 
         // Shift+A Add Material Node Popup
         if (openNodeAddMenu) {
@@ -1744,6 +2981,47 @@ void EditorUI::DrawMaterialNodeEditor(
                 addSurfaceNode("Emisivos", OgreNodeType::Emissive);
                 addSurfaceNode("Pelaje", OgreNodeType::Fur);
                 addSurfaceNode("Volumen", OgreNodeType::Volume);
+                ImGui::Separator();
+                if (ImGui::MenuItem("Video (Material Base)")) {
+                    uint32_t targetBaseId = 0;
+                    for (const auto& n : graph.nodes) {
+                        if (n.type == OgreNodeType::Base) {
+                            targetBaseId = n.id;
+                            break;
+                        }
+                    }
+                    if (targetBaseId == 0) {
+                        targetBaseId = graph.AddNode(OgreNodeType::Base, spawnPos);
+                        for (const auto& n : graph.nodes) {
+                            if (n.type == OgreNodeType::Output) {
+                                graph.AddOrReplaceLink(targetBaseId, 0, n.id, 0);
+                                break;
+                            }
+                        }
+                    }
+                    actions.loadVideoForBaseRequested = true;
+                    actions.targetVideoBaseNodeId = targetBaseId;
+                }
+                if (ImGui::MenuItem("Video (Material Emisivo)")) {
+                    uint32_t targetEmitId = 0;
+                    for (const auto& n : graph.nodes) {
+                        if (n.type == OgreNodeType::Emissive) {
+                            targetEmitId = n.id;
+                            break;
+                        }
+                    }
+                    if (targetEmitId == 0) {
+                        targetEmitId = graph.AddNode(OgreNodeType::Emissive, spawnPos);
+                        for (const auto& n : graph.nodes) {
+                            if (n.type == OgreNodeType::Output) {
+                                graph.AddOrReplaceLink(targetEmitId, 0, n.id, 0);
+                                break;
+                            }
+                        }
+                    }
+                    actions.loadVideoForBaseRequested = true;
+                    actions.targetVideoBaseNodeId = targetEmitId;
+                }
 
                 // Horneador de Luces ONLY appears if there is a Base node AND lights in the 3D scene
                 if (graph.HasNodeOfType(OgreNodeType::Base) && scene.HasAnyLights()) {
@@ -1946,11 +3224,20 @@ UIActions EditorUI::Draw(
     float deltaTime,
     bool fbxImportBusy,
     bool uvEditMode,
-    uint32_t grassPaintObjectId
+    uint32_t grassPaintObjectId,
+    const Camera* camera,
+    uint32_t audioEyedropperSourceId,
+    bool wireframeMode,
+    uint32_t materialAssignObjectId,
+    int materialAssignFaceCount,
+    bool matAssignBoxActive,
+    glm::vec2 matAssignBoxMin,
+    glm::vec2 matAssignBoxMax
 ) {
     UIActions actions;
     fbxImportBusy_ = fbxImportBusy;
     grassPaintObjectId_ = grassPaintObjectId;
+    audioEyedropperSourceId_ = audioEyedropperSourceId;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
 
     if (!statusMessage.empty()) {
@@ -2092,6 +3379,34 @@ UIActions EditorUI::Draw(
                 "PINTAR PASTO [Click Izq: Pintar | Click Der/Shift: Borrar | ENTER: Salir]"
             );
         }
+        if (wireframeMode) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.72f, 0.28f, 1.0f),
+                "WIREFRAME [H]"
+            );
+        }
+        if (materialAssignObjectId != 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.62f, 0.22f, 1.0f),
+                "ASIGNADOR MATERIALES [Q] (%d caras | Click/Caja: Selec | A: Todo | Shift: + | Ctrl: - | 1-9: Slot | Q: Salir)",
+                materialAssignFaceCount
+            );
+        }
+        if (audioEyedropperSourceId_ != 0) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+            ImGui::TextColored(
+                ImVec4(0.32f, 0.88f, 1.0f, 1.0f),
+                "CUENTAGOTAS AUDIO [Click Izq sobre Box Trigger en 3D | ESC: Cancelar]"
+            );
+        }
     }
     ImGui::End();
 
@@ -2107,8 +3422,29 @@ UIActions EditorUI::Draw(
         DrawLightPropertiesPanel(*selectedObject, 56.0f);
     }
 
-    // Always-visible tabbed PEGO (Physics) & Audio panel
-    DrawPegoAndAudioPanel(scene, selectedObject, sidePanelTopY, actions);
+    // Always-visible independent Blender-style Outliner panel
+    DrawOutlinerPanel(scene, selectedObject, vpLeftX - viewport->WorkPos.x, 56.0f, actions);
+
+    // Always-visible tabbed PEGO, Audio, Entorno, Personaje, FEGO, BOGE & OGRE panel
+    DrawPegoAndAudioPanel(scene, selectedObject, materials, textures, renderMode, ogreBloomIntensity, ogreBlurIntensity, sidePanelTopY, actions);
+
+    if (matAssignBoxActive && materialAssignObjectId != 0) {
+        const ImVec2 b0(viewport->WorkPos.x + matAssignBoxMin.x, viewport->WorkPos.y + matAssignBoxMin.y);
+        const ImVec2 b1(viewport->WorkPos.x + matAssignBoxMax.x, viewport->WorkPos.y + matAssignBoxMax.y);
+        ImDrawList* fg = ImGui::GetForegroundDrawList();
+        fg->AddRectFilled(b0, b1, IM_COL32(82, 162, 255, 42));
+        fg->AddRect(b0, b1, IM_COL32(226, 238, 255, 225), 0.0f, 0, 1.4f);
+    }
+
+    // Blender-style 3D Navigation Axis Gizmo in top-right corner of the active 3D viewport
+    if (camera != nullptr) {
+        const float sideLeftX = viewport->WorkPos.x + viewport->WorkSize.x - 14.0f - 338.0f;
+        const float lightLeftX = viewport->WorkPos.x + viewport->WorkSize.x - 360.0f - 248.0f;
+        const float gizmoRightEdgeX = (selectedObject != nullptr && selectedObject->shape == ShapeType::Light)
+            ? std::min(sideLeftX, lightLeftX) - 12.0f
+            : (sideLeftX - 12.0f);
+        Draw3DNavGizmo(*camera, std::max(gizmoRightEdgeX, vpLeftX + 118.0f), viewport->WorkPos.y + 56.0f, actions);
+    }
 
     if (!toastText_.empty() && toastTimer_ > 0.0f) {
         ImGui::SetNextWindowPos(
@@ -2134,23 +3470,51 @@ UIActions EditorUI::Draw(
     }
 
     const bool isOgre = (renderMode == RenderMode::OGRE);
-    ImGui::SetNextWindowSize(ImVec2(215.0f, 0.0f), ImGuiCond_Always);
+    bool hasFluidBox = false;
+    for (const auto& scObj : scene.objects) {
+        if (scObj.shape == ShapeType::Fluid && scObj.fluid.role == FegoFluidRole::Container) {
+            hasFluidBox = true;
+            break;
+        }
+    }
+
+    ImGui::SetNextWindowSize(ImVec2(225.0f, 0.0f), ImGuiCond_Always);
     if (ImGui::BeginPopup("OGE_ContextMenu")) {
         contextMenuOpen_ = true;
+        const bool hasMeshSelection = (selectedObject && selectedObject->shape == ShapeType::Mesh);
         if (contextMenuForObject_) {
             ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.22f, 1.0f), "Objeto 3D: %s", contextMenuObjectName_.c_str());
             ImGui::Separator();
-            if (selectedObject && selectedObject->shape == ShapeType::Mesh) {
+            if (hasMeshSelection) {
                 if (ImGui::MenuItem("Crear Pasto")) {
                     actions.createGrassOnSelectedRequested = true;
                     actions.targetGrassObjId = selectedObject->id;
+                }
+            }
+            if (ImGui::MenuItem("Asignar Trigger de Pared", nullptr, false, hasMeshSelection)) {
+                if (hasMeshSelection) {
+                    actions.assignWallTriggerToSelectedRequested = true;
+                    actions.targetWallTriggerObjId = selectedObject->id;
+                }
+            }
+            const bool isFluidInteractableObj = selectedObject && (
+                selectedObject->shape == ShapeType::Mesh ||
+                selectedObject->shape == ShapeType::Box ||
+                selectedObject->shape == ShapeType::Sphere ||
+                selectedObject->shape == ShapeType::Cylinder ||
+                selectedObject->shape == ShapeType::Capsule
+            );
+            if (isFluidInteractableObj) {
+                if (ImGui::MenuItem("Interactua con Fluidos", nullptr, selectedObject->interactsWithFluid, hasFluidBox)) {
+                    actions.toggleInteractsWithFluidRequested = true;
+                    actions.targetFluidInteractObjId = selectedObject->id;
                 }
             }
             if (isOgre) {
                 if (ImGui::MenuItem("Editar Material")) {
                     actions.openMaterialEditorRequested = true;
                 }
-            } else if (!selectedObject || selectedObject->shape != ShapeType::Mesh) {
+            } else if (!selectedObject || (selectedObject->shape != ShapeType::Mesh && !isFluidInteractableObj)) {
                 ImGui::Dummy(ImVec2(0.0f, 22.0f));
             }
         } else {
@@ -2162,6 +3526,18 @@ UIActions EditorUI::Draw(
             if (ImGui::MenuItem("Importar escena 3D")) {
                 actions.importSceneRequested = true;
             }
+            if (!scene.linkedBlendPath.empty()) {
+                if (ImGui::MenuItem("Sincronizar desde .blend")) {
+                    actions.syncLinkedBlendRequested = true;
+                }
+                if (ImGui::MenuItem("Cambiar .blend vinculado...")) {
+                    actions.linkBlendFileRequested = true;
+                }
+            } else {
+                if (ImGui::MenuItem("Vincular archivo .blend...")) {
+                    actions.linkBlendFileRequested = true;
+                }
+            }
             if (ImGui::MenuItem("Anadir Luz")) {
                 actions.addLightRequested = true;
             }
@@ -2170,6 +3546,12 @@ UIActions EditorUI::Draw(
             }
             if (ImGui::MenuItem("Anadir Trigger de Interaccion (F)")) {
                 actions.addInteractTriggerRequested = true;
+            }
+            if (ImGui::MenuItem("Asignar Trigger de Pared", nullptr, false, hasMeshSelection)) {
+                if (hasMeshSelection) {
+                    actions.assignWallTriggerToSelectedRequested = true;
+                    actions.targetWallTriggerObjId = selectedObject->id;
+                }
             }
             if (ImGui::MenuItem("Anadir Volumen de Agua")) {
                 actions.addWaterVolumeRequested = true;
@@ -2205,6 +3587,19 @@ bool EditorUI::WantCaptureKeyboard() const {
 
 bool EditorUI::IsAnyItemActive() const {
     return ImGui::IsAnyItemActive();
+}
+
+bool EditorUI::IsPointOverInspectorPanel(float mouseX, float mouseY) const {
+    if (!inspectorPanelBoundsValid_) return false;
+    return mouseX >= inspectorPanelMin_.x && mouseX <= inspectorPanelMax_.x &&
+           mouseY >= inspectorPanelMin_.y && mouseY <= inspectorPanelMax_.y;
+}
+
+void EditorUI::ScrollInspectorTabs(float wheelYOffset) {
+    if (std::abs(wheelYOffset) < 1e-3f) return;
+    const int step = (wheelYOffset < 0.0f) ? 1 : -1;
+    const int nextIdx = std::clamp(activeInspectorTabIdx_ + step, 0, kInspectorTabCount - 1);
+    pendingInspectorTabSelectIdx_ = nextIdx;
 }
 
 } // namespace oge

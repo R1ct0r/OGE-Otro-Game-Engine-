@@ -6,6 +6,7 @@
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -33,7 +34,9 @@
 #include <Jolt/Physics/SoftBody/SoftBodyMotionProperties.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 
 #include <algorithm>
@@ -149,12 +152,99 @@ public:
         activePairs_.clear();
         enteredPairs_.clear();
         exitedPairs_.clear();
+        bogeBodyToObjId_.clear();
+        bogeImpacts_.clear();
+    }
+
+    void RegisterBogeBody(uint32_t bodyRaw, uint32_t objId) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bogeBodyToObjId_[bodyRaw] = objId;
+    }
+
+    void UnregisterBogeBody(uint32_t bodyRaw) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        bogeBodyToObjId_.erase(bodyRaw);
+    }
+
+    void EvaluateBogeContactLocked(
+        const JPH::Body& inBody1,
+        const JPH::Body& inBody2,
+        const JPH::ContactManifold& inManifold
+    ) {
+        if (inBody1.IsSensor() || inBody2.IsSensor()) return;
+        const uint32_t id1 = inBody1.GetID().GetIndexAndSequenceNumber();
+        const uint32_t id2 = inBody2.GetID().GetIndexAndSequenceNumber();
+        const auto bit1 = bogeBodyToObjId_.find(id1);
+        const auto bit2 = bogeBodyToObjId_.find(id2);
+        if (bit1 == bogeBodyToObjId_.end() && bit2 == bogeBodyToObjId_.end()) return;
+
+        const uint32_t obj1 = (bit1 != bogeBodyToObjId_.end()) ? bit1->second : 0u;
+        const uint32_t obj2 = (bit2 != bogeBodyToObjId_.end()) ? bit2->second : 0u;
+        // Ignore self-collisions among fragments of the exact same BOGE object
+        if (obj1 != 0u && obj1 == obj2) return;
+
+        const JPH::RVec3 wPt = (inManifold.mRelativeContactPointsOn1.size() > 0)
+            ? inManifold.GetWorldSpaceContactPointOn1(0)
+            : ((inBody1.GetCenterOfMassPosition() + inBody2.GetCenterOfMassPosition()) * 0.5f);
+        const JPH::Vec3 v1 = inBody1.IsStatic() ? JPH::Vec3::sZero() : inBody1.GetPointVelocity(wPt);
+        const JPH::Vec3 v2 = inBody2.IsStatic() ? JPH::Vec3::sZero() : inBody2.GetPointVelocity(wPt);
+        const JPH::Vec3 relV = v1 - v2;
+        const JPH::Vec3 wNorm = inManifold.mWorldSpaceNormal.NormalizedOr(JPH::Vec3::sAxisZ());
+        const float approach = std::abs(relV.Dot(wNorm));
+        const float speed = std::max(approach, relV.Length() * 0.72f);
+        if (speed <= 0.70f) return;
+
+        const float invM1 = inBody1.IsDynamic()
+            ? std::max(inBody1.GetMotionProperties()->GetInverseMass(), 0.0f)
+            : (inBody1.IsKinematic() ? 1.0f / 80.0f : 0.0f);
+        const float invM2 = inBody2.IsDynamic()
+            ? std::max(inBody2.GetMotionProperties()->GetInverseMass(), 0.0f)
+            : (inBody2.IsKinematic() ? 1.0f / 80.0f : 0.0f);
+        const float invSum = invM1 + invM2;
+        if (invSum <= 1e-6f) return;
+
+        const float effMass = 1.0f / invSum;
+        const float impulse = effMass * speed;
+        if (impulse <= 0.35f) return;
+
+        const glm::vec3 contactWorld(
+            static_cast<float>(wPt.GetX()),
+            static_cast<float>(wPt.GetY()),
+            static_cast<float>(wPt.GetZ())
+        );
+        const float otherMass1 = (invM2 > 1e-6f) ? (1.0f / invM2) : 0.0f;
+        const float otherMass2 = (invM1 > 1e-6f) ? (1.0f / invM1) : 0.0f;
+        auto pushImpact = [&](
+            uint32_t targetObjId,
+            uint32_t bogeRaw,
+            uint32_t otherRaw,
+            const JPH::Vec3& outN,
+            const JPH::Vec3& strikerVel,
+            float otherMass
+        ) {
+            PhysicsWorld::BogeCollisionImpact ev;
+            ev.bogeObjId = targetObjId;
+            ev.bogeBodyRaw = bogeRaw;
+            ev.otherBodyRaw = otherRaw;
+            ev.worldPoint = contactWorld;
+            ev.worldNormal = glm::vec3(outN.GetX(), outN.GetY(), outN.GetZ());
+            ev.impactImpulse = impulse;
+            ev.strikerRelativeVel = glm::vec3(strikerVel.GetX(), strikerVel.GetY(), strikerVel.GetZ());
+            ev.otherMassKg = otherMass;
+            bogeImpacts_.push_back(ev);
+        };
+        if (obj1 != 0u) {
+            pushImpact(obj1, id1, id2, -wNorm, v2 - v1, otherMass1);
+        }
+        if (obj2 != 0u) {
+            pushImpact(obj2, id2, id1, wNorm, v1 - v2, otherMass2);
+        }
     }
 
     void OnContactAdded(
         const JPH::Body& inBody1,
         const JPH::Body& inBody2,
-        const JPH::ContactManifold& /*inManifold*/,
+        const JPH::ContactManifold& inManifold,
         JPH::ContactSettings& /*ioSettings*/
     ) override {
         const uint32_t id1 = inBody1.GetID().GetIndexAndSequenceNumber();
@@ -162,13 +252,26 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         const bool s1 = sensorBodyIds_.count(id1) > 0;
         const bool s2 = sensorBodyIds_.count(id2) > 0;
-        if (!s1 && !s2) return;
+        if (s1 || s2) {
+            const uint32_t sensorId = s1 ? id1 : id2;
+            const uint32_t otherId = s1 ? id2 : id1;
+            const uint64_t key = MakePairKey(sensorId, otherId);
+            activePairs_[key] = {sensorId, otherId};
+            enteredPairs_.push_back({sensorId, otherId});
+            return;
+        }
 
-        const uint32_t sensorId = s1 ? id1 : id2;
-        const uint32_t otherId = s1 ? id2 : id1;
-        const uint64_t key = MakePairKey(sensorId, otherId);
-        activePairs_[key] = {sensorId, otherId};
-        enteredPairs_.push_back({sensorId, otherId});
+        EvaluateBogeContactLocked(inBody1, inBody2, inManifold);
+    }
+
+    void OnContactPersisted(
+        const JPH::Body& /*inBody1*/,
+        const JPH::Body& /*inBody2*/,
+        const JPH::ContactManifold& /*inManifold*/,
+        JPH::ContactSettings& /*ioSettings*/
+    ) override {
+        // Trigger stay tracking is maintained via OnContactAdded/OnContactRemoved.
+        // Do NOT re-emit BOGE fracture impulses every persisting contact frame (prevents impulse-stacking catapults).
     }
 
     void OnContactRemoved(const JPH::SubShapeIDPair& inSubShapePair) override {
@@ -201,12 +304,21 @@ public:
         }
     }
 
+    std::vector<PhysicsWorld::BogeCollisionImpact> ConsumeBogeImpacts() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto out = std::move(bogeImpacts_);
+        bogeImpacts_.clear();
+        return out;
+    }
+
 private:
     std::mutex mutex_;
     std::unordered_set<uint32_t> sensorBodyIds_;
     std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> activePairs_;
     std::vector<std::pair<uint32_t, uint32_t>> enteredPairs_;
     std::vector<std::pair<uint32_t, uint32_t>> exitedPairs_;
+    std::unordered_map<uint32_t, uint32_t> bogeBodyToObjId_;
+    std::vector<PhysicsWorld::BogeCollisionImpact> bogeImpacts_;
 };
 
 void ComputeObjectLocalExtents(
@@ -861,24 +973,47 @@ struct CharacterControllerRuntime {
 
 class IgnoreBodyAndSensorsFilter final : public JPH::BodyFilter {
 public:
-    explicit IgnoreBodyAndSensorsFilter(uint32_t ignoreBodyRaw)
-        : ignoreRaw_(ignoreBodyRaw) {}
+    explicit IgnoreBodyAndSensorsFilter(
+        uint32_t ignoreBodyRaw,
+        uint32_t ignoreObjectId = 0,
+        const std::unordered_map<uint32_t, uint32_t>* bodyIdToObjId = nullptr
+    )
+        : ignoreRaw_(ignoreBodyRaw),
+          ignoreObjId_(ignoreObjectId),
+          bodyToObj_(bodyIdToObjId) {}
 
     bool ShouldCollide(const JPH::BodyID& inBodyID) const override {
-        return ignoreRaw_ == JPH::BodyID::cInvalidBodyID ||
-               inBodyID.GetIndexAndSequenceNumber() != ignoreRaw_;
+        const uint32_t raw = inBodyID.GetIndexAndSequenceNumber();
+        if (ignoreRaw_ != JPH::BodyID::cInvalidBodyID && raw == ignoreRaw_) {
+            return false;
+        }
+        if (ignoreObjId_ != 0 && bodyToObj_) {
+            const auto it = bodyToObj_->find(raw);
+            if (it != bodyToObj_->end() && it->second == ignoreObjId_) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool ShouldCollideLocked(const JPH::Body& inBody) const override {
-        if (ignoreRaw_ != JPH::BodyID::cInvalidBodyID &&
-            inBody.GetID().GetIndexAndSequenceNumber() == ignoreRaw_) {
+        const uint32_t raw = inBody.GetID().GetIndexAndSequenceNumber();
+        if (ignoreRaw_ != JPH::BodyID::cInvalidBodyID && raw == ignoreRaw_) {
             return false;
+        }
+        if (ignoreObjId_ != 0 && bodyToObj_) {
+            const auto it = bodyToObj_->find(raw);
+            if (it != bodyToObj_->end() && it->second == ignoreObjId_) {
+                return false;
+            }
         }
         return !inBody.IsSensor();
     }
 
 private:
     uint32_t ignoreRaw_;
+    uint32_t ignoreObjId_;
+    const std::unordered_map<uint32_t, uint32_t>* bodyToObj_;
 };
 
 } // namespace
@@ -925,6 +1060,7 @@ struct PhysicsWorld::Impl {
     std::unordered_map<uint32_t, CharacterControllerRuntime> characters;
     std::unordered_map<uint32_t, uint32_t> bodyIdToObjId;
     std::vector<uint32_t> triggeredAudioQueue;
+    std::vector<PhysicsWorld::TriggeredAudioEvent> triggeredAudioEventQueue;
     std::unordered_set<uint64_t> prevCharacterTriggerOverlaps;
 };
 
@@ -961,6 +1097,7 @@ void PhysicsWorld::Clear() {
         impl_->softBodies.clear();
         impl_->bodyIdToObjId.clear();
         impl_->triggeredAudioQueue.clear();
+        impl_->triggeredAudioEventQueue.clear();
         impl_->prevCharacterTriggerOverlaps.clear();
         if (impl_->physicsSystem) {
             impl_->physicsSystem->SetContactListener(nullptr);
@@ -984,6 +1121,13 @@ std::vector<uint32_t> PhysicsWorld::ConsumeTriggeredAudioIds() {
     if (!impl_) return {};
     std::vector<uint32_t> out = std::move(impl_->triggeredAudioQueue);
     impl_->triggeredAudioQueue.clear();
+    return out;
+}
+
+std::vector<PhysicsWorld::TriggeredAudioEvent> PhysicsWorld::ConsumeTriggeredAudioEvents() {
+    if (!impl_) return {};
+    std::vector<TriggeredAudioEvent> out = std::move(impl_->triggeredAudioEventQueue);
+    impl_->triggeredAudioEventQueue.clear();
     return out;
 }
 
@@ -1033,8 +1177,10 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
             obj.motion = MotionType::Static;
         } else if (obj.shape == ShapeType::Light || obj.shape == ShapeType::Audio ||
                    obj.shape == ShapeType::Curve || obj.shape == ShapeType::Empty ||
-                   obj.shape == ShapeType::Fluid) {
+                   obj.shape == ShapeType::Fluid || obj.shape == ShapeType::GodRay) {
             continue;
+        } else if (obj.boge.enabled) {
+            continue; // Destructible body lifecycle is managed inside this PhysicsSystem by BogeBlastWorld
         } else if (!obj.physicsEnabled || obj.pegoType == PegoPhysicsType::None) {
             continue;
         }
@@ -1042,7 +1188,7 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
         obj.position = obj.initialPosition;
         obj.rotation = glm::normalize(obj.initialRotation);
 
-        if (obj.shape == ShapeType::Character) {
+        if (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) {
             const float charRadius = std::clamp(
                 std::max(obj.halfExtents.x * std::abs(obj.scale.x), obj.halfExtents.y * std::abs(obj.scale.y)),
                 0.38f,
@@ -1189,7 +1335,9 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
             settings.mAngularDamping = std::clamp(obj.material.angularDamping, 0.0f, 1.0f);
             settings.mGravityFactor = obj.material.gravityFactor;
 
-            if (joltMotion == JPH::EMotionType::Dynamic) {
+            if (joltMotion == JPH::EMotionType::Kinematic) {
+                settings.mCollideKinematicVsNonDynamic = true;
+            } else if (joltMotion == JPH::EMotionType::Dynamic) {
                 settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 settings.mMassPropertiesOverride.mMass = metric::SanitizeMassKg(obj.material.massKg);
                 settings.mLinearVelocity = ToJoltVec(obj.initialLinearVelocity);
@@ -1350,6 +1498,54 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
     }
 
     impl_->physicsSystem->OptimizeBroadPhase();
+
+    // Auto-seat Companion NPCs cleanly onto terrain surface below/under-penetration
+    // so manual placement near spiral bases or thin TriangleMesh floors never starts underground.
+    for (auto& obj : scene.objects) {
+        if (obj.shape == ShapeType::Npc && obj.physicsEnabled) {
+            SnapCharacterToGround(obj.id, scene, 1.85f, 3.2f);
+        }
+    }
+    return true;
+}
+
+bool PhysicsWorld::SnapCharacterToGround(
+    uint32_t objectId,
+    Scene& scene,
+    float probeUpMeters,
+    float probeDownMeters
+) {
+    if (!impl_ || !impl_->physicsSystem) return false;
+    auto it = impl_->characters.find(objectId);
+    if (it == impl_->characters.end() || !it->second.controller) return false;
+    SceneObject* charObj = scene.FindById(objectId);
+    if (!charObj) return false;
+
+    const glm::vec3 curPos = ToGlmVec(it->second.controller->GetPosition());
+    const float rayStartZ = curPos.z + std::max(probeUpMeters, 0.5f);
+    const float maxRange = std::max(probeUpMeters, 0.5f) + std::max(probeDownMeters, 0.5f);
+    const RaycastHit hit = RaycastScene(
+        scene,
+        glm::vec3(curPos.x, curPos.y, rayStartZ),
+        glm::vec3(0.0f, 0.0f, -1.0f),
+        maxRange,
+        objectId
+    );
+    if (!hit.hit || hit.normal.z < 0.45f) return false;
+
+    const glm::vec3 snapped(curPos.x, curPos.y, hit.position.z + 0.03f);
+    it->second.controller->SetPosition(JPH::RVec3(snapped.x, snapped.y, snapped.z));
+    it->second.controller->SetLinearVelocity(JPH::Vec3::sZero());
+    const JPH::DefaultBroadPhaseLayerFilter bpFilter(impl_->objectVsBroadPhaseLayerFilter, Layers::kMoving);
+    const JPH::DefaultObjectLayerFilter objFilter(impl_->objectLayerPairFilter, Layers::kMoving);
+    const uint32_t innerRaw = it->second.controller->GetInnerBodyID().GetIndexAndSequenceNumber();
+    const IgnoreBodyAndSensorsFilter bodyFilter(innerRaw);
+    const JPH::ShapeFilter shapeFilter;
+    it->second.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
+    charObj->position = snapped;
+    it->second.state.grounded = true;
+    it->second.state.groundNormal = hit.normal;
+    it->second.state.airtimeSeconds = 0.0f;
     return true;
 }
 
@@ -1389,7 +1585,20 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
         simulationTime_ += kFixedStep;
 
         for (const auto& obj : scene.objects) {
-            if (obj.motion != MotionType::Kinematic || obj.physicsBodyId == JPH::BodyID::cInvalidBodyID) {
+            if (obj.physicsBodyId == JPH::BodyID::cInvalidBodyID) continue;
+            if (obj.motion == MotionType::Static) {
+                if ((obj.triggerAnim.state != TriggerAnimState::IdleUncontrolled && hasSceneAnim(obj)) ||
+                    (obj.shape == ShapeType::Trigger && obj.trigger.lockedToObject && obj.trigger.targetObjectId != 0)) {
+                    bodyInterface.SetPositionAndRotation(
+                        JPH::BodyID(obj.physicsBodyId),
+                        JPH::RVec3(obj.position.x, obj.position.y, obj.position.z),
+                        ToJoltQuat(obj.rotation),
+                        JPH::EActivation::DontActivate
+                    );
+                }
+                continue;
+            }
+            if (obj.motion != MotionType::Kinematic) {
                 continue;
             }
             const JPH::BodyID id(obj.physicsBodyId);
@@ -1405,7 +1614,9 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
                 continue;
             }
 
-            const float t = static_cast<float>(simulationTime_);
+            const float t = (obj.triggerAnim.state != TriggerAnimState::IdleUncontrolled)
+                ? obj.triggerAnim.kinematicElapsed
+                : static_cast<float>(simulationTime_);
             glm::vec3 targetPos = obj.initialPosition;
             glm::quat targetRot = obj.initialRotation;
 
@@ -1449,6 +1660,7 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
                 if (!bodyObj.physicsEnabled || bodyObj.motion != MotionType::Dynamic ||
                     bodyObj.pegoType == PegoPhysicsType::SoftBody ||
                     bodyObj.shape == ShapeType::Character ||
+                    bodyObj.shape == ShapeType::Npc ||
                     bodyObj.physicsBodyId == JPH::BodyID::cInvalidBodyID) {
                     continue;
                 }
@@ -1513,6 +1725,13 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             bodyInterface.SetGravityFactor(JPH::BodyID(otherRaw), other->material.gravityFactor);
         }
     }
+    bool sceneHasCharacter = false;
+    for (const auto& o : scene.objects) {
+        if (o.shape == ShapeType::Character && o.characterAssetId != 0) {
+            sceneHasCharacter = true;
+            break;
+        }
+    }
     for (const auto& [sensorRaw, otherRaw] : entered) {
         SceneObject* trig = findObjByBody(sensorRaw);
         SceneObject* other = findObjByBody(otherRaw);
@@ -1534,16 +1753,19 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             );
             bodyInterface.SetLinearVelocity(oid, JPH::Vec3::sZero());
             bodyInterface.SetAngularVelocity(oid, JPH::Vec3::sZero());
-        } else if (trig->trigger.action == TriggerActionType::TriggerAudio && trig->trigger.targetAudioObjectId != 0) {
-            impl_->triggeredAudioQueue.push_back(trig->trigger.targetAudioObjectId);
+        } else if (trig->trigger.action == TriggerActionType::TriggerAudio && !sceneHasCharacter) {
+            if (trig->trigger.targetAudioObjectId != 0) {
+                impl_->triggeredAudioQueue.push_back(trig->trigger.targetAudioObjectId);
+            }
+            impl_->triggeredAudioEventQueue.push_back({trig->id, trig->trigger.targetAudioObjectId});
         }
     }
 
     // Sync active transforms & SoftBody deformed meshes back to OGE scene objects
     auto& lockIface = impl_->physicsSystem->GetBodyLockInterface();
     for (auto& obj : scene.objects) {
-        if (obj.shape == ShapeType::Character) {
-            continue; // CharacterVirtual handles its transform in StepCharacter
+        if (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc || obj.boge.enabled) {
+            continue; // CharacterVirtual & BogeBlastWorld manage their own transforms
         }
         if (!obj.physicsEnabled || obj.motion == MotionType::Static || obj.physicsBodyId == JPH::BodyID::cInvalidBodyID) {
             continue;
@@ -1673,8 +1895,11 @@ void PhysicsWorld::StepCharacter(
                 rt.controller->SetLinearVelocity(JPH::Vec3::sZero());
                 rt.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
                 charPos = charObj.initialPosition;
-            } else if (obj.trigger.action == TriggerActionType::TriggerAudio && obj.trigger.targetAudioObjectId != 0) {
-                impl_->triggeredAudioQueue.push_back(obj.trigger.targetAudioObjectId);
+            } else if (obj.trigger.action == TriggerActionType::TriggerAudio) {
+                if (obj.trigger.targetAudioObjectId != 0) {
+                    impl_->triggeredAudioQueue.push_back(obj.trigger.targetAudioObjectId);
+                }
+                impl_->triggeredAudioEventQueue.push_back({obj.id, obj.trigger.targetAudioObjectId});
             }
         }
     }
@@ -1685,8 +1910,19 @@ void PhysicsWorld::StepCharacter(
     const JPH::CharacterBase::EGroundState gState = rt.controller->GetGroundState();
     const bool grounded = (gState == JPH::CharacterBase::EGroundState::OnGround);
     const bool steep = (gState == JPH::CharacterBase::EGroundState::OnSteepGround);
-    const glm::vec3 groundVel = ToGlmVec(rt.controller->GetGroundVelocity());
-    const glm::vec3 prevVel = ToGlmVec(rt.controller->GetLinearVelocity());
+    const glm::vec3 rawGroundVel = ToGlmVec(rt.controller->GetGroundVelocity());
+    // Clamp ground velocity so tumbling/depenetrating debris shards never catapult the character
+    const glm::vec3 groundVel(
+        std::clamp(rawGroundVel.x, -6.0f, 6.0f),
+        std::clamp(rawGroundVel.y, -6.0f, 6.0f),
+        std::clamp(rawGroundVel.z, -4.0f, 1.8f)
+    );
+    const glm::vec3 rawPrevVel = ToGlmVec(rt.controller->GetLinearVelocity());
+    const glm::vec3 prevVel(
+        rawPrevVel.x,
+        rawPrevVel.y,
+        std::clamp(rawPrevVel.z, -36.0f, std::max(jumpSpeed * 1.45f, 12.0f))
+    );
 
     glm::vec3 newVel = desiredVelocityXY;
     const bool hasHorizInput = (glm::length(glm::vec2(desiredVelocityXY.x, desiredVelocityXY.y)) > 0.05f);
@@ -1712,16 +1948,18 @@ void PhysicsWorld::StepCharacter(
     }
 
     if (inWater) {
-        // Buoyant floating near surface (chest/shoulders at waterSurfaceZ)
-        const float targetFeetZ = waterSurfaceZ - 1.32f;
+        // Buoyant floating cleanly at the water surface (upper chest at waterSurfaceZ; shoulders/head stay above water)
+        const float charHeight = std::clamp(2.0f * charObj.halfExtents.z * std::abs(charObj.scale.z), 1.20f, 3.00f);
+        const float swimDepth = std::clamp(charHeight * 0.68f, 1.02f, 1.48f);
+        const float targetFeetZ = waterSurfaceZ - swimDepth;
         const float depthError = targetFeetZ - charPos.z;
-        float velZ = prevVel.z + (depthError * 14.0f - prevVel.z * 5.2f) * dt;
-        if (jumpRequested && charPos.z >= waterSurfaceZ - 1.45f) {
+        float velZ = prevVel.z + (depthError * 18.0f - prevVel.z * 6.5f) * dt;
+        if (jumpRequested && charPos.z >= waterSurfaceZ - (swimDepth + 0.22f)) {
             velZ = std::max(velZ, jumpSpeed * 0.85f);
         }
-        newVel.x *= 0.68f;
-        newVel.y *= 0.68f;
-        newVel.z = std::clamp(velZ, -5.0f, 9.0f);
+        newVel.x *= 0.72f;
+        newVel.y *= 0.72f;
+        newVel.z = std::clamp(velZ, -4.5f, 11.0f);
         rt.state.airtimeSeconds = 0.0f;
     } else if (grounded || stationarySupportedOnEdge) {
         rt.state.airtimeSeconds = 0.0f;
@@ -1772,8 +2010,31 @@ void PhysicsWorld::StepCharacter(
     );
 
     charObj.position = ToGlmVec(rt.controller->GetPosition());
+    auto postState = rt.controller->GetGroundState();
 
-    const auto postState = rt.controller->GetGroundState();
+    // Anti-tunneling safety check against thin single-sided TriangleMesh terrain (e.g. spiral ramps / bases)
+    if (!inWater && postState != JPH::CharacterBase::EGroundState::OnGround && newVel.z <= 0.25f) {
+        const RaycastHit meshFloor = RaycastScene(
+            scene,
+            charObj.position + glm::vec3(0.0f, 0.0f, 0.45f),
+            glm::vec3(0.0f, 0.0f, -1.0f),
+            0.55f,
+            charObj.id
+        );
+        if (meshFloor.hit && meshFloor.normal.z >= 0.56f &&
+            meshFloor.position.z >= charObj.position.z - 0.06f &&
+            meshFloor.position.z <= charObj.position.z + 0.42f) {
+            const glm::vec3 rescued(charObj.position.x, charObj.position.y, meshFloor.position.z + 0.02f);
+            rt.controller->SetPosition(JPH::RVec3(rescued.x, rescued.y, rescued.z));
+            JPH::Vec3 v = rt.controller->GetLinearVelocity();
+            if (v.GetZ() < 0.0f) v.SetZ(0.0f);
+            rt.controller->SetLinearVelocity(v);
+            rt.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
+            charObj.position = rescued;
+            postState = JPH::CharacterBase::EGroundState::OnGround;
+        }
+    }
+
     rt.state.hasCharacter = true;
     rt.state.grounded = (!inWater && postState == JPH::CharacterBase::EGroundState::OnGround);
     rt.state.onSteepGround = (!inWater && postState == JPH::CharacterBase::EGroundState::OnSteepGround);
@@ -1887,6 +2148,745 @@ RaycastHit PhysicsWorld::RaycastScene(
         }
     }
     return out;
+}
+
+RaycastHit PhysicsWorld::SweepSphereScene(
+    const Scene& scene,
+    const glm::vec3& origin,
+    float radiusMeters,
+    const glm::vec3& dir,
+    float maxDistance,
+    uint32_t ignoreObjectId
+) const {
+    RaycastHit out;
+    const float dLen = glm::length(dir);
+    if (dLen < 1e-6f || maxDistance <= 1e-4f) {
+        return out;
+    }
+    const glm::vec3 dirN = dir / dLen;
+    const float r = std::clamp(radiusMeters, 0.025f, 1.5f);
+
+    if (impl_ && impl_->physicsSystem) {
+        uint32_t ignoreRaw = JPH::BodyID::cInvalidBodyID;
+        if (ignoreObjectId != 0) {
+            if (const SceneObject* ign = scene.FindById(ignoreObjectId)) {
+                ignoreRaw = ign->physicsBodyId;
+            }
+        }
+        JPH::SphereShape sphere(r);
+        sphere.SetEmbedded();
+        const JPH::RShapeCast shapeCast = JPH::RShapeCast::sFromWorldTransform(
+            &sphere,
+            JPH::Vec3::sReplicate(1.0f),
+            JPH::RMat44::sTranslation(JPH::RVec3(origin.x, origin.y, origin.z)),
+            JPH::Vec3(dirN.x * maxDistance, dirN.y * maxDistance, dirN.z * maxDistance)
+        );
+        JPH::ShapeCastSettings settings;
+        settings.mBackFaceModeTriangles = JPH::EBackFaceMode::IgnoreBackFaces;
+        settings.mBackFaceModeConvex = JPH::EBackFaceMode::IgnoreBackFaces;
+        JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> collector;
+        const IgnoreBodyAndSensorsFilter filter(ignoreRaw, ignoreObjectId, &impl_->bodyIdToObjId);
+        impl_->physicsSystem->GetNarrowPhaseQuery().CastShape(
+            shapeCast,
+            settings,
+            JPH::RVec3::sZero(),
+            collector,
+            {},
+            {},
+            filter
+        );
+        if (collector.HadHit()) {
+            const float frac = std::clamp(collector.mHit.mFraction, 0.0f, 1.0f);
+            out.hit = true;
+            out.fraction = frac;
+            out.distance = frac * maxDistance;
+            out.position = glm::vec3(
+                static_cast<float>(collector.mHit.mContactPointOn2.GetX()),
+                static_cast<float>(collector.mHit.mContactPointOn2.GetY()),
+                static_cast<float>(collector.mHit.mContactPointOn2.GetZ())
+            );
+            const JPH::Vec3 pen = collector.mHit.mPenetrationAxis;
+            if (pen.LengthSq() > 1e-8f) {
+                const JPH::Vec3 nrm = -pen.Normalized();
+                out.normal = glm::vec3(nrm.GetX(), nrm.GetY(), nrm.GetZ());
+            } else {
+                out.normal = -dirN;
+            }
+            const auto oit = impl_->bodyIdToObjId.find(collector.mHit.mBodyID2.GetIndexAndSequenceNumber());
+            if (oit != impl_->bodyIdToObjId.end()) {
+                out.objectId = oit->second;
+            }
+            return out;
+        }
+        return out;
+    }
+
+    return RaycastScene(scene, origin, dirN, maxDistance + r, ignoreObjectId);
+}
+
+uint32_t PhysicsWorld::CreateManagedBodyForObject(
+    const Scene& scene,
+    const SceneObject& obj,
+    bool registerAsBogeBody
+) {
+    if (!impl_ || !impl_->physicsSystem) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+
+    SceneObject evalObj = obj;
+    if (evalObj.pegoType == PegoPhysicsType::None) {
+        evalObj.pegoType = PegoPhysicsType::Static;
+    }
+    evalObj.SyncMotionFromPegoType();
+
+    const JPH::ShapeRefC shape = CreateJoltShape(scene, evalObj);
+    if (!shape) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+
+    JPH::EMotionType jMotion = JPH::EMotionType::Static;
+    JPH::ObjectLayer layer = Layers::kNonMoving;
+    JPH::EActivation activation = JPH::EActivation::DontActivate;
+    if (evalObj.motion == MotionType::Dynamic) {
+        jMotion = JPH::EMotionType::Dynamic;
+        layer = Layers::kMoving;
+        activation = JPH::EActivation::Activate;
+    } else if (evalObj.motion == MotionType::Kinematic) {
+        jMotion = JPH::EMotionType::Kinematic;
+        layer = Layers::kMoving;
+        activation = JPH::EActivation::Activate;
+    }
+
+    JPH::BodyCreationSettings settings(
+        shape,
+        JPH::RVec3(evalObj.position.x, evalObj.position.y, evalObj.position.z),
+        ToJoltQuat(evalObj.rotation),
+        jMotion,
+        layer
+    );
+    settings.mFriction = metric::SanitizeFriction(evalObj.material.friction);
+    settings.mRestitution = metric::SanitizeRestitution(evalObj.material.restitution);
+    settings.mLinearDamping = std::clamp(evalObj.material.linearDamping, 0.0f, 1.0f);
+    settings.mAngularDamping = std::clamp(evalObj.material.angularDamping, 0.0f, 1.0f);
+    settings.mGravityFactor = evalObj.material.gravityFactor;
+    if (jMotion == JPH::EMotionType::Kinematic) {
+        settings.mCollideKinematicVsNonDynamic = true;
+    } else if (jMotion == JPH::EMotionType::Dynamic) {
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = metric::SanitizeMassKg(evalObj.material.massKg);
+        settings.mLinearVelocity = ToJoltVec(evalObj.initialLinearVelocity);
+        settings.mAngularVelocity = ToJoltVec(evalObj.initialAngularVelocity);
+    }
+
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    const JPH::BodyID bodyId = bodyInterface.CreateAndAddBody(settings, activation);
+    if (bodyId.IsInvalid()) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+    const uint32_t rawId = bodyId.GetIndexAndSequenceNumber();
+    impl_->bodyIdToObjId[rawId] = obj.id;
+    if (registerAsBogeBody) {
+        impl_->contactListener.RegisterBogeBody(rawId, obj.id);
+    }
+    ++bodyCount_;
+    impl_->physicsSystem->OptimizeBroadPhase();
+    return rawId;
+}
+
+namespace {
+
+JPH::ShapeRefC CreateChunkConvexOrBoxShape(
+    const std::vector<glm::vec3>& hullPointsLocal,
+    const glm::vec3& fallbackHalfExtents
+) {
+    JPH::ShapeRefC shape;
+    if (hullPointsLocal.size() >= 4) {
+        JPH::Array<JPH::Vec3> pts;
+        pts.reserve(hullPointsLocal.size());
+        for (const glm::vec3& p : hullPointsLocal) {
+            pts.emplace_back(p.x, p.y, p.z);
+        }
+        const glm::vec3 absHx = glm::max(glm::abs(fallbackHalfExtents), glm::vec3(0.02f));
+        const float minDim = std::min({absHx.x, absHx.y, absHx.z});
+        const float hullRad = std::clamp(minDim * 0.15f, 0.002f, metric::kDefaultConvexRadiusMeters);
+        JPH::ConvexHullShapeSettings ch(pts, hullRad);
+        if (const auto res = ch.Create(); res.IsValid()) {
+            shape = res.Get();
+        }
+    }
+    if (!shape) {
+        const glm::vec3 hx = metric::SanitizeBoxHalfExtents(fallbackHalfExtents);
+        const float minDim = std::min({hx.x, hx.y, hx.z});
+        JPH::BoxShapeSettings bs(ToJoltVec(hx), std::min(metric::kDefaultConvexRadiusMeters, minDim * 0.25f));
+        if (const auto res = bs.Create(); res.IsValid()) {
+            shape = res.Get();
+        }
+    }
+    return shape;
+}
+
+class BakeContactListener final : public JPH::ContactListener {
+public:
+    struct QueuedEvent {
+        size_t entryIdx = 0;
+        glm::vec3 worldPt{0.0f};
+        glm::vec3 worldNormal{0.0f, 0.0f, 1.0f};
+        float impulseNs = 0.0f;
+        glm::vec3 otherVel{0.0f};
+        bool hitByStriker = false;
+    };
+
+    std::unordered_map<uint32_t, size_t> bidToEntryIdx;
+    std::vector<uint8_t> canFracture;
+    std::vector<float> thresholdNs;
+    uint32_t strikerBidRaw = JPH::BodyID::cInvalidBodyID;
+    int currentStep = 0;
+
+    void OnContactAdded(
+        const JPH::Body& b1,
+        const JPH::Body& b2,
+        const JPH::ContactManifold& manifold,
+        JPH::ContactSettings& /*ioSettings*/
+    ) override {
+        const uint32_t id1 = b1.GetID().GetIndexAndSequenceNumber();
+        const uint32_t id2 = b2.GetID().GetIndexAndSequenceNumber();
+        const bool isStriker1 = (strikerBidRaw != JPH::BodyID::cInvalidBodyID && id1 == strikerBidRaw);
+        const bool isStriker2 = (strikerBidRaw != JPH::BodyID::cInvalidBodyID && id2 == strikerBidRaw);
+
+        const auto it1 = bidToEntryIdx.find(id1);
+        const auto it2 = bidToEntryIdx.find(id2);
+        const bool hasE1 = (it1 != bidToEntryIdx.end()) && it1->second < canFracture.size() && (canFracture[it1->second] != 0);
+        const bool hasE2 = (it2 != bidToEntryIdx.end()) && it2->second < canFracture.size() && (canFracture[it2->second] != 0);
+        if (!hasE1 && !hasE2) return;
+
+        // Ignore tiny sibling settle taps right at spawn step unless directly struck by the striker proxy
+        if (currentStep <= 2 && it1 != bidToEntryIdx.end() && it2 != bidToEntryIdx.end() && !isStriker1 && !isStriker2) {
+            return;
+        }
+
+        const JPH::RVec3 wPt = (manifold.mRelativeContactPointsOn1.size() > 0)
+            ? manifold.GetWorldSpaceContactPointOn1(0)
+            : ((b1.GetCenterOfMassPosition() + b2.GetCenterOfMassPosition()) * 0.5f);
+        const JPH::Vec3 v1 = b1.IsStatic() ? JPH::Vec3::sZero() : b1.GetPointVelocity(wPt);
+        const JPH::Vec3 v2 = b2.IsStatic() ? JPH::Vec3::sZero() : b2.GetPointVelocity(wPt);
+        const JPH::Vec3 relV = v1 - v2;
+        const JPH::Vec3 wNorm = manifold.mWorldSpaceNormal.NormalizedOr(JPH::Vec3::sAxisZ());
+        const float approach = std::abs(relV.Dot(wNorm));
+        const float speed = std::max(approach, relV.Length() * 0.72f);
+        if (speed <= 0.55f && !isStriker1 && !isStriker2) return;
+
+        const float invM1 = b1.IsDynamic() ? std::max(b1.GetMotionProperties()->GetInverseMass(), 0.0f)
+                                           : (b1.IsKinematic() ? (1.0f / 75.0f) : 0.0f);
+        const float invM2 = b2.IsDynamic() ? std::max(b2.GetMotionProperties()->GetInverseMass(), 0.0f)
+                                           : (b2.IsKinematic() ? (1.0f / 75.0f) : 0.0f);
+        const float invSum = invM1 + invM2;
+        if (invSum <= 1e-6f) return;
+        const float impNs = speed / invSum;
+
+        const glm::vec3 contactW(
+            static_cast<float>(wPt.GetX()),
+            static_cast<float>(wPt.GetY()),
+            static_cast<float>(wPt.GetZ())
+        );
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (hasE1) {
+            const size_t idx = it1->second;
+            if (isStriker2 || impNs >= thresholdNs[idx]) {
+                events_.push_back({idx, contactW, ToGlmVec(-wNorm), impNs, ToGlmVec(v2 - v1), isStriker2});
+            }
+        }
+        if (hasE2) {
+            const size_t idx = it2->second;
+            if (isStriker1 || impNs >= thresholdNs[idx]) {
+                events_.push_back({idx, contactW, ToGlmVec(wNorm), impNs, ToGlmVec(v1 - v2), isStriker1});
+            }
+        }
+    }
+
+    std::vector<QueuedEvent> ConsumeEvents() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto out = std::move(events_);
+        events_.clear();
+        return out;
+    }
+
+private:
+    std::mutex mutex_;
+    std::vector<QueuedEvent> events_;
+};
+
+} // namespace
+
+uint32_t PhysicsWorld::CreateManagedRigidBody(
+    uint32_t ownerObjId,
+    bool registerAsBogeBody,
+    const std::vector<glm::vec3>& convexPointsLocal,
+    const glm::vec3& fallbackHalfExtents,
+    const glm::vec3& worldPos,
+    const glm::quat& worldRot,
+    bool isDynamic,
+    float massKg,
+    float friction,
+    float restitution,
+    const glm::vec3& initialVel,
+    const glm::vec3& initialAngVel,
+    const std::vector<MeshVertex>* exactStaticMeshTris
+) {
+    if (!impl_ || !impl_->physicsSystem) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+    JPH::ShapeRefC shape;
+    if (!isDynamic && exactStaticMeshTris != nullptr && exactStaticMeshTris->size() >= 3) {
+        JPH::TriangleList tris;
+        tris.reserve(exactStaticMeshTris->size() / 3);
+        for (size_t i = 0; i + 2 < exactStaticMeshTris->size(); i += 3) {
+            const glm::vec3& p0 = (*exactStaticMeshTris)[i + 0].position;
+            const glm::vec3& p1 = (*exactStaticMeshTris)[i + 1].position;
+            const glm::vec3& p2 = (*exactStaticMeshTris)[i + 2].position;
+            if (glm::length(glm::cross(p1 - p0, p2 - p0)) > 1e-7f) {
+                tris.emplace_back(JPH::Float3(p0.x, p0.y, p0.z), JPH::Float3(p1.x, p1.y, p1.z), JPH::Float3(p2.x, p2.y, p2.z));
+            }
+        }
+        if (!tris.empty()) {
+            JPH::MeshShapeSettings meshSettings(tris);
+            const auto res = meshSettings.Create();
+            if (res.IsValid()) {
+                shape = res.Get();
+            }
+        }
+    }
+    if (!shape) {
+        shape = CreateChunkConvexOrBoxShape(convexPointsLocal, fallbackHalfExtents);
+    }
+    if (!shape) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+
+    const JPH::EMotionType jMotion = isDynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static;
+    const JPH::ObjectLayer layer = isDynamic ? Layers::kMoving : Layers::kNonMoving;
+    JPH::BodyCreationSettings settings(
+        shape,
+        JPH::RVec3(worldPos.x, worldPos.y, worldPos.z),
+        ToJoltQuat(worldRot),
+        jMotion,
+        layer
+    );
+    settings.mFriction = metric::SanitizeFriction(friction);
+    settings.mRestitution = metric::SanitizeRestitution(restitution);
+    if (isDynamic) {
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = metric::SanitizeMassKg(massKg);
+        settings.mLinearVelocity = ToJoltVec(initialVel);
+        settings.mAngularVelocity = ToJoltVec(initialAngVel);
+        settings.mLinearDamping = 0.04f;
+        settings.mAngularDamping = 0.08f;
+    }
+
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    const JPH::BodyID bodyId = bodyInterface.CreateAndAddBody(
+        settings, isDynamic ? JPH::EActivation::Activate : JPH::EActivation::DontActivate
+    );
+    if (bodyId.IsInvalid()) {
+        return JPH::BodyID::cInvalidBodyID;
+    }
+    const uint32_t rawId = bodyId.GetIndexAndSequenceNumber();
+    impl_->bodyIdToObjId[rawId] = ownerObjId;
+    if (registerAsBogeBody) {
+        impl_->contactListener.RegisterBogeBody(rawId, ownerObjId);
+    }
+    ++bodyCount_;
+    impl_->physicsSystem->OptimizeBroadPhase();
+    return rawId;
+}
+
+void PhysicsWorld::DestroyManagedRigidBody(uint32_t bodyRaw) {
+    if (!impl_ || !impl_->physicsSystem || bodyRaw == JPH::BodyID::cInvalidBodyID) return;
+    const JPH::BodyID bid(bodyRaw);
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    impl_->contactListener.UnregisterBogeBody(bodyRaw);
+    impl_->bodyIdToObjId.erase(bodyRaw);
+    if (bodyInterface.IsAdded(bid)) {
+        bodyInterface.RemoveBody(bid);
+        bodyInterface.DestroyBody(bid);
+        bodyCount_ = std::max(0, bodyCount_ - 1);
+    }
+}
+
+bool PhysicsWorld::GetManagedRigidBodyTransform(
+    uint32_t bodyRaw,
+    glm::vec3& outPos,
+    glm::quat& outRot,
+    glm::vec3* outLinVel,
+    glm::vec3* outAngVel
+) const {
+    if (!impl_ || !impl_->physicsSystem || bodyRaw == JPH::BodyID::cInvalidBodyID) return false;
+    const JPH::BodyID bid(bodyRaw);
+    const JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    if (!bodyInterface.IsAdded(bid)) return false;
+    outPos = ToGlmVec(bodyInterface.GetPosition(bid));
+    outRot = ToGlmQuat(bodyInterface.GetRotation(bid));
+    if (outLinVel) *outLinVel = ToGlmVec(bodyInterface.GetLinearVelocity(bid));
+    if (outAngVel) *outAngVel = ToGlmVec(bodyInterface.GetAngularVelocity(bid));
+    return true;
+}
+
+void PhysicsWorld::ApplyManagedRigidBodyImpulse(uint32_t bodyRaw, const glm::vec3& linearImpulse, const glm::vec3& worldPoint) {
+    if (!impl_ || !impl_->physicsSystem || bodyRaw == JPH::BodyID::cInvalidBodyID) return;
+    const JPH::BodyID bid(bodyRaw);
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    if (!bodyInterface.IsAdded(bid)) return;
+    if (bodyInterface.GetMotionType(bid) == JPH::EMotionType::Dynamic) {
+        bodyInterface.AddImpulse(
+            bid,
+            ToJoltVec(linearImpulse),
+            JPH::RVec3(worldPoint.x, worldPoint.y, worldPoint.z)
+        );
+    }
+}
+
+void PhysicsWorld::ApplyStrikerBreakthroughVelocity(uint32_t bodyRaw, const glm::vec3& preImpactVel, float keepFraction) {
+    if (!impl_ || !impl_->physicsSystem || bodyRaw == JPH::BodyID::cInvalidBodyID) return;
+    const JPH::BodyID bid(bodyRaw);
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    if (!bodyInterface.IsAdded(bid)) return;
+    if (bodyInterface.GetMotionType(bid) == JPH::EMotionType::Dynamic) {
+        const float k = std::clamp(keepFraction, 0.15f, 0.92f);
+        const glm::vec3 curV = ToGlmVec(bodyInterface.GetLinearVelocity(bid));
+        // Blend current solver bounce back toward incoming pre-impact momentum so projectiles punch through destroyed walls cleanly
+        const glm::vec3 punchV = preImpactVel * k;
+        if (glm::length(punchV) > glm::length(curV) * 0.5f || glm::dot(curV, punchV) < 0.0f) {
+            bodyInterface.SetLinearVelocity(bid, ToJoltVec(punchV));
+        }
+    }
+}
+
+bool PhysicsWorld::BakeRigidDebrisTrajectories(
+    const Scene& scene,
+    uint32_t brokenObjId,
+    uint32_t ignoreDynamicStrikerBodyRaw,
+    const BakedStrikerProxySpec& strikerProxy,
+    std::vector<BakedDebrisSpec>& inOutSpecs,
+    std::vector<BakedDebrisTrajectoryResult>& outResults,
+    const OfflineFractureCallback& fractureCb,
+    float maxDurationSec
+) const {
+    outResults.clear();
+    if (inOutSpecs.empty()) return false;
+
+    BPLayerInterfaceImpl bpLayerIface;
+    ObjectVsBroadPhaseLayerFilterImpl objVsBpFilter;
+    ObjectLayerPairFilterImpl objPairFilter;
+    JPH::TempAllocatorImpl tempAlloc(16 * 1024 * 1024);
+    JPH::JobSystemSingleThreaded jobSys(2048);
+
+    JPH::PhysicsSystem bakeSys;
+    const JPH::uint maxBodies = std::max<JPH::uint>(512u, static_cast<JPH::uint>(inOutSpecs.size() * 4u + 256u));
+    const JPH::uint maxBodyPairs = std::max<JPH::uint>(4096u, maxBodies * 8u);
+    const JPH::uint maxConstraints = std::max<JPH::uint>(8192u, maxBodies * 16u);
+    bakeSys.Init(maxBodies, 0, maxBodyPairs, maxConstraints, bpLayerIface, objVsBpFilter, objPairFilter);
+    bakeSys.SetGravity(JPH::Vec3(0.0f, 0.0f, scene.pegoGlobal.gravityZ));
+
+    BakeContactListener contactListener;
+    bakeSys.SetContactListener(&contactListener);
+
+    JPH::BodyInterface& bakeBi = bakeSys.GetBodyInterfaceNoLock();
+
+    JPH::ShapeRefC clonedStrikerShape;
+    JPH::RVec3 clonedStrikerPos = JPH::RVec3::sZero();
+    JPH::Quat clonedStrikerRot = JPH::Quat::sIdentity();
+    float clonedStrikerFriction = 0.4f;
+    float clonedStrikerRestitution = 0.2f;
+
+    // Clone all active solid environment colliders from live PhysicsWorld.
+    // Static colliders (floors, walls, ramps, stairs) are ALWAYS kept even if one triggered the fracture!
+    if (impl_ && impl_->physicsSystem) {
+        JPH::BodyIDVector liveBodies;
+        impl_->physicsSystem->GetBodies(liveBodies);
+        const JPH::BodyLockInterface& liveLockIface = impl_->physicsSystem->GetBodyLockInterfaceNoLock();
+        for (const JPH::BodyID& bid : liveBodies) {
+            const uint32_t rawId = bid.GetIndexAndSequenceNumber();
+            JPH::BodyLockRead lock(liveLockIface, bid);
+            if (!lock.Succeeded()) continue;
+            const JPH::Body& b = lock.GetBody();
+            if (b.IsSensor()) continue;
+            const JPH::Shape* sh = b.GetShape();
+            if (!sh) continue;
+
+            if (!b.IsStatic()) {
+                if (strikerProxy.active && !strikerProxy.isCapsule && rawId == strikerProxy.sourceBodyRaw) {
+                    clonedStrikerShape = sh;
+                    clonedStrikerPos = b.GetPosition();
+                    clonedStrikerRot = b.GetRotation();
+                    clonedStrikerFriction = b.GetFriction();
+                    clonedStrikerRestitution = b.GetRestitution();
+                    continue;
+                }
+                if (ignoreDynamicStrikerBodyRaw != JPH::BodyID::cInvalidBodyID && rawId == ignoreDynamicStrikerBodyRaw) {
+                    continue;
+                }
+            }
+            if (brokenObjId != 0) {
+                const auto oit = impl_->bodyIdToObjId.find(rawId);
+                if (oit != impl_->bodyIdToObjId.end() && oit->second == brokenObjId) {
+                    continue;
+                }
+            }
+
+            JPH::ShapeRefC envShape = sh;
+            JPH::RVec3 envPos = b.GetPosition();
+            const JPH::Quat envRot = b.GetRotation();
+            // Deepen wide static horizontal floor slabs downward in bakeSys (exact same top plane)
+            // so heavy dynamic crushers cannot squeeze light shards across a thin floor midplane.
+            if (b.IsStatic() && sh->GetType() == JPH::EShapeType::Convex && sh->GetSubType() == JPH::EShapeSubType::Box) {
+                const auto* boxSh = static_cast<const JPH::BoxShape*>(sh);
+                const JPH::Vec3 hx = boxSh->GetHalfExtent();
+                const JPH::Vec3 upLocal = envRot * JPH::Vec3::sAxisZ();
+                if (hx.GetX() >= 4.0f && hx.GetY() >= 4.0f && hx.GetZ() < 1.5f && upLocal.GetZ() > 0.90f) {
+                    constexpr float kExtraDepth = 2.0f;
+                    JPH::BoxShapeSettings deepFloor(JPH::Vec3(hx.GetX(), hx.GetY(), hx.GetZ() + kExtraDepth), boxSh->GetConvexRadius());
+                    if (const auto res = deepFloor.Create(); res.IsValid()) {
+                        envShape = res.Get();
+                        const JPH::Vec3 downOff = envRot * JPH::Vec3(0.0f, 0.0f, -kExtraDepth);
+                        envPos += JPH::RVec3(downOff.GetX(), downOff.GetY(), downOff.GetZ());
+                    }
+                }
+            }
+
+            JPH::BodyCreationSettings envSet(
+                envShape,
+                envPos,
+                envRot,
+                JPH::EMotionType::Static,
+                Layers::kNonMoving
+            );
+            envSet.mFriction = b.GetFriction();
+            envSet.mRestitution = b.GetRestitution();
+            bakeBi.CreateAndAddBody(envSet, JPH::EActivation::DontActivate);
+        }
+    } else {
+        JPH::BoxShapeSettings floorShape(JPH::Vec3(80.0f, 80.0f, 0.5f));
+        if (const auto res = floorShape.Create(); res.IsValid()) {
+            JPH::BodyCreationSettings fSet(res.Get(), JPH::RVec3(0.0, 0.0, -0.5), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::kNonMoving);
+            bakeBi.CreateAndAddBody(fSet, JPH::EActivation::DontActivate);
+        }
+    }
+
+    // Optional physical striker proxy body sweeping through the breaking debris inside bakeSys
+    JPH::BodyID strikerBid;
+    if (strikerProxy.active) {
+        JPH::ShapeRefC pShape;
+        JPH::RVec3 pPos(strikerProxy.worldPos.x, strikerProxy.worldPos.y, strikerProxy.worldPos.z);
+        JPH::Quat pRot = ToJoltQuat(strikerProxy.worldRot);
+        if (strikerProxy.isCapsule) {
+            const float rad = std::clamp(strikerProxy.capsuleRadius, 0.15f, 0.8f);
+            const float hh = std::clamp(strikerProxy.capsuleHalfHeight, 0.25f, 1.4f);
+            JPH::CapsuleShapeSettings capSet(hh, rad);
+            if (const auto cRes = capSet.Create(); cRes.IsValid()) {
+                JPH::RotatedTranslatedShapeSettings upright(
+                    JPH::Vec3(0.0f, 0.0f, hh + rad),
+                    JPH::Quat::sRotation(JPH::Vec3::sAxisX(), JPH::JPH_PI * 0.5f),
+                    cRes.Get()
+                );
+                if (const auto rRes = upright.Create(); rRes.IsValid()) {
+                    pShape = rRes.Get();
+                }
+            }
+        } else if (clonedStrikerShape) {
+            pShape = clonedStrikerShape;
+            pPos = clonedStrikerPos;
+            pRot = clonedStrikerRot;
+        }
+        if (pShape) {
+            const JPH::EMotionType mt = strikerProxy.isKinematic ? JPH::EMotionType::Kinematic : JPH::EMotionType::Dynamic;
+            JPH::BodyCreationSettings sSet(pShape, pPos, pRot, mt, Layers::kMoving);
+            sSet.mFriction = clonedStrikerFriction;
+            sSet.mRestitution = clonedStrikerRestitution;
+            sSet.mLinearVelocity = ToJoltVec(strikerProxy.velocity);
+            if (!strikerProxy.isKinematic) {
+                sSet.mMotionQuality = JPH::EMotionQuality::LinearCast;
+                sSet.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+                sSet.mMassPropertiesOverride.mMass = metric::SanitizeMassKg(strikerProxy.massKg);
+            }
+            strikerBid = bakeBi.CreateAndAddBody(sSet, JPH::EActivation::Activate);
+            if (!strikerBid.IsInvalid()) {
+                contactListener.strikerBidRaw = strikerBid.GetIndexAndSequenceNumber();
+            }
+        }
+    }
+
+    struct BakeEntry {
+        JPH::BodyID bid;
+        bool active = true;
+        bool settled = false;
+        int quietTicks = 0;
+        uint8_t generation = 0;
+        BakedDebrisTrajectoryResult result;
+    };
+    std::vector<BakeEntry> entries;
+    entries.reserve(inOutSpecs.size() * 2u);
+
+    auto spawnDebrisEntry = [&](const BakedDebrisSpec& sp, float spawnTime, uint8_t generation) {
+        BakeEntry entry;
+        entry.generation = generation;
+        entry.result.startTimeSec = spawnTime;
+        entry.result.restTimeSec = spawnTime;
+        entry.result.endTimeSec = spawnTime;
+
+        JPH::ShapeRefC shape = CreateChunkConvexOrBoxShape(sp.hullPointsLocal, sp.fallbackHalfExtents);
+        if (shape) {
+            JPH::BodyCreationSettings dSet(
+                shape,
+                JPH::RVec3(sp.worldPos.x, sp.worldPos.y, sp.worldPos.z),
+                ToJoltQuat(sp.worldRot),
+                JPH::EMotionType::Dynamic,
+                Layers::kMoving
+            );
+            dSet.mFriction = metric::SanitizeFriction(sp.friction);
+            dSet.mRestitution = metric::SanitizeRestitution(sp.restitution);
+            dSet.mMotionQuality = JPH::EMotionQuality::LinearCast;
+            dSet.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            dSet.mMassPropertiesOverride.mMass = metric::SanitizeMassKg(sp.massKg);
+            dSet.mLinearVelocity = ToJoltVec(sp.initialVel);
+            dSet.mAngularVelocity = ToJoltVec(sp.initialAngVel);
+            dSet.mLinearDamping = 0.05f;
+            dSet.mAngularDamping = 0.14f;
+
+            entry.bid = bakeBi.CreateAndAddBody(dSet, JPH::EActivation::Activate);
+            if (!entry.bid.IsInvalid() && glm::length(sp.impulseWorld) > 1e-4f) {
+                bakeBi.AddImpulse(
+                    entry.bid,
+                    ToJoltVec(sp.impulseWorld),
+                    JPH::RVec3(sp.impulseWorldPoint.x, sp.impulseWorldPoint.y, sp.impulseWorldPoint.z)
+                );
+            }
+        } else {
+            entry.active = false;
+            entry.settled = true;
+        }
+        entry.result.frames.reserve(96);
+        entry.result.frames.push_back({spawnTime, sp.worldPos, glm::normalize(sp.worldRot)});
+
+        const size_t newIdx = entries.size();
+        contactListener.canFracture.push_back((sp.canSecondaryFracture && generation < 6) ? 1 : 0);
+        contactListener.thresholdNs.push_back(std::max(sp.secondaryThresholdNs, 1.5f));
+        if (!entry.bid.IsInvalid()) {
+            contactListener.bidToEntryIdx[entry.bid.GetIndexAndSequenceNumber()] = newIdx;
+        }
+        entries.push_back(std::move(entry));
+    };
+
+    for (size_t i = 0; i < inOutSpecs.size(); ++i) {
+        spawnDebrisEntry(inOutSpecs[i], 0.0f, 0);
+    }
+
+    bakeSys.OptimizeBroadPhase();
+
+    constexpr float h = 1.0f / 60.0f;
+    const int maxSteps = std::clamp(static_cast<int>(std::round(maxDurationSec / h)), 30, 300);
+
+    for (int step = 1; step <= maxSteps; ++step) {
+        const float t = static_cast<float>(step) * h;
+        if (!strikerBid.IsInvalid() && t > strikerProxy.activeDurationSec) {
+            bakeBi.RemoveBody(strikerBid);
+            bakeBi.DestroyBody(strikerBid);
+            strikerBid = JPH::BodyID();
+            contactListener.strikerBidRaw = JPH::BodyID::cInvalidBodyID;
+        }
+
+        contactListener.currentStep = step;
+        bakeSys.Update(h, 1, &tempAlloc, &jobSys);
+
+        // Drain secondary fracture events triggered by floor, obstacle, or striker proxy impacts
+        if (fractureCb && entries.size() < 224) {
+            const auto fracEvs = contactListener.ConsumeEvents();
+            bool addedChildren = false;
+            for (const auto& ev : fracEvs) {
+                if (ev.entryIdx >= entries.size()) continue;
+                BakeEntry& pe = entries[ev.entryIdx];
+                if (!pe.active || pe.settled || pe.result.didSplit || pe.bid.IsInvalid() || pe.generation >= 6) continue;
+
+                const glm::vec3 curP = ToGlmVec(bakeBi.GetPosition(pe.bid));
+                const glm::quat curQ = ToGlmQuat(bakeBi.GetRotation(pe.bid));
+                const glm::vec3 curV = ToGlmVec(bakeBi.GetLinearVelocity(pe.bid));
+                const glm::vec3 curW = ToGlmVec(bakeBi.GetAngularVelocity(pe.bid));
+                const uint64_t tok = inOutSpecs[ev.entryIdx].userToken;
+
+                std::vector<BakedDebrisSpec> childSpecs;
+                if (fractureCb(ev.entryIdx, tok, ev.worldPt, ev.worldNormal, ev.impulseNs, ev.otherVel, ev.hitByStriker, curP, curQ, curV, curW, t, childSpecs) &&
+                    !childSpecs.empty()) {
+                    pe.result.frames.push_back({t, curP, curQ});
+                    pe.result.didSplit = true;
+                    pe.result.restTimeSec = t;
+                    pe.result.endTimeSec = t;
+                    pe.active = false;
+                    pe.settled = true;
+
+                    contactListener.bidToEntryIdx.erase(pe.bid.GetIndexAndSequenceNumber());
+                    bakeBi.RemoveBody(pe.bid);
+                    bakeBi.DestroyBody(pe.bid);
+                    pe.bid = JPH::BodyID();
+
+                    const uint8_t nextGen = static_cast<uint8_t>(pe.generation + 1);
+                    for (auto& cs : childSpecs) {
+                        inOutSpecs.push_back(cs);
+                        spawnDebrisEntry(inOutSpecs.back(), t, nextGen);
+                    }
+                    addedChildren = true;
+                }
+            }
+            if (addedChildren) {
+                bakeSys.OptimizeBroadPhase();
+            }
+        } else {
+            contactListener.ConsumeEvents();
+        }
+
+        bool anyUnsettled = false;
+        for (size_t i = 0; i < entries.size(); ++i) {
+            BakeEntry& en = entries[i];
+            if (!en.active || en.settled) continue;
+            if (en.bid.IsInvalid()) {
+                en.settled = true;
+                en.result.restTimeSec = t;
+                en.result.endTimeSec = t;
+                continue;
+            }
+            const glm::vec3 curP = ToGlmVec(bakeBi.GetPosition(en.bid));
+            const glm::quat curQ = ToGlmQuat(bakeBi.GetRotation(en.bid));
+            en.result.frames.push_back({t, curP, curQ});
+            en.result.restTimeSec = t;
+            en.result.endTimeSec = t;
+
+            const bool active = bakeBi.IsActive(en.bid);
+            const JPH::Vec3 lv = bakeBi.GetLinearVelocity(en.bid);
+            const float linSpd = lv.Length();
+            const float angSpd = bakeBi.GetAngularVelocity(en.bid).Length();
+            if (!active || (t > 0.25f && linSpd < 0.10f && std::abs(lv.GetZ()) < 0.06f && angSpd < 0.22f)) {
+                if (++en.quietTicks >= 12) {
+                    en.settled = true;
+                } else {
+                    anyUnsettled = true;
+                }
+            } else {
+                en.quietTicks = 0;
+                anyUnsettled = true;
+            }
+        }
+        if (!anyUnsettled) {
+            break;
+        }
+    }
+
+    outResults.resize(entries.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        outResults[i] = std::move(entries[i].result);
+    }
+    return true;
+}
+
+std::vector<PhysicsWorld::BogeCollisionImpact> PhysicsWorld::ConsumeBogeCollisionImpacts() {
+    if (!impl_) return {};
+    return impl_->contactListener.ConsumeBogeImpacts();
 }
 
 } // namespace oge

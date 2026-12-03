@@ -17,4 +17,10 @@ void EvaluateSceneAtFrame(Scene& scene, float frame);
 /// Converts a quaternion to intrinsic XYZ Euler angles matching OGE's localEulerXYZ convention.
 glm::vec3 QuaternionToEulerXYZ(const glm::quat& q);
 
+/// Builds object-local triangle soup matching OGE's renderer geometry for raycasting & multi-material splitting.
+void BuildObjectLocalTriangles(const Scene& scene, const SceneObject& obj, std::vector<MeshVertex>& outTris);
+
+/// Finds an adjacent coplanar triangle forming a quad with `triIdx` (returns SIZE_MAX if none).
+size_t FindCoplanarQuadPartnerTriangle(const std::vector<MeshVertex>& tris, size_t triIdx);
+
 } // namespace oge

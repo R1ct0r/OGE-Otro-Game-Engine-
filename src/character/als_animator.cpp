@@ -145,6 +145,7 @@ void AlsAnimator::Reset(const CharacterAsset& character) {
     prevBaseClipId_ = 0;
     prevBaseTime_ = 0.0f;
     baseBlendAlpha_ = 1.0f;
+    currBaseStateKey_ = 0;
     activeActionClipId_ = 0;
     activeActionTime_ = 0.0f;
     upperLayerWeight_ = 0.0f;
@@ -159,6 +160,7 @@ void AlsAnimator::Reset(const CharacterAsset& character) {
     visualStepOffsetZ_ = 0.0f;
     interactSuppressTimer_ = 0.0f;
     smoothedHipOffsetZ_ = 0.0f;
+    swimHipSinkZ_ = 0.0f;
     wallLeftBlend_ = 0.0f;
     wallRightBlend_ = 0.0f;
     stateLabel_ = "Reposo";
@@ -167,6 +169,7 @@ void AlsAnimator::Reset(const CharacterAsset& character) {
     for (size_t i = 0; i < character.bones.size(); ++i) {
         currentPose_[i] = {character.bones[i].restLocalPos, character.bones[i].restLocalRot};
     }
+    prevPoseSnapshot_ = currentPose_;
 }
 
 const CharacterAnimClip* AlsAnimator::FindClipByRole(const CharacterAsset& ch, CharacterAnimRole role) const {
@@ -203,51 +206,155 @@ const CharacterAnimClip* AlsAnimator::FindCustomTriggeredClip(
     return nullptr;
 }
 
+namespace {
+
+std::string NormalizeMixamoBoneSuffix(const std::string& rawName) {
+    std::string low;
+    low.reserve(rawName.size());
+    for (char ch : rawName) {
+        low.push_back((ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch);
+    }
+    const size_t colon = low.rfind(':');
+    return (colon != std::string::npos) ? low.substr(colon + 1) : low;
+}
+
+} // namespace
+
 void AlsAnimator::SampleClipPose(
     const CharacterAsset& ch,
     const CharacterAnimClip& clip,
     float timeSec,
     bool loop,
-    std::vector<BoneLocalPose>& outPose
+    std::vector<BoneLocalPose>& outPose,
+    const CharacterAsset* clipSourceRig,
+    bool organicReverse,
+    float organicProgress01
 ) const {
     outPose.resize(ch.bones.size());
-    if (clip.frameCount <= 0 || clip.boneCount != static_cast<int32_t>(ch.bones.size())) {
+    const bool exactLayout = (clip.boneCount == static_cast<int32_t>(ch.bones.size())) &&
+                             (clipSourceRig == nullptr || clipSourceRig == &ch);
+    const bool canRetarget = (clipSourceRig != nullptr && clip.frameCount > 0 &&
+                              clip.boneCount == static_cast<int32_t>(clipSourceRig->bones.size()) &&
+                              !clip.samples.empty());
+    if (clip.frameCount <= 0 || (!exactLayout && !canRetarget)) {
         for (size_t i = 0; i < ch.bones.size(); ++i) {
             outPose[i] = {ch.bones[i].restLocalPos, ch.bones[i].restLocalRot};
         }
         return;
     }
 
-    const float fps = std::max(clip.fps, 1.0f);
-    const float maxFrame = static_cast<float>(clip.frameCount - 1);
-    float f = timeSec * fps;
-    if (loop && maxFrame > 0.0f) {
-        f = std::fmod(f, maxFrame);
-        if (f < 0.0f) f += maxFrame;
-    } else {
-        f = std::clamp(f, 0.0f, maxFrame);
+    // Build cross-rig Mixamo bone index mapping when borrowing a clip from another character (e.g. Swim onto NPC)
+    std::vector<int32_t> boneRemap;
+    if (!exactLayout) {
+        boneRemap.assign(ch.bones.size(), -1);
+        for (size_t b = 0; b < ch.bones.size(); ++b) {
+            const std::string want = NormalizeMixamoBoneSuffix(ch.bones[b].name);
+            for (size_t sbIdx = 0; sbIdx < clipSourceRig->bones.size(); ++sbIdx) {
+                if (NormalizeMixamoBoneSuffix(clipSourceRig->bones[sbIdx].name) == want) {
+                    boneRemap[b] = static_cast<int32_t>(sbIdx);
+                    break;
+                }
+            }
+        }
     }
 
-    const int32_t f0 = std::clamp(static_cast<int32_t>(std::floor(f)), 0, clip.frameCount - 1);
-    const int32_t f1 = std::min(f0 + 1, clip.frameCount - 1);
-    const float t = f - static_cast<float>(f0);
+    const float fps = std::max(clip.fps, 1.0f);
+    const float maxFrame = static_cast<float>(std::max(clip.frameCount - 1, 1));
+    const float totalDur = maxFrame / fps;
 
-    for (size_t b = 0; b < ch.bones.size(); ++b) {
-        const auto& s0 = clip.samples[static_cast<size_t>(f0) * ch.bones.size() + b];
-        const auto& s1 = clip.samples[static_cast<size_t>(f1) * ch.bones.size() + b];
-        if (!s0.hasTrack) {
-            outPose[b] = {ch.bones[b].restLocalPos, ch.bones[b].restLocalRot};
-            continue;
+    auto sampleAtFrameFloat = [&](size_t targetBone, float fVal, glm::vec3& outPos, glm::quat& outRot) -> bool {
+        const size_t srcBone = exactLayout ? targetBone
+            : (targetBone < boneRemap.size() && boneRemap[targetBone] >= 0 ? static_cast<size_t>(boneRemap[targetBone]) : SIZE_MAX);
+        if (srcBone == SIZE_MAX || static_cast<int32_t>(srcBone) >= clip.boneCount) {
+            return false;
         }
-        // Keep root (hips) vertical & subtle motion from clip while locking child bone offsets to rest pose
-        // so cross-clip transitions and Mixamo proportions never stretch limbs.
-        const glm::vec3 pos = (ch.bones[b].parentIndex < 0)
+        const float fClamped = std::clamp(fVal, 0.0f, static_cast<float>(clip.frameCount - 1));
+        const int32_t f0 = std::clamp(static_cast<int32_t>(std::floor(fClamped)), 0, clip.frameCount - 1);
+        const int32_t f1 = std::min(f0 + 1, clip.frameCount - 1);
+        const float t = fClamped - static_cast<float>(f0);
+
+        const size_t stride = static_cast<size_t>(clip.boneCount);
+        const auto& s0 = clip.samples[static_cast<size_t>(f0) * stride + srcBone];
+        const auto& s1 = clip.samples[static_cast<size_t>(f1) * stride + srcBone];
+        if (!s0.hasTrack) {
+            return false;
+        }
+        outPos = (ch.bones[targetBone].parentIndex < 0)
             ? glm::mix(s0.localPos, s1.localPos, t)
-            : ch.bones[b].restLocalPos;
+            : ch.bones[targetBone].restLocalPos;
         const glm::quat q0 = glm::normalize(s0.localRot);
         glm::quat q1 = glm::normalize(s1.localRot);
         if (glm::dot(q0, q1) < 0.0f) q1 = -q1;
-        outPose[b] = {pos, glm::normalize(glm::slerp(q0, q1, t))};
+        outRot = glm::normalize(glm::slerp(q0, q1, t));
+        return true;
+    };
+
+    if (organicReverse) {
+        constexpr float kPi = 3.14159265359f;
+        const float u = (organicProgress01 >= 0.0f)
+            ? std::clamp(organicProgress01, 0.0f, 1.0f)
+            : std::clamp(timeSec / std::max(totalDur, 0.1f), 0.0f, 1.0f);
+        // Smooth S-curve settle with gentle cushioning & torso secondary lag so reversal looks organic rather than tape-rewound
+        const float smoothU = u * u * (3.0f - 2.0f * u);
+        const float shapedU = glm::mix(u, smoothU, 0.72f);
+        const float baseRevU = std::clamp(1.0f - shapedU - 0.025f * std::sin(u * kPi), 0.0f, 1.0f);
+        const float holdAtten = (u >= 0.995f) ? 0.0f : 1.0f;
+        const float upperLag = 0.068f * std::sin(u * kPi) * holdAtten;
+        const float armLag = 0.045f * std::sin(u * 2.0f * kPi) * 0.5f * holdAtten;
+        const float breathSway = (u >= 0.995f)
+            ? (std::sin(timeSec * 1.45f) * 0.022f)
+            : (std::sin(timeSec * 2.05f + u * kPi) * 0.032f);
+
+        for (size_t b = 0; b < ch.bones.size(); ++b) {
+            const auto reg = ch.bones[b].region;
+            float boneU = baseRevU;
+            if (reg == BoneBodyRegion::UpperBody) {
+                boneU = std::clamp(baseRevU + upperLag, 0.0f, 1.0f);
+            } else if (reg == BoneBodyRegion::LeftArm || reg == BoneBodyRegion::RightArm) {
+                boneU = std::clamp(baseRevU + upperLag * 0.85f + armLag, 0.0f, 1.0f);
+            }
+            glm::vec3 pos = ch.bones[b].restLocalPos;
+            glm::quat rot = ch.bones[b].restLocalRot;
+            if (!sampleAtFrameFloat(b, boneU * maxFrame, pos, rot)) {
+                outPose[b] = {ch.bones[b].restLocalPos, ch.bones[b].restLocalRot};
+                continue;
+            }
+            if (ch.bones[b].parentIndex < 0) {
+                pos.z += 0.014f * std::sin(u * kPi);
+                const glm::quat gentleYaw = glm::angleAxis(breathSway * 0.65f, glm::vec3(0.0f, 0.0f, 1.0f));
+                rot = glm::normalize(gentleYaw * rot);
+            } else if (static_cast<int32_t>(b) == ch.semanticBones.spine ||
+                       static_cast<int32_t>(b) == ch.semanticBones.spine2 ||
+                       static_cast<int32_t>(b) == ch.semanticBones.head) {
+                const glm::quat tilt = glm::angleAxis(breathSway, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                       glm::angleAxis(breathSway * 0.55f, glm::vec3(0.0f, 1.0f, 0.0f));
+                rot = glm::normalize(rot * tilt);
+            }
+            outPose[b] = {pos, rot};
+        }
+        return;
+    }
+
+    float f = (organicProgress01 >= 0.0f)
+        ? (std::clamp(organicProgress01, 0.0f, 1.0f) * maxFrame)
+        : (timeSec * fps);
+    if (organicProgress01 < 0.0f) {
+        if (loop && maxFrame > 0.0f) {
+            f = std::fmod(f, maxFrame);
+            if (f < 0.0f) f += maxFrame;
+        } else {
+            f = std::clamp(f, 0.0f, maxFrame);
+        }
+    }
+
+    for (size_t b = 0; b < ch.bones.size(); ++b) {
+        glm::vec3 pos = ch.bones[b].restLocalPos;
+        glm::quat rot = ch.bones[b].restLocalRot;
+        if (!sampleAtFrameFloat(b, f, pos, rot)) {
+            outPose[b] = {ch.bones[b].restLocalPos, ch.bones[b].restLocalRot};
+        } else {
+            outPose[b] = {pos, rot};
+        }
     }
 }
 
@@ -489,7 +596,8 @@ AlsStepResult AlsAnimator::Update(
     const CharacterInputState& input,
     const CharacterPhysicsState& physics,
     const SceneRaycastCallback& raycast,
-    float dt
+    float dt,
+    const CharacterAnimOverride* externalOverride
 ) {
     AlsStepResult out;
     if (character.bones.empty() || character.bindVertices.empty()) return out;
@@ -504,10 +612,24 @@ AlsStepResult AlsAnimator::Update(
 
     // 1. Select Base / Locomotion Clip cleanly without conflicting overlaps
     const CharacterAnimClip* targetBase = nullptr;
+    const CharacterAsset* overrideSrcRig = nullptr;
     bool baseLoop = true;
+    bool organicReverse = false;
+    float overrideProgress01 = -1.0f;
+    float overrideBlendDur = 0.28f;
     float basePlaybackRate = 1.0f;
+    const bool useOverride = (externalOverride != nullptr && externalOverride->active && externalOverride->clip != nullptr);
 
-    if (physics.inWater) {
+    if (useOverride) {
+        wasAirborne_ = false;
+        targetBase = externalOverride->clip;
+        overrideSrcRig = externalOverride->sourceRig;
+        baseLoop = externalOverride->loop;
+        organicReverse = externalOverride->organicReverse;
+        overrideProgress01 = externalOverride->normalizedProgress01;
+        overrideBlendDur = std::max(externalOverride->blendDurationSec, 0.12f);
+        stateLabel_ = externalOverride->stateLabel.empty() ? targetBase->name : externalOverride->stateLabel;
+    } else if (physics.inWater) {
         wasAirborne_ = false;
         targetBase = FindClipByRole(character, CharacterAnimRole::Swim);
         stateLabel_ = "Nadando (Superficie)";
@@ -568,18 +690,24 @@ AlsStepResult AlsAnimator::Update(
     }
 
     if (targetBase) {
-        if (targetBase->id != currBaseClipId_) {
+        const uint64_t nextStateKey =
+            (static_cast<uint64_t>(targetBase->id) & 0xFFFFFFFFull) |
+            (organicReverse ? (1ull << 40) : 0ull) |
+            (overrideSrcRig != nullptr ? (1ull << 41) : 0ull);
+        if (nextStateKey != currBaseStateKey_) {
+            prevPoseSnapshot_ = currentPose_;
             prevBaseClipId_ = currBaseClipId_;
             prevBaseTime_ = currBaseTime_;
             currBaseClipId_ = targetBase->id;
+            currBaseStateKey_ = nextStateKey;
             currBaseTime_ = 0.0f;
-            baseBlendAlpha_ = (prevBaseClipId_ == 0) ? 1.0f : 0.0f;
+            baseBlendAlpha_ = (prevBaseClipId_ == 0 && prevPoseSnapshot_.empty()) ? 1.0f : 0.0f;
         } else {
             currBaseTime_ += clampedDt * basePlaybackRate * targetBase->speedScale;
         }
 
         // Synchronize Jump clip directly with physics takeoff -> apex -> landing arc (skipping grounded anticipation)
-        if (!physics.isGrounded && targetBase->role == CharacterAnimRole::Jump && targetBase->frameCount >= 8) {
+        if (!useOverride && !physics.isGrounded && targetBase->role == CharacterAnimRole::Jump && targetBase->frameCount >= 8) {
             const float fps = std::max(targetBase->fps, 1.0f);
             const int32_t fc = targetBase->frameCount;
             const int32_t hipsIdx = character.semanticBones.hips;
@@ -632,23 +760,20 @@ AlsStepResult AlsAnimator::Update(
         }
 
         prevBaseTime_ += clampedDt;
-        const float blendDur = (physics.inWater || prevBaseClipId_ == 0) ? 0.24f : (targetBase->role == CharacterAnimRole::Jump ? 0.10f : 0.16f);
+        const float blendDur = useOverride
+            ? overrideBlendDur
+            : ((physics.inWater || prevBaseClipId_ == 0) ? 0.24f : (targetBase->role == CharacterAnimRole::Jump ? 0.10f : 0.18f));
         baseBlendAlpha_ = std::min(1.0f, baseBlendAlpha_ + clampedDt / blendDur);
         out.activeBaseClipName = targetBase->name;
+        out.activeBaseClipId = targetBase->id;
     }
 
     std::vector<BoneLocalPose> currPose(character.bones.size());
     if (targetBase) {
-        SampleClipPose(character, *targetBase, currBaseTime_, baseLoop, currPose);
-        if (baseBlendAlpha_ < 0.999f && prevBaseClipId_ != 0) {
-            for (const auto& prevClip : character.animations) {
-                if (prevClip.id == prevBaseClipId_) {
-                    std::vector<BoneLocalPose> prevPose;
-                    SampleClipPose(character, prevClip, prevBaseTime_, prevClip.loop, prevPose);
-                    BlendPoses(prevPose, currPose, baseBlendAlpha_, currPose);
-                    break;
-                }
-            }
+        SampleClipPose(character, *targetBase, currBaseTime_, baseLoop, currPose, overrideSrcRig, organicReverse, overrideProgress01);
+        if (baseBlendAlpha_ < 0.999f && prevPoseSnapshot_.size() == character.bones.size()) {
+            const float smoothAlpha = baseBlendAlpha_ * baseBlendAlpha_ * (3.0f - 2.0f * baseBlendAlpha_);
+            BlendPoses(prevPoseSnapshot_, currPose, smoothAlpha, currPose);
         }
     } else {
         for (size_t i = 0; i < character.bones.size(); ++i) {
@@ -740,11 +865,13 @@ AlsStepResult AlsAnimator::Update(
     if (aimPhase_ == AimPhase::Inactive && !physics.inWater) {
         const CharacterAnimClip* triggered = nullptr;
         if (input.lmbPressed && !input.shiftHeld) {
+            out.primaryAttackStarted = true;
             triggered = FindClipByRole(character, CharacterAnimRole::AttackPrimary);
-            if (triggered) out.primaryAttackStarted = true;
         } else if (input.rmbPressed) {
+            out.secondaryAttackStarted = true;
             triggered = FindClipByRole(character, CharacterAnimRole::AttackSecondary);
-            if (triggered) out.secondaryAttackStarted = true;
+        } else if (input.lmbPressed && input.shiftHeld && !aimClip) {
+            out.aimShotFired = true;
         } else if (input.interactPressed) {
             if (physics.inInteractTrigger) {
                 // F was used to activate an Interaction Trigger: suppress its combat/block animation
@@ -806,6 +933,7 @@ AlsStepResult AlsAnimator::Update(
                     ApplyUpperBodyMask(character, currPose, actPose, upperLayerWeight_, currPose);
                 }
                 out.activeUpperClipName = actClip.name;
+                out.activeUpperClipId = actClip.id;
                 break;
             }
         }
@@ -814,8 +942,44 @@ AlsStepResult AlsAnimator::Update(
     }
 
     // 3. Procedural Advanced Locomotion System IK (Foot Slope/Stairs + Wall-Touch Hands)
-    SolveProceduralFootIK(character, physics, raycast, clampedDt, isMoving, currPose);
+    bool allowStandingFootIK = true;
+    const int32_t hipsBone = character.semanticBones.hips;
+    if (hipsBone >= 0 && static_cast<size_t>(hipsBone) < currPose.size()) {
+        const float restHipsZ = character.bones[static_cast<size_t>(hipsBone)].restLocalPos.z;
+        if (restHipsZ > 0.25f && currPose[static_cast<size_t>(hipsBone)].pos.z < restHipsZ * 0.55f) {
+            allowStandingFootIK = false; // Do not fight full-body lying / floor-sit animations
+        }
+    }
+    if (allowStandingFootIK) {
+        SolveProceduralFootIK(character, physics, raycast, clampedDt, isMoving, currPose);
+    } else {
+        smoothedHipOffsetZ_ = glm::mix(smoothedHipOffsetZ_, 0.0f, std::clamp(clampedDt * 8.0f, 0.0f, 1.0f));
+    }
     SolveProceduralWallHandIK(character, physics, raycast, clampedDt, currPose);
+
+    // 3b. Gentle water bobbing near surface without sinking head/shoulders underwater
+    const auto& sb = character.semanticBones;
+    const float targetSwimSink = 0.0f;
+    swimHipSinkZ_ = glm::mix(swimHipSinkZ_, targetSwimSink, std::clamp(clampedDt * 8.0f, 0.0f, 1.0f));
+    if (std::abs(swimHipSinkZ_) > 0.002f && sb.hips >= 0 && static_cast<size_t>(sb.hips) < currPose.size()) {
+        std::vector<glm::mat4> preLocal(character.bones.size());
+        for (size_t i = 0; i < character.bones.size(); ++i) {
+            preLocal[i] = ComposeRigMat(currPose[i].pos, currPose[i].rot);
+        }
+        std::vector<glm::mat4> preWorld;
+        ComputeWorldBoneMatrices(character, preLocal, preWorld);
+        float minRigZ = 1.0f;
+        if (sb.leftFoot >= 0 && static_cast<size_t>(sb.leftFoot) < preWorld.size()) {
+            minRigZ = std::min(minRigZ, preWorld[sb.leftFoot][3].z);
+        }
+        if (sb.rightFoot >= 0 && static_cast<size_t>(sb.rightFoot) < preWorld.size()) {
+            minRigZ = std::min(minRigZ, preWorld[sb.rightFoot][3].z);
+        }
+        const float safeMaxDrop = std::max(0.0f, minRigZ - 0.08f);
+        const float appliedSink = std::max(swimHipSinkZ_, -safeMaxDrop);
+        currPose[sb.hips].pos.z += appliedSink;
+    }
+
     currentPose_ = currPose;
 
     // 4. Compute Skinning Matrices & Skin Character Mesh into Local Z-up Space
@@ -833,9 +997,7 @@ AlsStepResult AlsAnimator::Update(
         normalMats[i] = glm::mat3(skinMats[i]);
     }
 
-    out.vertices.resize(character.bindVertices.size());
-    for (size_t vIdx = 0; vIdx < character.bindVertices.size(); ++vIdx) {
-        const SkinnedVertex& sv = character.bindVertices[vIdx];
+    auto skinSingleVertex = [&](const SkinnedVertex& sv) -> SkinnedRenderVertex {
         glm::vec3 pos(0.0f);
         glm::vec3 norm(0.0f);
         for (int k = 0; k < 4; ++k) {
@@ -847,7 +1009,28 @@ AlsStepResult AlsAnimator::Update(
             norm += w * (normalMats[bid] * sv.normal);
         }
         const float nLen = glm::length(norm);
-        out.vertices[vIdx] = {pos, (nLen > 1e-5f) ? (norm / nLen) : glm::vec3(0.0f, 0.0f, 1.0f), sv.color};
+        return {pos, (nLen > 1e-5f) ? (norm / nLen) : glm::vec3(0.0f, 0.0f, 1.0f), sv.color, sv.uv};
+    };
+
+    if (character.submeshes.empty()) {
+        out.vertices.resize(character.bindVertices.size());
+        for (size_t vIdx = 0; vIdx < character.bindVertices.size(); ++vIdx) {
+            out.vertices[vIdx] = skinSingleVertex(character.bindVertices[vIdx]);
+        }
+    } else {
+        size_t visCount = 0;
+        for (const auto& sm : character.submeshes) {
+            if (sm.visible) visCount += sm.vertexCount;
+        }
+        out.vertices.reserve(visCount);
+        for (const auto& sm : character.submeshes) {
+            if (!sm.visible) continue;
+            const size_t start = sm.vertexStart;
+            const size_t end = std::min(start + sm.vertexCount, character.bindVertices.size());
+            for (size_t vIdx = start; vIdx < end; ++vIdx) {
+                out.vertices.push_back(skinSingleVertex(character.bindVertices[vIdx]));
+            }
+        }
     }
 
     out.stateDebugLabel = stateLabel_;

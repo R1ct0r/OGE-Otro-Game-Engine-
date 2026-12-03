@@ -26,6 +26,11 @@ extern "C" unsigned char* stbi_zlib_compress(unsigned char* /*data*/, int /*data
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <propvarutil.h>
+#include <shlwapi.h>
 #endif
 
 #include <algorithm>
@@ -36,6 +41,294 @@ extern "C" unsigned char* stbi_zlib_compress(unsigned char* /*data*/, int /*data
 #include <fstream>
 
 namespace oge {
+
+struct VideoStreamDecoder {
+    bool isGif = false;
+    bool mfActive = false;
+    int srcWidth = 0;
+    int srcHeight = 0;
+    int ps2Width = 256;
+    int ps2Height = 256;
+    float fps = 24.0f;
+    double durationSec = 0.0;
+    double frameAccumSec = 0.0;
+    bool pausedAtZero = false;
+
+    struct GifFrame {
+        std::vector<unsigned char> rgba8;
+        float delaySec = 0.05f;
+    };
+    std::vector<GifFrame> gifFrames;
+    size_t gifIndex = 0;
+
+#ifdef _WIN32
+    IStream* memStream = nullptr;
+    IMFByteStream* byteStream = nullptr;
+    IMFSourceReader* reader = nullptr;
+    int32_t defaultStride = 0;
+    bool ownsMfRef = false;
+#endif
+
+    ~VideoStreamDecoder();
+};
+
+namespace {
+
+std::wstring Utf8ToWide(const std::string& s);
+std::vector<unsigned char> CompressRgba8ToPs2(
+    const unsigned char* src,
+    int srcW,
+    int srcH,
+    bool quantize16Bit,
+    int& outW,
+    int& outH
+);
+
+bool IsVideoExtension(const std::filesystem::path& p) {
+    std::string ext = p.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".wmv" ||
+           ext == ".mkv" || ext == ".webm" || ext == ".m4v" || ext == ".gif";
+}
+
+#ifdef _WIN32
+void AcquireMediaFoundation() {
+    MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+}
+
+void ReleaseMediaFoundation() {
+    MFShutdown();
+}
+
+bool DecodeNextMfFrame(
+    VideoStreamDecoder& dec,
+    std::vector<unsigned char>& outPs2Rgba,
+    bool allowLoopWrap
+) {
+    if (!dec.reader || dec.srcWidth <= 0 || dec.srcHeight <= 0) return false;
+
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        DWORD streamIdx = 0;
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        IMFSample* sample = nullptr;
+        HRESULT hr = dec.reader->ReadSample(
+            static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
+            0,
+            &streamIdx,
+            &flags,
+            &ts,
+            &sample
+        );
+        if (FAILED(hr)) {
+            if (sample) sample->Release();
+            return false;
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (sample) sample->Release();
+            if (!allowLoopWrap) return false;
+            PROPVARIANT pos;
+            PropVariantInit(&pos);
+            pos.vt = VT_I8;
+            pos.hVal.QuadPart = 0;
+            dec.reader->SetCurrentPosition(GUID_NULL, pos);
+            PropVariantClear(&pos);
+            continue;
+        }
+        if (!sample) continue;
+
+        IMFMediaBuffer* buf = nullptr;
+        hr = sample->ConvertToContiguousBuffer(&buf);
+        if (SUCCEEDED(hr) && buf) {
+            BYTE* pData = nullptr;
+            DWORD cbLen = 0;
+            if (SUCCEEDED(buf->Lock(&pData, nullptr, &cbLen)) && pData) {
+                const int w = dec.srcWidth;
+                const int h = dec.srcHeight;
+                const int32_t rawStride = (dec.defaultStride != 0) ? dec.defaultStride : (w * 4);
+                const size_t absStride = static_cast<size_t>(std::abs(rawStride));
+                const bool topDown = (rawStride >= 0);
+
+                std::vector<unsigned char> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255u);
+                if (cbLen >= absStride * static_cast<size_t>(h)) {
+                    for (int y = 0; y < h; ++y) {
+                        // OpenGL expects bottom-up rows
+                        const int srcY = topDown ? (h - 1 - y) : y;
+                        const BYTE* srcRow = pData + static_cast<size_t>(srcY) * absStride;
+                        unsigned char* dstRow = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4u;
+                        for (int x = 0; x < w; ++x) {
+                            dstRow[x * 4 + 0] = srcRow[x * 4 + 2]; // R
+                            dstRow[x * 4 + 1] = srcRow[x * 4 + 1]; // G
+                            dstRow[x * 4 + 2] = srcRow[x * 4 + 0]; // B
+                            dstRow[x * 4 + 3] = 255;
+                        }
+                    }
+                    int pw = 0, ph = 0;
+                    outPs2Rgba = CompressRgba8ToPs2(rgba.data(), w, h, true, pw, ph);
+                    dec.ps2Width = pw;
+                    dec.ps2Height = ph;
+                }
+                buf->Unlock();
+            }
+            buf->Release();
+        }
+        sample->Release();
+        if (!outPs2Rgba.empty()) return true;
+    }
+    return false;
+}
+#endif
+
+std::shared_ptr<VideoStreamDecoder> CreateVideoDecoderFromBytes(
+    const std::vector<uint8_t>& bytes,
+    const std::string& displayName,
+    std::vector<unsigned char>& outFirstFrameRgba,
+    std::string* outError
+) {
+    if (bytes.empty()) {
+        if (outError) *outError = "Archivo de video vacio.";
+        return nullptr;
+    }
+
+    auto dec = std::make_shared<VideoStreamDecoder>();
+    const std::filesystem::path fp(Utf8ToWide(displayName));
+    std::string ext = fp.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    if (ext == ".gif") {
+        int* delays = nullptr;
+        int w = 0, h = 0, z = 0, comp = 0;
+        unsigned char* gifRgba = stbi_load_gif_from_memory(
+            bytes.data(), static_cast<int>(bytes.size()), &delays, &w, &h, &z, &comp, 4
+        );
+        if (gifRgba && w > 0 && h > 0 && z > 0) {
+            dec->isGif = true;
+            dec->srcWidth = w;
+            dec->srcHeight = h;
+            const size_t srcFrameBytes = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+            std::vector<unsigned char> flipped(srcFrameBytes);
+            double totalDur = 0.0;
+            for (int fi = 0; fi < z; ++fi) {
+                const unsigned char* srcF = gifRgba + static_cast<size_t>(fi) * srcFrameBytes;
+                for (int y = 0; y < h; ++y) {
+                    const int sy = h - 1 - y;
+                    std::memcpy(flipped.data() + static_cast<size_t>(y) * w * 4u,
+                                srcF + static_cast<size_t>(sy) * w * 4u,
+                                static_cast<size_t>(w) * 4u);
+                }
+                int pw = 0, ph = 0;
+                VideoStreamDecoder::GifFrame gf;
+                gf.rgba8 = CompressRgba8ToPs2(flipped.data(), w, h, true, pw, ph);
+                gf.delaySec = delays ? std::max(static_cast<float>(delays[fi]) * 0.001f, 0.03f) : 0.05f;
+                totalDur += gf.delaySec;
+                dec->ps2Width = pw;
+                dec->ps2Height = ph;
+                dec->gifFrames.push_back(std::move(gf));
+            }
+            if (delays) STBI_FREE(delays);
+            stbi_image_free(gifRgba);
+            dec->durationSec = totalDur;
+            dec->fps = static_cast<float>(std::clamp(static_cast<double>(z) / std::max(totalDur, 0.1), 4.0, 60.0));
+            if (!dec->gifFrames.empty()) {
+                outFirstFrameRgba = dec->gifFrames.front().rgba8;
+                return dec;
+            }
+        }
+        if (delays) STBI_FREE(delays);
+        if (gifRgba) stbi_image_free(gifRgba);
+    }
+
+#ifdef _WIN32
+    AcquireMediaFoundation();
+    dec->ownsMfRef = true;
+    dec->memStream = SHCreateMemStream(bytes.data(), static_cast<UINT>(bytes.size()));
+    if (!dec->memStream) {
+        if (outError) *outError = "No se pudo crear stream en memoria para el video.";
+        return nullptr;
+    }
+    if (FAILED(MFCreateMFByteStreamOnStream(dec->memStream, &dec->byteStream)) || !dec->byteStream) {
+        if (outError) *outError = "No se pudo inicializar IMFByteStream.";
+        return nullptr;
+    }
+
+    IMFAttributes* attrs = nullptr;
+    MFCreateAttributes(&attrs, 1);
+    if (attrs) {
+        attrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+    }
+    HRESULT hr = MFCreateSourceReaderFromByteStream(dec->byteStream, attrs, &dec->reader);
+    if (attrs) attrs->Release();
+    if (FAILED(hr) || !dec->reader) {
+        if (outError) *outError = "Formato de video no soportado por Media Foundation (.mp4 H.264 / .wmv / .mov / .avi).";
+        return nullptr;
+    }
+
+    IMFMediaType* outType = nullptr;
+    MFCreateMediaType(&outType);
+    if (!outType) return nullptr;
+    outType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+    outType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+    hr = dec->reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, outType);
+    outType->Release();
+    if (FAILED(hr)) {
+        if (outError) *outError = "No se pudo configurar decodificador RGB32 para el video.";
+        return nullptr;
+    }
+
+    IMFMediaType* curType = nullptr;
+    if (SUCCEEDED(dec->reader->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &curType)) && curType) {
+        UINT32 w = 0, h = 0;
+        if (SUCCEEDED(MFGetAttributeSize(curType, MF_MT_FRAME_SIZE, &w, &h))) {
+            dec->srcWidth = static_cast<int>(w);
+            dec->srcHeight = static_cast<int>(h);
+        }
+        UINT32 num = 24, den = 1;
+        if (SUCCEEDED(MFGetAttributeRatio(curType, MF_MT_FRAME_RATE, &num, &den)) && den > 0 && num > 0) {
+            dec->fps = std::clamp(static_cast<float>(num) / static_cast<float>(den), 5.0f, 60.0f);
+        }
+        UINT32 rawStride = 0;
+        if (SUCCEEDED(curType->GetUINT32(MF_MT_DEFAULT_STRIDE, &rawStride))) {
+            dec->defaultStride = static_cast<int32_t>(rawStride);
+        } else {
+            dec->defaultStride = dec->srcWidth * 4;
+        }
+        curType->Release();
+    }
+
+    PROPVARIANT durVar;
+    PropVariantInit(&durVar);
+    if (SUCCEEDED(dec->reader->GetPresentationAttribute(static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &durVar))) {
+        if (durVar.vt == VT_UI8) {
+            dec->durationSec = static_cast<double>(durVar.uhVal.QuadPart) / 10000000.0;
+        }
+    }
+    PropVariantClear(&durVar);
+
+    if (dec->srcWidth <= 0 || dec->srcHeight <= 0 || !DecodeNextMfFrame(*dec, outFirstFrameRgba, true)) {
+        if (outError) *outError = "No se pudo decodificar el primer cuadro del video.";
+        return nullptr;
+    }
+    dec->mfActive = true;
+    return dec;
+#else
+    if (outError) *outError = "Decodificacion de video no soportada en esta plataforma.";
+    return nullptr;
+#endif
+}
+
+} // namespace
+
+VideoStreamDecoder::~VideoStreamDecoder() {
+#ifdef _WIN32
+    if (reader) { reader->Release(); reader = nullptr; }
+    if (byteStream) { byteStream->Release(); byteStream = nullptr; }
+    if (memStream) { memStream->Release(); memStream = nullptr; }
+    if (ownsMfRef) {
+        ReleaseMediaFoundation();
+        ownsMfRef = false;
+    }
+#endif
+}
 
 namespace {
 
@@ -158,6 +451,27 @@ std::vector<unsigned char> CompressRgba8ToPs2(
             dst[di + 2] = static_cast<unsigned char>(std::clamp(b, 0.0f, 255.0f));
             dst[di + 3] = static_cast<unsigned char>(std::clamp(a, 0.0f, 255.0f));
         }
+    }
+
+    // Subtle edge-preserving PS2 unsharp crisp pass for albedo/roughness so <=256x256 GS textures retain punch
+    if (quantize16Bit && outW >= 8 && outH >= 8) {
+        std::vector<unsigned char> sharp = dst;
+        for (int y = 1; y < outH - 1; ++y) {
+            for (int x = 1; x < outW - 1; ++x) {
+                const size_t ci = (static_cast<size_t>(y) * outW + x) * 4;
+                for (int c = 0; c < 3; ++c) {
+                    const int center = dst[ci + c];
+                    const int cross = (dst[ci - 4 + c] + dst[ci + 4 + c] +
+                                       dst[ci - outW * 4 + c] + dst[ci + outW * 4 + c]) / 4;
+                    const int delta = center - cross;
+                    if (std::abs(delta) > 4) {
+                        const int v = center + static_cast<int>(delta * 0.28f);
+                        sharp[ci + c] = static_cast<unsigned char>(std::clamp(v, 0, 255));
+                    }
+                }
+            }
+        }
+        dst.swap(sharp);
     }
     return dst;
 }
@@ -359,16 +673,24 @@ PixelStats AnalyzeLdrPixels(const unsigned char* rgba, int w, int h) {
     return stats;
 }
 
-GLuint UploadRgba8Texture(const unsigned char* rgba, int w, int h) {
+GLuint UploadRgba8Texture(const unsigned char* rgba, int w, int h, int filterMode = 1) {
     GLuint tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    if (filterMode == 2) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    } else {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    constexpr GLenum kGlTextureMaxAnisotropy = 0x84FE;
+    glTexParameterf(GL_TEXTURE_2D, kGlTextureMaxAnisotropy, (filterMode == 1) ? 4.0f : 1.0f);
+    while (glGetError() != GL_NO_ERROR) {}
     glBindTexture(GL_TEXTURE_2D, 0);
     return tex;
 }
@@ -393,6 +715,7 @@ TextureManager::~TextureManager() {
 }
 
 void TextureManager::Shutdown() {
+    videoDecoders_.clear();
     for (auto& [id, tex] : textures_) {
         if (tex.glTex) {
             glDeleteTextures(1, &tex.glTex);
@@ -425,13 +748,320 @@ uint32_t TextureManager::InsertPackedTexture(LoadedTexture packed) {
 
     if (packed.isHdri && !packed.rgba32fPixels.empty() && packed.width > 0 && packed.height > 0) {
         packed.glTex = UploadRgba16fTexture(packed.rgba32fPixels.data(), packed.width, packed.height);
+    } else if (packed.isVideo && !packed.encodedVideoBytes.empty()) {
+        std::vector<unsigned char> firstRgba;
+        std::string err;
+        if (auto dec = CreateVideoDecoderFromBytes(packed.encodedVideoBytes, packed.displayName, firstRgba, &err)) {
+            packed.width = dec->ps2Width;
+            packed.height = dec->ps2Height;
+            packed.videoFps = dec->fps;
+            packed.videoDurationSec = dec->durationSec;
+            packed.rgba8Pixels = std::move(firstRgba);
+            packed.glTex = UploadRgba8Texture(packed.rgba8Pixels.data(), packed.width, packed.height, activeFilterMode_);
+            videoDecoders_[packed.id] = std::move(dec);
+        } else if (!packed.rgba8Pixels.empty() && packed.width > 0 && packed.height > 0) {
+            packed.glTex = UploadRgba8Texture(packed.rgba8Pixels.data(), packed.width, packed.height, activeFilterMode_);
+        }
     } else if (!packed.rgba8Pixels.empty() && packed.width > 0 && packed.height > 0) {
-        packed.glTex = UploadRgba8Texture(packed.rgba8Pixels.data(), packed.width, packed.height);
+        packed.glTex = UploadRgba8Texture(packed.rgba8Pixels.data(), packed.width, packed.height, activeFilterMode_);
     }
 
     const uint32_t id = packed.id;
     textures_[id] = std::move(packed);
     return id;
+}
+
+uint32_t TextureManager::ImportVideoFile(const std::string& filePath, std::string* outError) {
+    std::vector<uint8_t> rawBytes;
+    if (!ReadFileBytes(filePath, rawBytes)) {
+        if (outError) *outError = "No se pudo leer el archivo de video.";
+        return 0;
+    }
+
+    const std::filesystem::path fsPath(Utf8ToWide(filePath));
+    const std::string disp = fsPath.filename().string();
+    std::vector<unsigned char> firstRgba;
+    auto dec = CreateVideoDecoderFromBytes(rawBytes, disp, firstRgba, outError);
+    if (!dec || firstRgba.empty()) {
+        return 0;
+    }
+
+    const GLuint glTex = UploadRgba8Texture(firstRgba.data(), dec->ps2Width, dec->ps2Height, activeFilterMode_);
+    LoadedTexture entry;
+    entry.id = nextId_++;
+    entry.glTex = glTex;
+    entry.width = dec->ps2Width;
+    entry.height = dec->ps2Height;
+    entry.isHdri = false;
+    entry.isVideo = true;
+    entry.videoFps = dec->fps;
+    entry.videoDurationSec = dec->durationSec;
+    entry.sourcePath = filePath;
+    entry.displayName = disp;
+    entry.rgba8Pixels = std::move(firstRgba);
+    entry.encodedVideoBytes = std::move(rawBytes);
+
+    const uint32_t id = entry.id;
+    textures_[id] = std::move(entry);
+    videoDecoders_[id] = std::move(dec);
+    return id;
+}
+
+bool ExtractAudioWavFromVideoFile(const std::string& filePath, std::vector<uint8_t>& outWavBytes) {
+    outWavBytes.clear();
+#ifdef _WIN32
+    const std::filesystem::path fsPath(Utf8ToWide(filePath));
+    std::string ext = fsPath.extension().string();
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".gif") return false;
+
+    std::vector<uint8_t> rawBytes;
+    if (!ReadFileBytes(filePath, rawBytes) || rawBytes.empty()) return false;
+
+    AcquireMediaFoundation();
+    IStream* memStream = SHCreateMemStream(rawBytes.data(), static_cast<UINT>(rawBytes.size()));
+    IMFByteStream* byteStream = nullptr;
+    IMFSourceReader* reader = nullptr;
+    bool ok = false;
+
+    if (memStream && SUCCEEDED(MFCreateMFByteStreamOnStream(memStream, &byteStream)) && byteStream &&
+        SUCCEEDED(MFCreateSourceReaderFromByteStream(byteStream, nullptr, &reader)) && reader) {
+        IMFMediaType* reqType = nullptr;
+        if (SUCCEEDED(MFCreateMediaType(&reqType)) && reqType) {
+            reqType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+            reqType->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+            reqType->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
+            reqType->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 44100);
+            reqType->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            reqType->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+            reqType->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 44100 * 4);
+            const HRESULT hrSet = reader->SetCurrentMediaType(
+                static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, reqType
+            );
+            reqType->Release();
+
+            if (SUCCEEDED(hrSet)) {
+                uint32_t channels = 2;
+                uint32_t sampleRate = 44100;
+                uint32_t bitsPerSample = 16;
+                IMFMediaType* curType = nullptr;
+                if (SUCCEEDED(reader->GetCurrentMediaType(
+                        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &curType)) && curType) {
+                    UINT32 val = 0;
+                    if (SUCCEEDED(curType->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &val)) && val > 0) channels = val;
+                    if (SUCCEEDED(curType->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &val)) && val > 0) sampleRate = val;
+                    if (SUCCEEDED(curType->GetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, &val)) && val > 0) bitsPerSample = val;
+                    curType->Release();
+                }
+
+                std::vector<uint8_t> pcmBytes;
+                constexpr size_t kMaxPcmBytes = 48u * 1024u * 1024u;
+                while (pcmBytes.size() < kMaxPcmBytes) {
+                    DWORD streamIdx = 0;
+                    DWORD flags = 0;
+                    LONGLONG ts = 0;
+                    IMFSample* sample = nullptr;
+                    const HRESULT hrRead = reader->ReadSample(
+                        static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+                        0, &streamIdx, &flags, &ts, &sample
+                    );
+                    if (FAILED(hrRead) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+                        if (sample) sample->Release();
+                        break;
+                    }
+                    if (!sample) continue;
+
+                    IMFMediaBuffer* buf = nullptr;
+                    if (SUCCEEDED(sample->ConvertToContiguousBuffer(&buf)) && buf) {
+                        BYTE* pData = nullptr;
+                        DWORD cbLen = 0;
+                        if (SUCCEEDED(buf->Lock(&pData, nullptr, &cbLen)) && pData && cbLen > 0) {
+                            const size_t take = std::min(static_cast<size_t>(cbLen), kMaxPcmBytes - pcmBytes.size());
+                            pcmBytes.insert(pcmBytes.end(), pData, pData + take);
+                            buf->Unlock();
+                        }
+                        buf->Release();
+                    }
+                    sample->Release();
+                }
+
+                if (!pcmBytes.empty()) {
+                    const uint32_t dataSize = static_cast<uint32_t>(pcmBytes.size());
+                    const uint32_t riffSize = 36u + dataSize;
+                    const uint16_t blockAlign = static_cast<uint16_t>(channels * (bitsPerSample / 8u));
+                    const uint32_t byteRate = sampleRate * blockAlign;
+                    const uint16_t audioFmt = 1; // PCM
+                    const uint32_t fmtChunkSz = 16;
+
+                    outWavBytes.reserve(44u + pcmBytes.size());
+                    auto pushStr = [&](const char* s) { outWavBytes.insert(outWavBytes.end(), s, s + 4); };
+                    auto pushU32 = [&](uint32_t v) {
+                        const uint8_t b[4] = {
+                            static_cast<uint8_t>(v & 0xFFu),
+                            static_cast<uint8_t>((v >> 8) & 0xFFu),
+                            static_cast<uint8_t>((v >> 16) & 0xFFu),
+                            static_cast<uint8_t>((v >> 24) & 0xFFu)
+                        };
+                        outWavBytes.insert(outWavBytes.end(), b, b + 4);
+                    };
+                    auto pushU16 = [&](uint16_t v) {
+                        const uint8_t b[2] = {
+                            static_cast<uint8_t>(v & 0xFFu),
+                            static_cast<uint8_t>((v >> 8) & 0xFFu)
+                        };
+                        outWavBytes.insert(outWavBytes.end(), b, b + 2);
+                    };
+
+                    pushStr("RIFF");
+                    pushU32(riffSize);
+                    pushStr("WAVE");
+                    pushStr("fmt ");
+                    pushU32(fmtChunkSz);
+                    pushU16(audioFmt);
+                    pushU16(static_cast<uint16_t>(channels));
+                    pushU32(sampleRate);
+                    pushU32(byteRate);
+                    pushU16(blockAlign);
+                    pushU16(static_cast<uint16_t>(bitsPerSample));
+                    pushStr("data");
+                    pushU32(dataSize);
+                    outWavBytes.insert(outWavBytes.end(), pcmBytes.begin(), pcmBytes.end());
+                    ok = true;
+                }
+            }
+        }
+    }
+
+    if (reader) reader->Release();
+    if (byteStream) byteStream->Release();
+    if (memStream) memStream->Release();
+    ReleaseMediaFoundation();
+    return ok;
+#else
+    (void)filePath;
+    return false;
+#endif
+}
+
+void TextureManager::ResetAllVideosToStart() {
+    for (auto& [texId, decPtr] : videoDecoders_) {
+        if (!decPtr) continue;
+        VideoStreamDecoder& dec = *decPtr;
+        dec.frameAccumSec = 0.0;
+        dec.pausedAtZero = true;
+        auto texIt = textures_.find(texId);
+        if (texIt == textures_.end() || texIt->second.glTex == 0) continue;
+
+        if (dec.isGif && !dec.gifFrames.empty()) {
+            dec.gifIndex = 0;
+            const auto& px = dec.gifFrames[0].rgba8;
+            glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+#ifdef _WIN32
+        else if (dec.mfActive && dec.reader) {
+            PROPVARIANT pos;
+            PropVariantInit(&pos);
+            pos.vt = VT_I8;
+            pos.hVal.QuadPart = 0;
+            dec.reader->SetCurrentPosition(GUID_NULL, pos);
+            PropVariantClear(&pos);
+            std::vector<unsigned char> firstRgba;
+            if (DecodeNextMfFrame(dec, firstRgba, true) && !firstRgba.empty()) {
+                glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, firstRgba.data());
+                glGenerateMipmap(GL_TEXTURE_2D);
+            }
+        }
+#endif
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void TextureManager::StepVideos(
+    float dt,
+    bool playMode,
+    const std::unordered_map<uint32_t, bool>& triggerControlledVideoActiveMap
+) {
+    if (videoDecoders_.empty()) return;
+    const double clampedDt = std::clamp(static_cast<double>(dt), 0.0, 0.1);
+
+    for (auto& [texId, decPtr] : videoDecoders_) {
+        if (!decPtr) continue;
+        VideoStreamDecoder& dec = *decPtr;
+        auto texIt = textures_.find(texId);
+        if (texIt == textures_.end() || texIt->second.glTex == 0) continue;
+
+        const auto ctrlIt = triggerControlledVideoActiveMap.find(texId);
+        if (playMode && ctrlIt != triggerControlledVideoActiveMap.end() && !ctrlIt->second) {
+            // Trigger-controlled video starts paused at frame 0 until player interacts (F)
+            if (!dec.pausedAtZero) {
+                dec.pausedAtZero = true;
+                dec.frameAccumSec = 0.0;
+                if (dec.isGif && !dec.gifFrames.empty()) {
+                    dec.gifIndex = 0;
+                    const auto& px = dec.gifFrames[0].rgba8;
+                    glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                }
+#ifdef _WIN32
+                else if (dec.mfActive && dec.reader) {
+                    PROPVARIANT pos;
+                    PropVariantInit(&pos);
+                    pos.vt = VT_I8;
+                    pos.hVal.QuadPart = 0;
+                    dec.reader->SetCurrentPosition(GUID_NULL, pos);
+                    PropVariantClear(&pos);
+                    std::vector<unsigned char> frameRgba;
+                    if (DecodeNextMfFrame(dec, frameRgba, true) && !frameRgba.empty()) {
+                        glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+                        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, frameRgba.data());
+                        glGenerateMipmap(GL_TEXTURE_2D);
+                    }
+                }
+#endif
+            }
+            continue;
+        }
+
+        dec.pausedAtZero = false;
+        dec.frameAccumSec += clampedDt;
+
+        if (dec.isGif && !dec.gifFrames.empty()) {
+            bool updated = false;
+            int guard = 0;
+            while (guard < 4 && dec.frameAccumSec >= dec.gifFrames[dec.gifIndex].delaySec) {
+                dec.frameAccumSec -= dec.gifFrames[dec.gifIndex].delaySec;
+                dec.gifIndex = (dec.gifIndex + 1) % dec.gifFrames.size();
+                updated = true;
+                ++guard;
+            }
+            if (updated) {
+                const auto& px = dec.gifFrames[dec.gifIndex].rgba8;
+                glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                glGenerateMipmap(GL_TEXTURE_2D);
+            }
+        }
+#ifdef _WIN32
+        else if (dec.mfActive && dec.reader) {
+            const double framePeriod = 1.0 / std::max(static_cast<double>(dec.fps), 5.0);
+            if (dec.frameAccumSec >= framePeriod) {
+                // Keep advance smooth (at most 2 frames catch-up)
+                dec.frameAccumSec = std::fmod(dec.frameAccumSec, framePeriod);
+                std::vector<unsigned char> frameRgba;
+                if (DecodeNextMfFrame(dec, frameRgba, true) && !frameRgba.empty()) {
+                    glBindTexture(GL_TEXTURE_2D, texIt->second.glTex);
+                    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, dec.ps2Width, dec.ps2Height, GL_RGBA, GL_UNSIGNED_BYTE, frameRgba.data());
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                }
+            }
+        }
+#endif
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
 }
 
 std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
@@ -445,6 +1075,25 @@ std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
     std::vector<std::string> roleLabels;
 
     for (const std::string& path : filePaths) {
+        const std::filesystem::path fsPath(Utf8ToWide(path));
+        if (IsVideoExtension(fsPath)) {
+            std::string vidErr;
+            const uint32_t vidId = ImportVideoFile(path, &vidErr);
+            if (vidId != 0) {
+                const LoadedTexture* vt = FindTexture(vidId);
+                ClassifiedTextureImport item;
+                item.textureId = vidId;
+                item.primaryRole = TextureSlotRole::Color;
+                item.alsoConnectAlpha = false;
+                item.isVideo = true;
+                item.summaryLabel = "Video Base (" + std::to_string(vt ? vt->width : 256) + "x" +
+                                    std::to_string(vt ? vt->height : 256) + " PS2)";
+                results.push_back(item);
+                roleLabels.push_back(item.summaryLabel);
+            }
+            continue;
+        }
+
         std::vector<uint8_t> rawBytes;
         if (!ReadFileBytes(path, rawBytes)) continue;
 
@@ -458,7 +1107,6 @@ std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
         if (!pixels) continue;
 
         const PixelStats stats = AnalyzeLdrPixels(pixels, w, h);
-        const std::filesystem::path fsPath(Utf8ToWide(path));
         const std::string stemLower = LowercaseString(fsPath.stem().string());
 
         TextureSlotRole role = TextureSlotRole::Color;
@@ -492,7 +1140,7 @@ std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
         std::vector<unsigned char> ps2Pixels = CompressRgba8ToPs2(pixels, w, h, quantize16, ps2W, ps2H);
         stbi_image_free(pixels);
 
-        const GLuint glTex = UploadRgba8Texture(ps2Pixels.data(), ps2W, ps2H);
+        const GLuint glTex = UploadRgba8Texture(ps2Pixels.data(), ps2W, ps2H, activeFilterMode_);
 
         LoadedTexture entry;
         entry.id = nextId_++;
@@ -651,6 +1299,172 @@ uint32_t TextureManager::LoadEnvironmentHdri(
     const uint32_t id = entry.id;
     textures_[id] = std::move(entry);
     return id;
+}
+
+void TextureManager::ApplyGsTextureSettings(int filterMode, bool clutQuantize, int clutLevels) {
+    const int clampedFilter = std::clamp(filterMode, 0, 2);
+    const int clampedLevels = std::clamp(clutLevels, 8, 128);
+    const bool pixelsChanged = (clutQuantize != activeClutQuantize_) ||
+                               (clutQuantize && clampedLevels != activeClutLevels_);
+    activeFilterMode_ = clampedFilter;
+    activeClutQuantize_ = clutQuantize;
+    activeClutLevels_ = clampedLevels;
+
+    constexpr GLenum kGlTextureMaxAnisotropy = 0x84FE;
+    std::vector<unsigned char> scratchClut;
+
+    for (const auto& [id, tex] : textures_) {
+        if (tex.isHdri || tex.glTex == 0) continue;
+        glBindTexture(GL_TEXTURE_2D, tex.glTex);
+
+        if (pixelsChanged && !tex.rgba8Pixels.empty() && tex.width > 0 && tex.height > 0) {
+            if (clutQuantize) {
+                scratchClut.resize(tex.rgba8Pixels.size());
+                const float denom = static_cast<float>(clampedLevels - 1);
+                for (size_t i = 0; i + 3 < tex.rgba8Pixels.size(); i += 4) {
+                    for (int c = 0; c < 3; ++c) {
+                        const float q = std::round((static_cast<float>(tex.rgba8Pixels[i + c]) / 255.0f) * denom) / denom;
+                        scratchClut[i + c] = static_cast<unsigned char>(std::clamp(q * 255.0f, 0.0f, 255.0f));
+                    }
+                    scratchClut[i + 3] = tex.rgba8Pixels[i + 3];
+                }
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex.width, tex.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, scratchClut.data());
+            } else {
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex.width, tex.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, tex.rgba8Pixels.data());
+            }
+            glGenerateMipmap(GL_TEXTURE_2D);
+        }
+
+        if (clampedFilter == 2) {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        } else {
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        }
+        glTexParameterf(GL_TEXTURE_2D, kGlTextureMaxAnisotropy, (clampedFilter == 1) ? 4.0f : 1.0f);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    while (glGetError() != GL_NO_ERROR) {}
+}
+
+size_t TextureManager::GetTotalVramBytes() const {
+    size_t total = 0;
+    for (const auto& [id, tex] : textures_) {
+        const size_t px = static_cast<size_t>(std::max(tex.width, 0)) *
+                          static_cast<size_t>(std::max(tex.height, 0));
+        if (tex.isHdri) {
+            total += px * 8; // RGBA16F environment
+        } else {
+            // PS2 16-bit RGBA5551 (2 bytes/px) or 8-bit CLUT (1 byte/px) + 1/3 mipmap overhead
+            const size_t bpp = activeClutQuantize_ ? 1 : 2;
+            total += (px * bpp * 4) / 3;
+        }
+    }
+    return total;
+}
+
+bool TextureManager::LoadImageRgba8Cpu(
+    const std::string& filePath,
+    int& outW,
+    int& outH,
+    std::vector<uint8_t>& outRgba,
+    bool flipVertically
+) {
+    outW = 0;
+    outH = 0;
+    outRgba.clear();
+    std::vector<uint8_t> rawBytes;
+    if (!ReadFileBytes(filePath, rawBytes) || rawBytes.empty()) {
+        return false;
+    }
+    stbi_set_flip_vertically_on_load(flipVertically ? 1 : 0);
+    int w = 0, h = 0, ch = 0;
+    unsigned char* px = stbi_load_from_memory(rawBytes.data(), static_cast<int>(rawBytes.size()), &w, &h, &ch, 4);
+    if (!px || w <= 0 || h <= 0) {
+        if (px) stbi_image_free(px);
+        return false;
+    }
+    outW = w;
+    outH = h;
+    outRgba.assign(px, px + static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    stbi_image_free(px);
+    return true;
+}
+
+bool TextureManager::SaveRgba8AsTga(
+    const std::string& filePath,
+    int w,
+    int h,
+    const std::vector<uint8_t>& topDownRgba
+) {
+    if (w <= 0 || h <= 0 || topDownRgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4u) {
+        return false;
+    }
+    const std::filesystem::path fsPath(Utf8ToWide(filePath));
+    std::ofstream out(fsPath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    uint8_t hdr[18] = {};
+    hdr[2] = 2; // Uncompressed true-color
+    hdr[12] = static_cast<uint8_t>(w & 0xFF);
+    hdr[13] = static_cast<uint8_t>((w >> 8) & 0xFF);
+    hdr[14] = static_cast<uint8_t>(h & 0xFF);
+    hdr[15] = static_cast<uint8_t>((h >> 8) & 0xFF);
+    hdr[16] = 32;   // 32-bit BGRA
+    hdr[17] = 0x28; // Top-left origin + 8 alpha bits
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+
+    std::vector<uint8_t> bgra(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    for (size_t i = 0; i + 3 < bgra.size(); i += 4) {
+        bgra[i + 0] = topDownRgba[i + 2];
+        bgra[i + 1] = topDownRgba[i + 1];
+        bgra[i + 2] = topDownRgba[i + 0];
+        bgra[i + 3] = topDownRgba[i + 3];
+    }
+    out.write(reinterpret_cast<const char*>(bgra.data()), static_cast<std::streamsize>(bgra.size()));
+    return out.good();
+}
+
+uint32_t TextureManager::CreateOrUpdateDynamicRgbaTexture(
+    uint32_t& inOutTexId,
+    int w,
+    int h,
+    const std::vector<uint8_t>& topDownRgba,
+    const std::string& displayName
+) {
+    if (w <= 0 || h <= 0 || topDownRgba.size() < static_cast<size_t>(w) * static_cast<size_t>(h) * 4u) {
+        return 0;
+    }
+    // Flip vertically for OpenGL UV (0,0) = bottom-left
+    std::vector<uint8_t> glRgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+    const size_t rowBytes = static_cast<size_t>(w) * 4u;
+    for (int y = 0; y < h; ++y) {
+        const size_t srcRow = static_cast<size_t>(h - 1 - y) * rowBytes;
+        const size_t dstRow = static_cast<size_t>(y) * rowBytes;
+        std::memcpy(glRgba.data() + dstRow, topDownRgba.data() + srcRow, rowBytes);
+    }
+
+    auto existing = (inOutTexId != 0) ? textures_.find(inOutTexId) : textures_.end();
+    if (existing != textures_.end() && existing->second.glTex != 0 &&
+        existing->second.width == w && existing->second.height == h) {
+        glBindTexture(GL_TEXTURE_2D, existing->second.glTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, glRgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        existing->second.rgba8Pixels = std::move(glRgba);
+        return existing->second.id;
+    }
+
+    LoadedTexture entry;
+    entry.id = (inOutTexId != 0) ? inOutTexId : (nextId_++);
+    entry.width = w;
+    entry.height = h;
+    entry.isHdri = false;
+    entry.hasAlphaTransparency = false;
+    entry.displayName = displayName;
+    entry.rgba8Pixels = std::move(glRgba);
+    return InsertPackedTexture(std::move(entry));
 }
 
 } // namespace oge

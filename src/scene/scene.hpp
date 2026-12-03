@@ -23,7 +23,9 @@ enum class ShapeType : uint8_t {
     Trigger = 8,  // JoltPhysics Sensor / Trigger Volume box
     Audio = 9,    // 3D Audio Source (General or Localized with occlusion/distance)
     Character = 10, // Rigged Skinned Playable Character (FBX / Mixamo + ALS + CharacterVirtual)
-    Fluid = 11      // FEGO Real-Time PS2 Fluid Domain / Inflow / Outflow / Initial / Effector
+    Fluid = 11,     // FEGO Real-Time PS2 Fluid Domain / Inflow / Outflow / Initial / Effector
+    GodRay = 12,    // OGRE Volumetric PS2 GodRay Box volume
+    Npc = 13        // Companion / Autonomous NPC with Mixamo Rig, Physics, Follow AI & IK
 };
 
 enum class LightType : uint8_t {
@@ -275,7 +277,37 @@ enum class TriggerActionType : uint8_t {
     TriggerAudio = 4,
     WaterSwimVolume = 5,   // Box de Nado (surface swimming for CharacterVirtual)
     WallTouchIK = 6,       // Procedural wall-hand reach trigger
-    InteractCharacter = 7  // Interactable event/animation trigger (F key)
+    InteractCharacter = 7, // Interactable event/animation trigger (F key)
+    AnimationTrigger = 8   // Automatic animation initiator on player entry (no F key needed)
+};
+
+enum class TriggerInteractPlayMode : uint8_t {
+    PlayOnce = 0,       // "Reproducir": plays assigned animation once forward
+    PlayAndReverse = 1  // "Reproducir y Reversa": plays forward, waits 1s after exit, reverses back to start
+};
+
+enum class TriggerAnimState : uint8_t {
+    IdleUncontrolled = 0,
+    PausedAtStart = 1,
+    PlayingForward = 2,
+    HeldAtEnd = 3,
+    WaitingReverse = 4,
+    PlayingReverse = 5
+};
+
+struct ObjectTriggerAnimRuntime {
+    TriggerAnimState state = TriggerAnimState::IdleUncontrolled;
+    uint32_t controllerTriggerId = 0;
+    float currentAnimFrame = 1.0f;
+    float animStartFrame = 1.0f;
+    float animEndFrame = 1.0f;
+    float kinematicElapsed = 0.0f;
+    float reverseWaitTimer = 0.0f;
+    bool reverseWhenExited = false;
+    bool videoTriggeredControlled = false;
+    bool videoPlayheadActive = false;
+    bool autoTriggerZone = false;
+    bool autoLoop = false;
 };
 
 struct TriggerData {
@@ -283,8 +315,14 @@ struct TriggerData {
     float strength = 8.5f;
     uint32_t targetAudioObjectId = 0;
     uint32_t targetObjectId = 0;     // Animated / target object activated on Interact (F)
+    TriggerInteractPlayMode interactPlayMode = TriggerInteractPlayMode::PlayOnce;
     bool togglePlayOnInteract = true;
+    bool playVideoOnInteract = true; // Play assigned material video(s) in loop when interacting (F)
+    bool animTriggerLoop = false;    // For AnimationTrigger: true = loop continuous, false = play once start to end
     bool triggeredByInteract = false;
+    bool lockedToObject = false;     // "Fijar a Objeto": permanently linked to target & ignored by later Shift+S
+    bool matchTargetShape = false;   // Copies & syncs target mesh proxy shape/rotation/scale (WallTouchIK)
+    glm::vec3 lockedLocalOffset{0.0f, 0.0f, 0.0f}; // Relative offset in target object frame
     int activeOverlapCount = 0;      // Runtime telemetry (not persisted)
     std::string lastEnteredName;     // Runtime telemetry (not persisted)
 };
@@ -305,9 +343,12 @@ struct AudioSourceData {
     float occlusionDamping = 0.72f;
     bool loop = true;
     bool playing = true;
-    bool playOnTriggerOnly = false;
-    float effectiveGain = 0.0f;      // Runtime telemetry
-    int occludingHits = 0;           // Runtime telemetry
+    bool playOnTriggerOnly = false;     // "Dependiente de Box Trigger"
+    bool playOncePerTrigger = true;     // "Sonar solo una vez" al activar el trigger
+    uint32_t linkedTriggerId = 0;       // Box Trigger vinculado mediante selector / cuentagotas (0 = legacy targetAudioObjectId)
+    bool hasTriggeredOnce = false;      // Runtime telemetry (not persisted)
+    float effectiveGain = 0.0f;         // Runtime telemetry
+    int occludingHits = 0;              // Runtime telemetry
 };
 
 struct PegoGlobalSettings {
@@ -437,11 +478,97 @@ struct FegoFluidData {
     float emitRateMetersPerSec = 0.85f; // Fluid added (Inflow) or drained (Outflow) per second
     glm::vec3 inflowVelocity{0.0f, 0.0f, 0.0f};
     float effectorStrength = 1.25f;
+    bool followCharacter = false;       // "Seguir Personaje" effector links to active Character
+
+    // Baked Flowmap state (for waterfalls, fountains, endless rivers, steady pools)
+    bool bakedFlowmap = false;
+    int flowmapNx = 0;
+    int flowmapNy = 0;
+    float flowmapCellW = 0.25f;
+    float flowmapCellH = 0.25f;
+    float flowmapBaseZ = 0.0f;
+    std::vector<float> bakedGroundH;
+    std::vector<float> bakedDepth;
+    std::vector<glm::vec2> bakedVelocity;
+    std::vector<float> bakedFoam;
 
     // Live runtime telemetry (not serialized)
     int gridCellsX = 0;
     int gridCellsY = 0;
     bool resetRequested = false;
+};
+
+enum class BogeComplexityLevel : uint8_t {
+    UltraVoronoi = 0, // Metodo Voronoi preciso por defecto (24 celdas + soportes y estres)
+    Balanced = 1,     // Equilibrada (14 celdas)
+    Fast = 2,         // Ligera (7 celdas)
+    Custom = 3        // Personalizada por el usuario
+};
+
+struct BogeDestroyAction {
+    CharacterAnimRole role = CharacterAnimRole::AttackPrimary;
+    uint32_t clipId = 0; // 0 = coincide por CharacterAnimRole; >0 = animacion/accion especifica
+    std::string displayName;
+};
+
+struct BogeRenderChunk {
+    uint32_t chunkIndex = 0;
+    glm::mat4 worldTransform{1.0f};
+    std::vector<MeshVertex> vertices;      // Triangulos en espacio local del chunk
+    std::vector<uint8_t> isInteriorTri;    // 1 si es cara de fractura interior Blast, 0 si exterior
+    glm::vec3 centroid{0.0f};
+    float boundRadius = 2.0f;
+    float opacity = 1.0f;                  // Opacidad para desvanecimiento organico al reposar
+};
+
+struct BogeDestructibleData {
+    bool enabled = false;
+    BogeComplexityLevel complexity = BogeComplexityLevel::UltraVoronoi;
+    int fragmentCount = 24;
+    float bondStrength = 100.0f;      // Salud de uniones Blast
+    float impactThreshold = 12.0f;    // Umbral de impulso PEGO (kg*m/s) para fracturar
+    float damageRadiusMeters = 1.55f; // Radio de dano radial Blast
+    float scatterImpulse = 3.6f;      // Impulso de eyeccion de fragmentos
+    float fragmentMassScale = 1.0f;   // Multiplicador de masa para escombros Jolt
+    bool supportAnchoredBase = false; // Ancla los trozos inferiores hasta ser desprendidos
+    bool prebakedDebrisFadeOut = false; // Precalcula trayectorias Jolt sin colisiones activas y desvanece trozos al reposar
+    glm::vec3 interiorColor{0.54f, 0.49f, 0.44f};
+    int randomSeed = 1337;
+    std::vector<BogeDestroyAction> destroyActions;
+
+    // Live runtime cache (not serialized)
+    mutable bool runtimeFractured = false;
+    mutable int aliveChunkCount = 0;
+    mutable int fracturedChunkCount = 0;
+    mutable int detectedPartIslands = 1;
+    mutable uint64_t geometryRevision = 0;
+    mutable std::vector<BogeRenderChunk> renderChunks;
+};
+
+struct GodRayData {
+    glm::vec3 color{1.0f, 0.88f, 0.64f};
+    float intensity = 0.88f;
+    float beamDensity = 0.65f;
+    float beamPitchDeg = 32.0f;
+    float beamYawDeg = 28.0f;
+    float edgeSoftness = 0.42f;
+    float dustSpeed = 0.45f;
+    bool alignToSunLight = true;
+};
+
+struct NpcCompanionData {
+    uint32_t characterAssetId = 0;
+    bool enabled = true;
+    float followDistanceMeters = 2.45f;
+    float leadAheadRatio = 0.50f;
+    float walkSpeed = 2.25f;
+    float runSpeed = 4.75f;
+
+    // Runtime AI telemetry (not serialized)
+    mutable std::string runtimeStateLabel;
+    mutable float runtimeFollowRatio = 0.60f;
+    mutable float runtimeExtraRatio = 0.40f;
+    mutable std::string runtimeScheduleSummary;
 };
 
 struct SceneObject {
@@ -492,8 +619,36 @@ struct SceneObject {
     LightData light;
     GrassSystemData grass;
     FegoFluidData fluid;
-    uint32_t materialId = 1; // OGRE material graph ID (1 = default/shared or per-object assigned)
+    BogeDestructibleData boge;
+    GodRayData godRay;
+    NpcCompanionData npc;
+    bool interactsWithFluid = false; // Opt-in 3D menu toggle: portion inside FEGO fluid box interacts with fluid
+    uint32_t materialId = 1; // OGRE material graph ID (Slot 1 = primary material)
+    std::vector<uint32_t> materialSlots; // Multi-material slots 1..9 (index 0..8); index 0 mirrors materialId
+    std::vector<uint8_t> faceMaterialSlots; // Per-triangle slot index [0..8] assigned in Q Assigner Mode
+    mutable uint64_t faceSlotsRevision = 0; // Bumped when faceMaterialSlots/materialSlots updates
+    bool fromBlendSource = false; // True when synced/imported from an external .blend scene
     uint32_t characterAssetId = 0;
+
+    uint32_t GetSlotMaterialId(size_t slotIdx) const {
+        if (slotIdx == 0) return materialId;
+        if (slotIdx < materialSlots.size() && materialSlots[slotIdx] != 0) {
+            return materialSlots[slotIdx];
+        }
+        return materialId;
+    }
+
+    void SyncSlotZeroToMaterialId() {
+        if (materialSlots.empty()) {
+            materialSlots.push_back(materialId);
+        } else {
+            materialSlots[0] = materialId;
+        }
+    }
+
+    bool HasMultipleMaterialSlots() const {
+        return materialSlots.size() > 1 && !faceMaterialSlots.empty();
+    }
 
     KinematicBehavior kinematicBehavior = KinematicBehavior::None;
     float kinematicSpeed = 0.0f;
@@ -512,6 +667,9 @@ struct SceneObject {
     std::vector<InstanceFrame> instanceFrames;
     std::vector<MeshFrame> meshFrames;
     float evaluatedFrame = 1.0f;
+
+    // Runtime trigger-controlled animation playback (not serialized; reset on Play start)
+    ObjectTriggerAnimRuntime triggerAnim;
 
     // Runtime physics handle (JPH::BodyID::cInvalidBodyID = 0xFFFFFFFF)
     uint32_t physicsBodyId = 0xFFFFFFFFu;
@@ -552,7 +710,8 @@ struct SceneObject {
             return;
         }
         if (shape == ShapeType::Light || shape == ShapeType::Audio || shape == ShapeType::Curve ||
-            shape == ShapeType::Empty || shape == ShapeType::Character || shape == ShapeType::Fluid) {
+            shape == ShapeType::Empty || shape == ShapeType::Character || shape == ShapeType::Fluid ||
+            shape == ShapeType::GodRay || shape == ShapeType::Npc) {
             pegoType = PegoPhysicsType::None;
             physicsEnabled = false;
             return;
@@ -605,9 +764,325 @@ struct TimelineState {
     bool isPlaying = false;
 };
 
+enum class OgreShowcasePreset : uint8_t {
+    Custom = 0,
+    Ps2Classic = 1,
+    ShadowOfTheColossus = 2,
+    GodOfWar2 = 3,
+    GranTurismo4 = 4,
+    MetalGearSolid3 = 5,
+    Burnout3Black = 6,
+    Tekken5 = 7,
+    PrinceOfPersiaT2T = 8
+};
+
+enum class OgreTextureFilterMode : uint8_t {
+    BilinearMip = 0,
+    CrispAniso = 1,
+    NearestRetro = 2
+};
+
+enum class OgreGsResolutionMode : uint8_t {
+    Ntsc512x448i = 0,
+    Ntsc640x448i = 1,
+    Progressive640x448p = 2,
+    Wide800x448 = 3
+};
+
+struct OgreRenderSettings {
+    OgreShowcasePreset preset = OgreShowcasePreset::Ps2Classic;
+
+    // 1. GS Raster & CRT Output
+    OgreGsResolutionMode gsResolution = OgreGsResolutionMode::Ntsc640x448i;
+    float interlaceScanlines = 0.42f;
+    float crtCurvature = 0.0f;
+    float gsDitherStrength = 0.45f;
+    bool gs16BitQuantize = true;
+    float rcaCompositeChroma = 0.16f;
+    float vertexSnapJitter = 0.15f;
+
+    // 2. Pseudo-HDR Bloom & Accumulative History Motion Blur
+    float bloomIntensity = 0.45f;
+    float bloomThreshold = 0.72f;
+    float bloomTintWarmth = 0.28f;
+    float defocusBlur = 0.12f;
+    float motionBlurAmount = 0.25f;
+
+    // 3. Textures & GS 4MB eDRAM Management
+    OgreTextureFilterMode textureFilter = OgreTextureFilterMode::CrispAniso;
+    float textureMipLodBias = -0.35f;
+    float surfaceMicroGrit = 0.24f;
+    bool clutPaletteQuantize = false;
+    int clutColorLevels = 32;
+
+    // 4. Emotion Engine Lighting, Color Grade & LightBaker
+    float exposure = 1.08f;
+    float shadowContrast = 1.15f;
+    float rimLightIntensity = 0.35f;
+    float globalClearCoat = 0.15f;
+    float globalWrapDiffuse = 0.20f;
+    float fogStartMeters = 22.0f;
+    float fogDensity = 0.55f;
+    glm::vec3 fogColor{0.44f, 0.48f, 0.54f};
+    glm::vec3 colorGradeTint{1.0f, 0.99f, 0.97f};
+
+    float bakeAoStrength = 0.45f;
+    float bakeBounceIntensity = 0.30f;
+    float bakeSoftness = 0.35f;
+};
+
+inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset preset) {
+    s.preset = preset;
+    switch (preset) {
+    case OgreShowcasePreset::Custom:
+        break;
+    case OgreShowcasePreset::Ps2Classic:
+        s.gsResolution = OgreGsResolutionMode::Ntsc640x448i;
+        s.interlaceScanlines = 0.42f;
+        s.crtCurvature = 0.0f;
+        s.gsDitherStrength = 0.45f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.16f;
+        s.vertexSnapJitter = 0.15f;
+        s.bloomIntensity = 0.45f;
+        s.bloomThreshold = 0.72f;
+        s.bloomTintWarmth = 0.28f;
+        s.defocusBlur = 0.12f;
+        s.motionBlurAmount = 0.25f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.35f;
+        s.surfaceMicroGrit = 0.24f;
+        s.exposure = 1.08f;
+        s.shadowContrast = 1.15f;
+        s.rimLightIntensity = 0.35f;
+        s.globalClearCoat = 0.15f;
+        s.globalWrapDiffuse = 0.20f;
+        s.fogStartMeters = 22.0f;
+        s.fogDensity = 0.55f;
+        s.fogColor = glm::vec3(0.44f, 0.48f, 0.54f);
+        s.colorGradeTint = glm::vec3(1.0f, 0.99f, 0.97f);
+        s.bakeAoStrength = 0.45f;
+        s.bakeBounceIntensity = 0.30f;
+        s.bakeSoftness = 0.35f;
+        break;
+    case OgreShowcasePreset::ShadowOfTheColossus:
+        // Warm pseudo-HDR bloom, dense atmospheric fog, 512x448i feedback feel, velocity motion trails
+        s.gsResolution = OgreGsResolutionMode::Ntsc512x448i;
+        s.interlaceScanlines = 0.34f;
+        s.crtCurvature = 0.04f;
+        s.gsDitherStrength = 0.55f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.14f;
+        s.vertexSnapJitter = 0.20f;
+        s.bloomIntensity = 1.18f;
+        s.bloomThreshold = 0.54f;
+        s.bloomTintWarmth = 0.78f;
+        s.defocusBlur = 0.28f;
+        s.motionBlurAmount = 0.58f;
+        s.textureFilter = OgreTextureFilterMode::BilinearMip;
+        s.textureMipLodBias = -0.15f;
+        s.surfaceMicroGrit = 0.35f;
+        s.exposure = 1.22f;
+        s.shadowContrast = 1.38f;
+        s.rimLightIntensity = 0.52f;
+        s.globalClearCoat = 0.08f;
+        s.globalWrapDiffuse = 0.28f;
+        s.fogStartMeters = 10.0f;
+        s.fogDensity = 1.15f;
+        s.fogColor = glm::vec3(0.72f, 0.68f, 0.56f);
+        s.colorGradeTint = glm::vec3(1.04f, 0.98f, 0.88f);
+        s.bakeAoStrength = 0.65f;
+        s.bakeBounceIntensity = 0.42f;
+        s.bakeSoftness = 0.50f;
+        break;
+    case OgreShowcasePreset::GodOfWar2:
+        // Epic high-contrast shadows, sculptural gold/amber rim light, sharp architectural stone micro-grit
+        s.gsResolution = OgreGsResolutionMode::Ntsc640x448i;
+        s.interlaceScanlines = 0.30f;
+        s.crtCurvature = 0.02f;
+        s.gsDitherStrength = 0.38f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.12f;
+        s.vertexSnapJitter = 0.08f;
+        s.bloomIntensity = 0.85f;
+        s.bloomThreshold = 0.62f;
+        s.bloomTintWarmth = 0.65f;
+        s.defocusBlur = 0.14f;
+        s.motionBlurAmount = 0.38f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.55f;
+        s.surfaceMicroGrit = 0.42f;
+        s.exposure = 1.18f;
+        s.shadowContrast = 1.48f;
+        s.rimLightIntensity = 0.88f;
+        s.globalClearCoat = 0.22f;
+        s.globalWrapDiffuse = 0.16f;
+        s.fogStartMeters = 16.0f;
+        s.fogDensity = 0.82f;
+        s.fogColor = glm::vec3(0.46f, 0.34f, 0.25f);
+        s.colorGradeTint = glm::vec3(1.06f, 0.96f, 0.86f);
+        s.bakeAoStrength = 0.68f;
+        s.bakeBounceIntensity = 0.36f;
+        s.bakeSoftness = 0.40f;
+        break;
+    case OgreShowcasePreset::GranTurismo4:
+        // Progressive 480p clean image, glossy clear-coat paint sheen, anisotropic sharp road textures
+        s.gsResolution = OgreGsResolutionMode::Progressive640x448p;
+        s.interlaceScanlines = 0.06f;
+        s.crtCurvature = 0.0f;
+        s.gsDitherStrength = 0.18f;
+        s.gs16BitQuantize = false;
+        s.rcaCompositeChroma = 0.04f;
+        s.vertexSnapJitter = 0.0f;
+        s.bloomIntensity = 0.62f;
+        s.bloomThreshold = 0.78f;
+        s.bloomTintWarmth = 0.15f;
+        s.defocusBlur = 0.04f;
+        s.motionBlurAmount = 0.32f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.85f;
+        s.surfaceMicroGrit = 0.12f;
+        s.exposure = 1.16f;
+        s.shadowContrast = 1.12f;
+        s.rimLightIntensity = 0.30f;
+        s.globalClearCoat = 0.78f;
+        s.globalWrapDiffuse = 0.12f;
+        s.fogStartMeters = 40.0f;
+        s.fogDensity = 0.28f;
+        s.fogColor = glm::vec3(0.58f, 0.64f, 0.72f);
+        s.colorGradeTint = glm::vec3(0.98f, 1.00f, 1.03f);
+        s.bakeAoStrength = 0.35f;
+        s.bakeBounceIntensity = 0.26f;
+        s.bakeSoftness = 0.25f;
+        break;
+    case OgreShowcasePreset::MetalGearSolid3:
+        // Jungle olive/amber color grade, micro-grit camo/skin detail, soft atmospheric defocus
+        s.gsResolution = OgreGsResolutionMode::Ntsc512x448i;
+        s.interlaceScanlines = 0.38f;
+        s.crtCurvature = 0.03f;
+        s.gsDitherStrength = 0.52f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.20f;
+        s.vertexSnapJitter = 0.14f;
+        s.bloomIntensity = 0.72f;
+        s.bloomThreshold = 0.65f;
+        s.bloomTintWarmth = 0.52f;
+        s.defocusBlur = 0.24f;
+        s.motionBlurAmount = 0.35f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.45f;
+        s.surfaceMicroGrit = 0.52f;
+        s.exposure = 1.05f;
+        s.shadowContrast = 1.32f;
+        s.rimLightIntensity = 0.28f;
+        s.globalClearCoat = 0.18f;
+        s.globalWrapDiffuse = 0.34f;
+        s.fogStartMeters = 14.0f;
+        s.fogDensity = 0.90f;
+        s.fogColor = glm::vec3(0.36f, 0.42f, 0.28f);
+        s.colorGradeTint = glm::vec3(0.96f, 1.02f, 0.82f);
+        s.bakeAoStrength = 0.72f;
+        s.bakeBounceIntensity = 0.45f;
+        s.bakeSoftness = 0.55f;
+        break;
+    case OgreShowcasePreset::Burnout3Black:
+        // High-energy velocity accumulation trail, crisp gunmetal/wet asphalt grit & bright sparks
+        s.gsResolution = OgreGsResolutionMode::Wide800x448;
+        s.interlaceScanlines = 0.24f;
+        s.crtCurvature = 0.02f;
+        s.gsDitherStrength = 0.34f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.18f;
+        s.vertexSnapJitter = 0.06f;
+        s.bloomIntensity = 1.05f;
+        s.bloomThreshold = 0.58f;
+        s.bloomTintWarmth = 0.42f;
+        s.defocusBlur = 0.18f;
+        s.motionBlurAmount = 0.74f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.75f;
+        s.surfaceMicroGrit = 0.48f;
+        s.exposure = 1.24f;
+        s.shadowContrast = 1.42f;
+        s.rimLightIntensity = 0.48f;
+        s.globalClearCoat = 0.48f;
+        s.globalWrapDiffuse = 0.14f;
+        s.fogStartMeters = 26.0f;
+        s.fogDensity = 0.50f;
+        s.fogColor = glm::vec3(0.36f, 0.40f, 0.46f);
+        s.colorGradeTint = glm::vec3(0.96f, 0.99f, 1.05f);
+        s.bakeAoStrength = 0.50f;
+        s.bakeBounceIntensity = 0.25f;
+        s.bakeSoftness = 0.30f;
+        break;
+    case OgreShowcasePreset::Tekken5:
+        // Crisp 60fps progressive look, wrap-diffuse SSS skin warmth & dramatic rim separation
+        s.gsResolution = OgreGsResolutionMode::Progressive640x448p;
+        s.interlaceScanlines = 0.08f;
+        s.crtCurvature = 0.0f;
+        s.gsDitherStrength = 0.22f;
+        s.gs16BitQuantize = false;
+        s.rcaCompositeChroma = 0.05f;
+        s.vertexSnapJitter = 0.02f;
+        s.bloomIntensity = 0.55f;
+        s.bloomThreshold = 0.70f;
+        s.bloomTintWarmth = 0.35f;
+        s.defocusBlur = 0.06f;
+        s.motionBlurAmount = 0.18f;
+        s.textureFilter = OgreTextureFilterMode::CrispAniso;
+        s.textureMipLodBias = -0.60f;
+        s.surfaceMicroGrit = 0.20f;
+        s.exposure = 1.14f;
+        s.shadowContrast = 1.22f;
+        s.rimLightIntensity = 0.82f;
+        s.globalClearCoat = 0.28f;
+        s.globalWrapDiffuse = 0.58f;
+        s.fogStartMeters = 32.0f;
+        s.fogDensity = 0.32f;
+        s.fogColor = glm::vec3(0.34f, 0.32f, 0.42f);
+        s.colorGradeTint = glm::vec3(1.03f, 0.99f, 0.96f);
+        s.bakeAoStrength = 0.42f;
+        s.bakeBounceIntensity = 0.38f;
+        s.bakeSoftness = 0.35f;
+        break;
+    case OgreShowcasePreset::PrinceOfPersiaT2T:
+        // Sands of Time dreamy amber diffuse glow, soft bloom halo & poetic motion ghosting
+        s.gsResolution = OgreGsResolutionMode::Ntsc512x448i;
+        s.interlaceScanlines = 0.28f;
+        s.crtCurvature = 0.03f;
+        s.gsDitherStrength = 0.40f;
+        s.gs16BitQuantize = true;
+        s.rcaCompositeChroma = 0.12f;
+        s.vertexSnapJitter = 0.10f;
+        s.bloomIntensity = 1.32f;
+        s.bloomThreshold = 0.50f;
+        s.bloomTintWarmth = 0.88f;
+        s.defocusBlur = 0.32f;
+        s.motionBlurAmount = 0.46f;
+        s.textureFilter = OgreTextureFilterMode::BilinearMip;
+        s.textureMipLodBias = -0.20f;
+        s.surfaceMicroGrit = 0.28f;
+        s.exposure = 1.20f;
+        s.shadowContrast = 1.18f;
+        s.rimLightIntensity = 0.62f;
+        s.globalClearCoat = 0.20f;
+        s.globalWrapDiffuse = 0.42f;
+        s.fogStartMeters = 14.0f;
+        s.fogDensity = 0.85f;
+        s.fogColor = glm::vec3(0.76f, 0.62f, 0.42f);
+        s.colorGradeTint = glm::vec3(1.08f, 0.97f, 0.82f);
+        s.bakeAoStrength = 0.55f;
+        s.bakeBounceIntensity = 0.52f;
+        s.bakeSoftness = 0.50f;
+        break;
+    }
+}
+
 struct Scene {
     std::string name = "Escena 3D Vacia";
     std::string sourcePath;
+    std::string linkedBlendPath; // Original .blend path monitored for automatic Blender -> OGE live sync
+    int64_t linkedBlendMtimeTicks = 0; // File modification timestamp when last imported/synced from .blend
 
     // Recommended camera framing in meters
     glm::vec3 cameraTarget{0.0f, 0.0f, 1.0f};
@@ -618,6 +1093,7 @@ struct Scene {
     TimelineState timeline;
     PegoGlobalSettings pegoGlobal;
     Ps2RainSettings rain;
+    OgreRenderSettings ogreSettings;
     bool fegoSimulationActive = true;
     ThirdPersonCameraConfig thirdPersonCamera;
     std::vector<MeshAsset> meshAssets;
@@ -648,6 +1124,50 @@ struct Scene {
     const SceneObject* FindCharacterObject() const {
         for (const auto& obj : objects) {
             if (obj.shape == ShapeType::Character) return &obj;
+        }
+        return nullptr;
+    }
+
+    SceneObject* FindNpcObject() {
+        for (auto& obj : objects) {
+            if (obj.shape == ShapeType::Npc) return &obj;
+        }
+        return nullptr;
+    }
+
+    const SceneObject* FindNpcObject() const {
+        for (const auto& obj : objects) {
+            if (obj.shape == ShapeType::Npc) return &obj;
+        }
+        return nullptr;
+    }
+
+    CharacterAsset* FindPlayableCharacterAsset() {
+        if (const SceneObject* ch = FindCharacterObject()) {
+            return FindCharacterAsset(ch->characterAssetId);
+        }
+        return nullptr;
+    }
+
+    const CharacterAsset* FindPlayableCharacterAsset() const {
+        if (const SceneObject* ch = FindCharacterObject()) {
+            return FindCharacterAsset(ch->characterAssetId);
+        }
+        return nullptr;
+    }
+
+    CharacterAsset* FindNpcCharacterAsset() {
+        if (const SceneObject* npc = FindNpcObject()) {
+            const uint32_t aid = (npc->npc.characterAssetId != 0) ? npc->npc.characterAssetId : npc->characterAssetId;
+            return FindCharacterAsset(aid);
+        }
+        return nullptr;
+    }
+
+    const CharacterAsset* FindNpcCharacterAsset() const {
+        if (const SceneObject* npc = FindNpcObject()) {
+            const uint32_t aid = (npc->npc.characterAssetId != 0) ? npc->npc.characterAssetId : npc->characterAssetId;
+            return FindCharacterAsset(aid);
         }
         return nullptr;
     }

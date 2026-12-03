@@ -14,10 +14,12 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <vector>
 
 namespace oge {
@@ -104,21 +106,54 @@ std::filesystem::path FindFbxBridgeScript() {
     return std::filesystem::path("C:\\OGE\\scripts\\oge_fbx_bridge.py");
 }
 
-bool RunBlenderBridge(const std::wstring& cmdArgs, std::string* outError) {
+std::filesystem::path MakeUniqueTempPath(const std::string& prefix, const std::string& ext) {
+    static std::atomic<uint64_t> sSeq{1};
+    std::error_code ec;
+    std::filesystem::path baseDir = std::filesystem::temp_directory_path(ec);
+    if (ec || baseDir.empty() || !std::filesystem::exists(baseDir, ec)) {
+        baseDir = std::filesystem::current_path(ec);
+    }
+    const uint64_t n = sSeq.fetch_add(1);
 #ifdef _WIN32
+    const unsigned long pid = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+    const unsigned long pid = 0;
+#endif
+    return baseDir / (prefix + "_" + std::to_string(pid) + "_" + std::to_string(n) + ext);
+}
+
+std::string ReadSmallUtf8File(const std::filesystem::path& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return {};
+    std::ifstream in(path, std::ios::binary);
+    if (!in.is_open()) return {};
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string text = ss.str();
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) {
+        text.pop_back();
+    }
+    return text;
+}
+
+bool RunBlenderBridge(const std::wstring& cmdArgs, const std::filesystem::path& errFilePath, std::string* outError) {
+#ifdef _WIN32
+    std::error_code ec;
+    std::filesystem::remove(errFilePath, ec);
+
     const auto blenderExe = FindBlenderExeForFbx();
     if (blenderExe.empty()) {
         if (outError) *outError = "No se encontro Blender para importar archivos FBX.";
         return false;
     }
     const auto scriptPath = FindFbxBridgeScript();
-    if (!std::filesystem::exists(scriptPath)) {
+    if (!std::filesystem::exists(scriptPath, ec)) {
         if (outError) *outError = "Falta scripts/oge_fbx_bridge.py.";
         return false;
     }
 
     const std::wstring cmdLine =
-        L"\"" + blenderExe.wstring() + L"\" -b --factory-startup --python \"" +
+        L"\"" + blenderExe.wstring() + L"\" -b --factory-startup --python-exit-code 1 --python \"" +
         scriptPath.wstring() + L"\" -- " + cmdArgs;
     std::vector<wchar_t> cmdMut(cmdLine.begin(), cmdLine.end());
     cmdMut.push_back(L'\0');
@@ -135,13 +170,25 @@ bool RunBlenderBridge(const std::wstring& cmdArgs, std::string* outError) {
     GetExitCodeProcess(pi.hProcess, &exitCode);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+
+    const std::string detailErr = ReadSmallUtf8File(errFilePath);
+    std::filesystem::remove(errFilePath, ec);
+
     if (exitCode != 0) {
-        if (outError) *outError = "Blender fallo al convertir el archivo FBX.";
+        if (outError) {
+            *outError = !detailErr.empty()
+                ? detailErr
+                : ("Blender fallo al convertir el archivo FBX (codigo " + std::to_string(exitCode) + ").");
+        }
+        return false;
+    }
+    if (!detailErr.empty()) {
+        if (outError) *outError = detailErr;
         return false;
     }
     return true;
 #else
-    (void)cmdArgs;
+    (void)cmdArgs; (void)errFilePath;
     if (outError) *outError = "Importacion FBX solo soportada en Windows.";
     return false;
 #endif
@@ -175,7 +222,7 @@ void AssignDefaultRoleAndBinding(CharacterAnimClip& clip, float suggestedHoldFra
         clip.role = CharacterAnimRole::CrouchIdle;
         clip.binding = {InputTriggerKind::Key, GLFW_KEY_LEFT_CONTROL, 0, "Ctrl"};
         clip.loop = false;
-    } else if (low.find("run") != std::string::npos || low.find("sprint") != std::string::npos) {
+    } else if (low.find("run") != std::string::npos || low.find("sprint") != std::string::npos || low.find("jog") != std::string::npos) {
         clip.role = CharacterAnimRole::Run;
         clip.binding = {InputTriggerKind::MovePlusKey, GLFW_KEY_R, 0, "Mov + R"};
         clip.loop = true;
@@ -282,12 +329,14 @@ bool ImportRiggedCharacterFbx(
 ) {
 #ifdef _WIN32
     std::error_code ec;
-    const auto tempBin = std::filesystem::temp_directory_path(ec) /
-        ("oge_char_" + std::to_string(GetCurrentProcessId()) + ".bin");
+    const auto tempBin = MakeUniqueTempPath("oge_char", ".bin");
+    const auto tempErr = std::filesystem::path(tempBin.wstring() + L".err");
     std::filesystem::remove(tempBin, ec);
+    std::filesystem::remove(tempErr, ec);
 
     const std::wstring args = L"--character \"" + Utf8ToWideFbx(fbxPath) + L"\" \"" + tempBin.wstring() + L"\"";
-    if (!RunBlenderBridge(args, outError)) {
+    if (!RunBlenderBridge(args, tempErr, outError)) {
+        std::filesystem::remove(tempBin, ec);
         return false;
     }
 
@@ -318,7 +367,7 @@ bool ImportRiggedCharacterFbx(
     FbxBinReader r(buf.data(), buf.size());
     char magic[4]{};
     uint32_t ver = 0;
-    if (!r.ReadBytes(magic, 4) || std::memcmp(magic, "OGEC", 4) != 0 || !r.ReadPod(ver) || ver != 1) {
+    if (!r.ReadBytes(magic, 4) || std::memcmp(magic, "OGEC", 4) != 0 || !r.ReadPod(ver) || (ver != 1 && ver != 2)) {
         if (outError) *outError = "Formato interno de personaje invalido.";
         return false;
     }
@@ -364,11 +413,55 @@ bool ImportRiggedCharacterFbx(
         auto& v = parsed.bindVertices[i];
         if (!r.ReadPod(v.position) ||
             !r.ReadPod(v.normal) ||
-            !r.ReadPod(v.color) ||
-            !r.ReadPod(v.boneIds) ||
-            !r.ReadPod(v.boneWeights)) {
+            !r.ReadPod(v.color)) {
             if (outError) *outError = "Vertices skinneados corruptos.";
             return false;
+        }
+        if (ver >= 2 && !r.ReadPod(v.uv)) {
+            if (outError) *outError = "UVs skinneados corruptos.";
+            return false;
+        }
+        if (!r.ReadPod(v.boneIds) ||
+            !r.ReadPod(v.boneWeights)) {
+            if (outError) *outError = "Pesos de hueso corruptos.";
+            return false;
+        }
+    }
+
+    if (ver >= 2) {
+        uint32_t subCount = 0;
+        if (!r.ReadStr(parsed.sourceTexturePath) || !r.ReadPod(subCount) || subCount > 1024u) {
+            if (outError) *outError = "Submallas de personaje v2 corruptas.";
+            return false;
+        }
+        parsed.submeshes.resize(subCount);
+        for (uint32_t si = 0; si < subCount; ++si) {
+            auto& sm = parsed.submeshes[si];
+            uint8_t visByte = 1;
+            if (!r.ReadStr(sm.name) || !r.ReadPod(sm.vertexStart) || !r.ReadPod(sm.vertexCount) || !r.ReadPod(visByte)) {
+                if (outError) *outError = "Submalla de personaje corrupta.";
+                return false;
+            }
+            sm.visible = (visByte != 0);
+        }
+
+        uint32_t morphCount = 0;
+        if (!r.ReadPod(morphCount) || morphCount > 256u) {
+            if (outError) *outError = "Morph targets de personaje v2 corruptos.";
+            return false;
+        }
+        parsed.morphTargets.resize(morphCount);
+        for (uint32_t mi = 0; mi < morphCount; ++mi) {
+            auto& mt = parsed.morphTargets[mi];
+            if (!r.ReadStr(mt.name)) {
+                if (outError) *outError = "Nombre de morph target corrupto.";
+                return false;
+            }
+            mt.deltaPositions.resize(vertCount);
+            if (!r.ReadBytes(mt.deltaPositions.data(), vertCount * sizeof(glm::vec3))) {
+                if (outError) *outError = "Datos de morph target corruptos.";
+                return false;
+            }
         }
     }
 
@@ -430,12 +523,12 @@ try {
         return false;
     }
 
-    const auto tempReq = std::filesystem::temp_directory_path(ec) /
-        ("oge_anim_req_" + std::to_string(GetCurrentProcessId()) + ".txt");
-    const auto tempBin = std::filesystem::temp_directory_path(ec) /
-        ("oge_anim_out_" + std::to_string(GetCurrentProcessId()) + ".bin");
+    const auto tempReq = MakeUniqueTempPath("oge_anim_req", ".txt");
+    const auto tempBin = MakeUniqueTempPath("oge_anim_out", ".bin");
+    const auto tempErr = std::filesystem::path(tempBin.wstring() + L".err");
     std::filesystem::remove(tempReq, ec);
     std::filesystem::remove(tempBin, ec);
+    std::filesystem::remove(tempErr, ec);
 
     {
         std::ofstream rf(tempReq, std::ios::binary | std::ios::trunc);
@@ -453,7 +546,7 @@ try {
     }
 
     const std::wstring args = L"--animations \"" + tempBin.wstring() + L"\" \"" + tempReq.wstring() + L"\"";
-    const bool okBridge = RunBlenderBridge(args, outError);
+    const bool okBridge = RunBlenderBridge(args, tempErr, outError);
     std::filesystem::remove(tempReq, ec);
     if (!okBridge) {
         std::filesystem::remove(tempBin, ec);

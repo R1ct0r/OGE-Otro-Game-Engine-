@@ -48,28 +48,58 @@ def _material_base_color(mat) -> tuple:
     return (float(dc[0]), float(dc[1]), float(dc[2]))
 
 
+def _material_texture_path(mat) -> str:
+    if mat is None or not getattr(mat, "use_nodes", False) or not mat.node_tree:
+        return ""
+    for node in mat.node_tree.nodes:
+        if node.type == "TEX_IMAGE" and getattr(node, "image", None) is not None:
+            fp = bpy.path.abspath(node.image.filepath) if node.image.filepath else ""
+            if fp and os.path.exists(fp):
+                return fp
+    return ""
+
+
+def _default_submesh_visible(name: str) -> bool:
+    low = name.lower()
+    if low.startswith("oge_hair_"):
+        return "01_" in low
+    if low.startswith("oge_top_"):
+        return "01_" in low
+    if low.startswith("oge_bottom_"):
+        return "00_" in low
+    if low.startswith("oge_shoes_"):
+        return "00_" in low
+    return True
+
+
 def export_character_fbx(fbx_path: str, out_path: str):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=fbx_path, automatic_bone_orientation=False)
 
     armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
     meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    if not armatures or not meshes:
-        raise RuntimeError("El archivo FBX no contiene un Armature y una Malla 3D riggeada.")
+    fname = os.path.basename(fbx_path)
+    if not armatures and not meshes:
+        raise RuntimeError(f"'{fname}' esta vacio o no pudo importarse como personaje FBX.")
+    if not armatures:
+        raise RuntimeError(f"'{fname}' contiene malla 3D pero no tiene Armature/esqueleto riggeado.")
+    if not meshes:
+        raise RuntimeError(
+            f"'{fname}' solo contiene animacion/esqueleto sin malla 3D ('Without Skin'). "
+            "Selecciona el FBX del modelo base con malla (por ej. X Bot.fbx)."
+        )
 
     arm = armatures[0]
-    # Force REST pose before computing bind matrices and rest vertices so skinning matches inv_bind 1:1
-    # even when Mixamo/Blender FBX files store an active T-pose in pose_position='POSE'.
     arm.data.pose_position = "REST"
     bpy.context.view_layer.update()
 
-    # Prefer meshes bound to the armature so unrigged stray placeholder geometry (e.g. default Cube) is skipped.
     rigged_meshes = [
         o for o in meshes
         if any(m.type == "ARMATURE" for m in o.modifiers) or len(o.vertex_groups) > 0
     ]
     if rigged_meshes:
         meshes = rigged_meshes
+    meshes.sort(key=lambda o: o.name)
 
     bones = list(arm.data.bones)
     bone_name_to_idx = {b.name: i for i, b in enumerate(bones)}
@@ -86,21 +116,46 @@ def export_character_fbx(fbx_path: str, out_path: str):
         rest_world_rot.append(rot)
         rest_world_mats.append(_mat_from_trs(pos, rot))
 
-    depsgraph = bpy.context.evaluated_depsgraph_get()
+    # Collect ordered global list of Shape Key names across all meshes (excluding Basis)
+    morph_names = []
+    for mobj in meshes:
+        if mobj.data.shape_keys:
+            for kb in mobj.data.shape_keys.key_blocks:
+                if kb.name.lower() != "basis" and kb.name not in morph_names:
+                    morph_names.append(kb.name)
+
     vertices_packed = []
+    morph_deltas = {mn: [] for mn in morph_names}
+    submesh_ranges = []
+    first_tex_path = ""
     bmin = [1e9, 1e9, 1e9]
     bmax = [-1e9, -1e9, -1e9]
 
     for mobj in meshes:
-        eval_obj = mobj.evaluated_get(depsgraph)
-        me = eval_obj.to_mesh()
+        me = mobj.data
         me.calc_loop_triangles()
 
         m_world = mobj.matrix_world.copy()
         n_mat = m_world.to_3x3().inverted().transposed()
-        mat_colors = [_material_base_color(m) for m in me.materials] if len(me.materials) > 0 else [(0.78, 0.78, 0.80)]
+        mat_colors = []
+        mat_has_tex = []
+        for m in me.materials:
+            tp = _material_texture_path(m)
+            if tp and not first_tex_path:
+                first_tex_path = tp
+            has_t = bool(tp) or (m is not None and getattr(m, "use_nodes", False) and m.node_tree and any(nd.type == "TEX_IMAGE" for nd in m.node_tree.nodes))
+            mat_has_tex.append(has_t)
+            mat_colors.append((1.0, 1.0, 1.0) if has_t else _material_base_color(m))
+        if not mat_colors:
+            mat_colors = [(0.78, 0.78, 0.80)]
+            mat_has_tex = [False]
 
-        # Precompute top 4 normalized skin weights per vertex
+        uv_layer = me.uv_layers.active
+        sk_blocks = mobj.data.shape_keys.key_blocks if mobj.data.shape_keys else None
+        basis_kb = sk_blocks.get("Basis") if sk_blocks else None
+        if basis_kb is None and sk_blocks and len(sk_blocks) > 0:
+            basis_kb = sk_blocks[0]
+
         v_skin = []
         vgroups = mobj.vertex_groups
         for v in me.vertices:
@@ -123,6 +178,7 @@ def export_character_fbx(fbx_path: str, out_path: str):
                 ws[0] = 1.0
             v_skin.append((ids, ws))
 
+        sub_start = len(vertices_packed)
         for tri in me.loop_triangles:
             m_idx = tri.material_index if 0 <= tri.material_index < len(mat_colors) else 0
             col = mat_colors[m_idx]
@@ -131,10 +187,16 @@ def export_character_fbx(fbx_path: str, out_path: str):
 
             for loop_idx in tri.loops:
                 vi = me.loops[loop_idx].vertex_index
-                co = m_world @ me.vertices[vi].co
+                base_local = basis_kb.data[vi].co if basis_kb else me.vertices[vi].co
+                co = m_world @ base_local
                 no = (n_mat @ me.vertices[vi].normal).normalized() if use_smooth else tri_n
                 if no.length < 1e-5:
                     no = Vector((0.0, 0.0, 1.0))
+
+                uv_u, uv_v = (0.0, 0.0)
+                if uv_layer is not None:
+                    uv_pt = uv_layer.data[loop_idx].uv
+                    uv_u, uv_v = float(uv_pt.x), float(uv_pt.y)
 
                 for ax in range(3):
                     bmin[ax] = min(bmin[ax], float(co[ax]))
@@ -145,20 +207,32 @@ def export_character_fbx(fbx_path: str, out_path: str):
                     float(co.x), float(co.y), float(co.z),
                     float(no.x), float(no.y), float(no.z),
                     float(col[0]), float(col[1]), float(col[2]),
+                    uv_u, uv_v,
                     ids[0], ids[1], ids[2], ids[3],
                     ws[0], ws[1], ws[2], ws[3]
                 ))
 
-        eval_obj.to_mesh_clear()
+                for mn in morph_names:
+                    kb = sk_blocks.get(mn) if sk_blocks else None
+                    if kb and basis_kb:
+                        d_world = (m_world @ kb.data[vi].co) - co
+                        morph_deltas[mn].append((float(d_world.x), float(d_world.y), float(d_world.z)))
+                    else:
+                        morph_deltas[mn].append((0.0, 0.0, 0.0))
+
+        sub_count = len(vertices_packed) - sub_start
+        if sub_count > 0:
+            submesh_ranges.append((mobj.name, sub_start, sub_count, _default_submesh_visible(mobj.name)))
 
     if not vertices_packed:
         raise RuntimeError("No se encontraron triangulos en el personaje FBX.")
 
     char_name = os.path.splitext(os.path.basename(fbx_path))[0].encode("utf-8")
+    tex_bytes = first_tex_path.encode("utf-8")
 
     with open(out_path, "wb") as f:
         f.write(b"OGEC")
-        f.write(struct.pack("<I", 1))
+        f.write(struct.pack("<I", 2))
         f.write(struct.pack("<I", len(char_name)))
         f.write(char_name)
         f.write(struct.pack("<6f", bmin[0], bmin[1], bmin[2], bmax[0], bmax[1], bmax[2]))
@@ -179,14 +253,31 @@ def export_character_fbx(fbx_path: str, out_path: str):
             f.write(bname_bytes)
             f.write(struct.pack("<iB", pidx, region))
             f.write(struct.pack("<3f4f", lpos.x, lpos.y, lpos.z, lrot.w, lrot.x, lrot.y, lrot.z))
-            # Column-major 4x4 for GLM
             for col_idx in range(4):
                 for row_idx in range(4):
                     f.write(struct.pack("<f", float(inv_bind[row_idx][col_idx])))
 
         f.write(struct.pack("<I", len(vertices_packed)))
         for vp in vertices_packed:
-            f.write(struct.pack("<9f4i4f", *vp))
+            f.write(struct.pack("<11f4i4f", *vp))
+
+        # v2 tail: sourceTexturePath + submeshes + morphTargets
+        f.write(struct.pack("<I", len(tex_bytes)))
+        f.write(tex_bytes)
+        f.write(struct.pack("<I", len(submesh_ranges)))
+        for sname, sstart, scount, svis in submesh_ranges:
+            sb = sname.encode("utf-8")
+            f.write(struct.pack("<I", len(sb)))
+            f.write(sb)
+            f.write(struct.pack("<IIB", sstart, scount, 1 if svis else 0))
+
+        f.write(struct.pack("<I", len(morph_names)))
+        for mn in morph_names:
+            mb = mn.encode("utf-8")
+            f.write(struct.pack("<I", len(mb)))
+            f.write(mb)
+            for dx, dy, dz in morph_deltas[mn]:
+                f.write(struct.pack("<3f", dx, dy, dz))
 
 
 def export_animations_fbx(fbx_paths: list, target_bone_names: list, out_path: str):
@@ -294,19 +385,35 @@ def export_animations_fbx(fbx_paths: list, target_bone_names: list, out_path: st
 def main():
     args = sys.argv[sys.argv.index("--") + 1:]
     mode = args[0]
-    if mode == "--character":
-        export_character_fbx(args[1], args[2])
-    elif mode == "--animations":
-        out_path = args[1]
-        req_file = args[2]
-        with open(req_file, "r", encoding="utf-8") as rf:
-            lines = [line.strip() for line in rf if line.strip()]
-        bone_count = int(lines[0])
-        bone_names = lines[1:1 + bone_count]
-        fbx_paths = lines[1 + bone_count:]
-        export_animations_fbx(fbx_paths, bone_names, out_path)
-    else:
-        raise RuntimeError(f"Modo desconocido: {mode}")
+    err_path = None
+    if mode == "--character" and len(args) >= 3:
+        err_path = args[2] + ".err"
+    elif mode == "--animations" and len(args) >= 2:
+        err_path = args[1] + ".err"
+
+    try:
+        if mode == "--character":
+            export_character_fbx(args[1], args[2])
+        elif mode == "--animations":
+            out_path = args[1]
+            req_file = args[2]
+            with open(req_file, "r", encoding="utf-8") as rf:
+                lines = [line.strip() for line in rf if line.strip()]
+            bone_count = int(lines[0])
+            bone_names = lines[1:1 + bone_count]
+            fbx_paths = lines[1 + bone_count:]
+            export_animations_fbx(fbx_paths, bone_names, out_path)
+        else:
+            raise RuntimeError(f"Modo desconocido: {mode}")
+    except Exception as exc:
+        if err_path:
+            try:
+                with open(err_path, "w", encoding="utf-8") as ef:
+                    ef.write(str(exc))
+            except Exception:
+                pass
+        sys.stderr.write(f"OGE_FBX_ERROR: {exc}\n")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

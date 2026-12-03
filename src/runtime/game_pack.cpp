@@ -23,7 +23,7 @@ namespace {
 
 constexpr std::array<char, 8> kPackMagic = {'O', 'G', 'E', 'P', 'A', 'C', 'K', '1'};
 constexpr std::array<char, 8> kTrailerMagic = {'O', 'G', 'E', 'G', 'P', 'K', 'F', 'T'};
-constexpr uint32_t kPackVersion = 2;
+constexpr uint32_t kPackVersion = 4;
 constexpr uint32_t kMaxBytes = 512u * 1024u * 1024u;
 
 #pragma pack(push, 1)
@@ -189,6 +189,15 @@ void WriteMaterialGraph(PackWriter& w, const OgreMaterialGraph& g) {
         w.WritePod(n.bakedVertexCount);
         w.WritePod(n.bakedLightCount);
         w.WritePod(static_cast<uint8_t>(n.autoBakeDirty ? 1 : 0));
+
+        // v3: PS2 enhanced surface attributes
+        w.WritePod(n.clearCoat);
+        w.WritePod(n.rimBoost);
+        w.WritePod(n.wrapDiffuse);
+        w.WritePod(n.detailGrit);
+
+        // v4: Base material video flag
+        w.WritePod(static_cast<uint8_t>(n.isVideo ? 1 : 0));
     }
 
     w.WritePod(static_cast<uint32_t>(g.links.size()));
@@ -201,7 +210,7 @@ void WriteMaterialGraph(PackWriter& w, const OgreMaterialGraph& g) {
     }
 }
 
-bool ReadMaterialGraph(PackReader& r, OgreMaterialGraph& g) {
+bool ReadMaterialGraph(PackReader& r, OgreMaterialGraph& g, uint32_t packVersion) {
     if (!r.ReadPod(g.id) ||
         !r.ReadString(g.name) ||
         !r.ReadPod(g.nextNodeId) ||
@@ -247,6 +256,17 @@ bool ReadMaterialGraph(PackReader& r, OgreMaterialGraph& g) {
         n.envIsSimilHdri = (similRaw != 0);
         n.bakedReady = (bakedRaw != 0);
         n.autoBakeDirty = (dirtyRaw != 0);
+        if (packVersion >= 3) {
+            if (!r.ReadPod(n.clearCoat) || !r.ReadPod(n.rimBoost) ||
+                !r.ReadPod(n.wrapDiffuse) || !r.ReadPod(n.detailGrit)) {
+                return false;
+            }
+        }
+        if (packVersion >= 4) {
+            uint8_t vidRaw = 0;
+            if (!r.ReadPod(vidRaw)) return false;
+            n.isVideo = (vidRaw != 0);
+        }
     }
 
     uint32_t linkCount = 0;
@@ -301,6 +321,12 @@ bool SerializeGameBundle(const GameBundle& bundle, std::vector<uint8_t>& outByte
         if (floatCount > 0) {
             w.WriteBytes(t.rgba32fPixels.data(), static_cast<size_t>(floatCount) * sizeof(float));
         }
+
+        // v4: Video texture stream bytes
+        w.WritePod(static_cast<uint8_t>(t.isVideo ? 1 : 0));
+        w.WritePod(t.videoFps);
+        w.WritePod(t.videoDurationSec);
+        w.WriteBlob(t.encodedVideoBytes);
     }
 
     // Pre-baked animated light frames
@@ -349,7 +375,8 @@ bool DeserializeGameBundle(const uint8_t* data, size_t size, GameBundle& outBund
 
     PackHeader header{};
     std::memcpy(&header, data, sizeof(header));
-    if (std::memcmp(header.magic, kPackMagic.data(), kPackMagic.size()) != 0 || header.version != kPackVersion) {
+    if (std::memcmp(header.magic, kPackMagic.data(), kPackMagic.size()) != 0 ||
+        header.version < 2 || header.version > kPackVersion) {
         if (outError) *outError = "Cabecera de paquete OGE no reconocida.";
         return false;
     }
@@ -388,7 +415,7 @@ bool DeserializeGameBundle(const uint8_t* data, size_t size, GameBundle& outBund
 
     parsed.materials.Clear();
     OgreMaterialGraph envGraph;
-    if (!ReadMaterialGraph(r, envGraph)) {
+    if (!ReadMaterialGraph(r, envGraph, header.version)) {
         if (outError) *outError = "Grafo de entorno OGRE invalido en el paquete.";
         return false;
     }
@@ -402,7 +429,7 @@ bool DeserializeGameBundle(const uint8_t* data, size_t size, GameBundle& outBund
     for (uint32_t i = 0; i < graphCount; ++i) {
         uint32_t matId = 0;
         OgreMaterialGraph g;
-        if (!r.ReadPod(matId) || !ReadMaterialGraph(r, g)) {
+        if (!r.ReadPod(matId) || !ReadMaterialGraph(r, g, header.version)) {
             if (outError) *outError = "Material OGRE corrupto en el paquete.";
             return false;
         }
@@ -435,6 +462,15 @@ bool DeserializeGameBundle(const uint8_t* data, size_t size, GameBundle& outBund
         if (floatCount > 0 && !r.ReadBytes(t.rgba32fPixels.data(), static_cast<size_t>(floatCount) * sizeof(float))) {
             if (outError) *outError = "Datos HDRI truncados en el paquete.";
             return false;
+        }
+        if (header.version >= 4) {
+            uint8_t vidRaw = 0;
+            if (!r.ReadPod(vidRaw) || !r.ReadPod(t.videoFps) || !r.ReadPod(t.videoDurationSec) ||
+                !r.ReadBlob(t.encodedVideoBytes)) {
+                if (outError) *outError = "Datos de video v4 truncados en el paquete.";
+                return false;
+            }
+            t.isVideo = (vidRaw != 0);
         }
     }
 

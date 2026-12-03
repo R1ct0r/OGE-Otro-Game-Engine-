@@ -1,5 +1,6 @@
 #include "render/renderer.hpp"
 
+#include "animation/scene_evaluator.hpp"
 #include "environment/env_systems.hpp"
 #include <algorithm>
 #include <cmath>
@@ -21,19 +22,26 @@ constexpr const char* kLitVertexShader = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 5) in vec3 aColor;
+layout (location = 7) in vec2 aTexCoord;
 
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
 out vec3 vVertColor;
+out vec2 vTexCoord;
 
 void main() {
     vec4 worldPos = uModel * vec4(aPos, 1.0);
     vWorldPos = worldPos.xyz;
     vWorldNormal = mat3(transpose(inverse(uModel))) * aNormal;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
     vVertColor = aColor;
+    vTexCoord = aTexCoord;
     gl_Position = uViewProj * worldPos;
 }
 )";
@@ -50,14 +58,20 @@ uniform float uLocalScale;
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
 out vec3 vVertColor;
+out vec2 vTexCoord;
 
 void main() {
     mat4 worldMat = uModel * aInstanceMatrix;
     vec4 worldPos = worldMat * vec4(aPos * uLocalScale, 1.0);
     vWorldPos = worldPos.xyz;
     vWorldNormal = mat3(transpose(inverse(worldMat))) * aNormal;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
     vVertColor = vec3(1.0);
+    vTexCoord = vec2(0.0);
     gl_Position = uViewProj * worldPos;
 }
 )";
@@ -66,20 +80,52 @@ constexpr const char* kLitFragmentShader = R"(
 #version 330 core
 in vec3 vWorldPos;
 in vec3 vWorldNormal;
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
 in vec3 vVertColor;
+in vec2 vTexCoord;
 
 uniform vec3 uCameraPos;
 uniform vec3 uBaseColor;
 uniform int uUseVertColor;
+uniform int uUseMeshUv;
 uniform int uLightCount;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightDir[8];
 uniform vec3 uLightColor[8];
 uniform vec4 uLightParams[8]; // x=type, y=intensity, z=range, w=spotCosOuter
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
+uniform float uAlpha;
+uniform int uHasColorTex;
+uniform vec2 uUvOffset;
+uniform vec2 uUvScale;
+uniform float uUvRotRad;
+uniform sampler2D uColorTex;
 
 out vec4 FragColor;
 
+vec2 ComputeNormalTriplanarUV(vec3 p, vec3 n) {
+    vec3 an = abs(n);
+    if (an.z >= an.x && an.z >= an.y) return p.xy * 0.5 + 0.5;
+    if (an.x >= an.y) return p.yz * 0.5 + 0.5;
+    return p.xz * 0.5 + 0.5;
+}
+
+vec2 ApplyNormalUvTransform(vec2 baseUv) {
+    vec2 sc = vec2(abs(uUvScale.x) < 1e-4 ? 1.0 : uUvScale.x, abs(uUvScale.y) < 1e-4 ? 1.0 : uUvScale.y);
+    vec2 p = (baseUv - vec2(0.5)) / sc;
+    float c = cos(uUvRotRad);
+    float s = sin(uUvRotRad);
+    vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+    return r + vec2(0.5) - uUvOffset;
+}
+
 void main() {
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
+    }
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
 
@@ -88,6 +134,11 @@ void main() {
     vec3 lighting = ambient;
 
     vec3 effBase = (uUseVertColor == 1) ? vVertColor : uBaseColor;
+    if (uHasColorTex == 1) {
+        vec2 rawUv = (uUseMeshUv == 1) ? vTexCoord : ComputeNormalTriplanarUV(vLocalPos, normalize(vLocalNormal));
+        vec2 uv = ApplyNormalUvTransform(rawUv);
+        effBase *= texture(uColorTex, uv).rgb;
+    }
     if (uLightCount == 0) {
         vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
         vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
@@ -97,7 +148,7 @@ void main() {
         float spec = pow(max(dot(N, H), 0.0), 40.0) * 0.18;
         lighting += keyDiff * vec3(0.82, 0.80, 0.76) + fillDiff * vec3(0.22, 0.28, 0.38);
         vec3 color = effBase * lighting + vec3(spec);
-        FragColor = vec4(color, 1.0);
+        FragColor = vec4(color, uAlpha);
         return;
     }
 
@@ -132,7 +183,7 @@ void main() {
         specSum += uLightColor[i] * (pow(max(dot(N, H), 0.0), 32.0) * 0.15 * atten);
     }
 
-    FragColor = vec4(effBase * lighting + specSum, 1.0);
+    FragColor = vec4(effBase * lighting + specSum, uAlpha);
 }
 )";
 
@@ -143,11 +194,14 @@ layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 5) in vec3 aColor;
 layout (location = 6) in vec3 aBakedLight;
+layout (location = 7) in vec2 aTexCoord;
 
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform vec3 uCameraPos;
 uniform vec2 uGsResolution;
+uniform float uVertexSnapJitter;
+uniform float uFogStartMeters;
 uniform int uUseBakedLight;
 uniform int uLightCount;
 uniform vec3 uLightPos[8];
@@ -161,6 +215,7 @@ out vec3 vLocalPos;
 out vec3 vLocalNormal;
 out vec3 vVertexLight;
 out vec3 vVertColor;
+out vec2 vTexCoord;
 out float vFogFactor;
 
 vec3 ComputeEmotionEngineLighting(vec3 worldPos, vec3 N) {
@@ -213,6 +268,7 @@ void main() {
     vLocalPos = aPos;
     vLocalNormal = normalize(aNormal);
     vVertColor = aColor;
+    vTexCoord = aTexCoord;
 
     if (uUseBakedLight == 1) {
         vVertexLight = aBakedLight;
@@ -221,13 +277,16 @@ void main() {
     }
 
     float dist = length(uCameraPos - worldPos.xyz);
-    vFogFactor = clamp((dist - 22.0) / 72.0, 0.0, 1.0);
+    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
 
     vec4 clip = uViewProj * worldPos;
-    vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
-    vec2 ndc = clip.xy / clip.w;
-    ndc = floor(ndc * snapGrid + 0.5) / snapGrid;
-    clip.xy = ndc * clip.w;
+    if (uVertexSnapJitter > 0.005) {
+        vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+        vec2 ndc = clip.xy / clip.w;
+        vec2 snapped = floor(ndc * snapGrid + 0.5) / snapGrid;
+        ndc = mix(ndc, snapped, clamp(uVertexSnapJitter, 0.0, 1.0));
+        clip.xy = ndc * clip.w;
+    }
     gl_Position = clip;
 }
 )";
@@ -243,6 +302,8 @@ uniform mat4 uModel;
 uniform float uLocalScale;
 uniform vec3 uCameraPos;
 uniform vec2 uGsResolution;
+uniform float uVertexSnapJitter;
+uniform float uFogStartMeters;
 uniform int uLightCount;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightDir[8];
@@ -255,6 +316,7 @@ out vec3 vLocalPos;
 out vec3 vLocalNormal;
 out vec3 vVertexLight;
 out vec3 vVertColor;
+out vec2 vTexCoord;
 out float vFogFactor;
 
 void main() {
@@ -267,6 +329,7 @@ void main() {
     vLocalPos = aPos;
     vLocalNormal = normalize(aNormal);
     vVertColor = vec3(1.0);
+    vTexCoord = vec2(0.0);
 
     float hemi = N.z * 0.5 + 0.5;
     vec3 accum = mix(vec3(0.15, 0.15, 0.20), vec3(0.30, 0.30, 0.36), hemi);
@@ -288,13 +351,16 @@ void main() {
     vVertexLight = accum;
 
     float dist = length(uCameraPos - worldPos.xyz);
-    vFogFactor = clamp((dist - 22.0) / 72.0, 0.0, 1.0);
+    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
 
     vec4 clip = uViewProj * worldPos;
-    vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
-    vec2 ndc = clip.xy / clip.w;
-    ndc = floor(ndc * snapGrid + 0.5) / snapGrid;
-    clip.xy = ndc * clip.w;
+    if (uVertexSnapJitter > 0.005) {
+        vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+        vec2 ndc = clip.xy / clip.w;
+        vec2 snapped = floor(ndc * snapGrid + 0.5) / snapGrid;
+        ndc = mix(ndc, snapped, clamp(uVertexSnapJitter, 0.0, 1.0));
+        clip.xy = ndc * clip.w;
+    }
     gl_Position = clip;
 }
 )";
@@ -307,12 +373,14 @@ in vec3 vLocalPos;
 in vec3 vLocalNormal;
 in vec3 vVertexLight;
 in vec3 vVertColor;
+in vec2 vTexCoord;
 in float vFogFactor;
 
 uniform vec3 uCameraPos;
 uniform vec3 uBaseColor;
 uniform vec3 uSecondaryColor;
 uniform int uUseVertColor;
+uniform int uUseMeshUv;
 uniform float uTime;
 
 // Material properties
@@ -343,6 +411,22 @@ uniform vec2 uUvScale;
 uniform float uUvRotRad;
 uniform float uRainFog;
 uniform float uRainWetness;
+
+// OGRE PS2 Showcase Engine Controls (Materials, Textures & EE Lighting)
+uniform float uTexLodBias;
+uniform float uMicroGrit;
+uniform float uClearCoat;
+uniform float uRimBoost;
+uniform float uWrapDiffuse;
+uniform float uShadowContrast;
+uniform float uExposure;
+uniform float uFogDensity;
+uniform vec3 uFogColor;
+uniform vec3 uColorGradeTint;
+uniform float uGsDitherStrength;
+uniform int uGs16BitQuantize;
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
 
 uniform sampler2D uColorTex;
 uniform sampler2D uAlphaTex;
@@ -415,9 +499,14 @@ float ValueNoise(vec2 p) {
 }
 
 void main() {
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
+    }
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    vec2 uv = ApplyUvTransform(ComputeTriplanarUV(vLocalPos, vLocalNormal));
+    vec2 rawUv = (uUseMeshUv == 1) ? vTexCoord : ComputeTriplanarUV(vLocalPos, vLocalNormal);
+    vec2 uv = ApplyUvTransform(rawUv);
 
     vec3 outColor = uBaseColor * vVertexLight;
     float outAlpha = 1.0;
@@ -427,13 +516,13 @@ void main() {
         vec3 albedo = (uUseVertColor == 1) ? vVertColor : uBaseColor;
         float texAlpha = 1.0;
         if (uHasColorTex == 1) {
-            vec4 texCol = texture(uColorTex, uv);
+            vec4 texCol = texture(uColorTex, uv, uTexLodBias);
             albedo *= texCol.rgb;
             texAlpha = texCol.a;
         }
         float alphaVal = uAlpha * texAlpha;
         if (uHasAlphaTex == 1) {
-            alphaVal *= texture(uAlphaTex, uv).r;
+            alphaVal *= texture(uAlphaTex, uv, uTexLodBias).r;
         }
         if (uAlphaMode == 1 && alphaVal < uAlphaCutoff) {
             discard;
@@ -442,17 +531,27 @@ void main() {
 
         float rough = uRoughness;
         if (uHasRoughTex == 1) {
-            rough = clamp(rough * texture(uRoughTex, uv).r * 1.4, 0.05, 1.0);
+            rough = clamp(rough * texture(uRoughTex, uv, uTexLodBias).r * 1.4, 0.05, 1.0);
+        }
+
+        // Black / MGS3 procedural micro-detail grit breaking low-res GS bilinear softness
+        if (uMicroGrit > 0.01) {
+            float g1 = ValueNoise(vWorldPos.xy * 18.0 + vec2(vWorldPos.z * 7.5)) - 0.5;
+            float g2 = ValueNoise(vWorldPos.xy * 52.0 - vec2(vWorldPos.z * 19.0)) - 0.5;
+            float grit = (g1 * 0.14 + g2 * 0.09) * uMicroGrit;
+            albedo = clamp(albedo * (1.0 + grit), 0.02, 1.25);
+            rough = clamp(rough + grit * 0.45, 0.04, 1.0);
         }
 
         vec3 effN = N;
         if (uHasNormalTex == 1) {
-            vec3 nMap = texture(uNormalTex, uv).xyz * 2.0 - 1.0;
+            vec3 nMap = texture(uNormalTex, uv, uTexLodBias).xyz * 2.0 - 1.0;
             effN = normalize(N + vec3(nMap.x, nMap.y, 0.0) * uNormalStrength * 0.75);
         }
 
+        vec3 contrastLight = pow(max(vVertexLight, vec3(0.01)), vec3(uShadowContrast));
         if (uUseBakedLight == 1) {
-            outColor = albedo * vVertexLight;
+            outColor = albedo * contrastLight;
         } else {
             vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
             vec3 H = normalize(keyDir + V);
@@ -460,7 +559,28 @@ void main() {
             float specScale = uGsSpecular * (1.0 - rough * 0.6) + uRainWetness * 0.28;
             float spec = pow(max(dot(effN, H), 0.0), specPow) * specScale;
             float normalMod = (uHasNormalTex == 1) ? (0.7 + 0.35 * max(dot(effN, keyDir), 0.0)) : 1.0;
-            outColor = albedo * vVertexLight * (1.0 - uRainFog * 0.22) * normalMod + vec3(spec);
+
+            // Tekken 5 / PoP wrap diffuse softening shadow terminator for skin & cloth warmth
+            float wrapNdl = max((dot(effN, keyDir) + uWrapDiffuse) / (1.0 + uWrapDiffuse), 0.0);
+            vec3 wrapFill = albedo * (wrapNdl * uWrapDiffuse * 0.42);
+            outColor = albedo * contrastLight * (1.0 - uRainFog * 0.22) * normalMod + wrapFill + vec3(spec);
+        }
+
+        // Gran Turismo 4 / Wet Clear-Coat dual-lobe sharp varnish + env sheen
+        if (uClearCoat > 0.01) {
+            vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+            vec3 H = normalize(keyDir + V);
+            vec3 R = reflect(-V, effN);
+            float fresnelCoat = pow(1.0 - max(dot(effN, V), 0.0), 4.0);
+            float coatSpec = pow(max(dot(effN, H), 0.0), 112.0) * (uClearCoat * 1.15);
+            vec3 coatEnv = SampleEnvMap(R) * (fresnelCoat * uClearCoat * 0.62);
+            outColor += vec3(coatSpec) + coatEnv;
+        }
+
+        // God of War II / Tekken 5 Emotion Engine Fresnel rim highlight
+        if (uRimBoost > 0.01) {
+            float rim = pow(1.0 - max(dot(effN, V), 0.0), 2.6) * uRimBoost;
+            outColor += mix(vec3(0.75, 0.84, 1.0), uBaseColor + vec3(0.28), 0.45) * (rim * 0.55);
         }
     } else if (uSurfaceType == 2) {
         // Metal: PS2 Sphere/Env Mapping + Fresnel + Anisotropic shine
@@ -498,9 +618,13 @@ void main() {
         outColor = mix(waterCol * vVertexLight, envCol, fresnel * 0.55) + vec3(glint);
         outAlpha = clamp(uAlpha + fresnel * 0.3, 0.25, 0.98);
     } else if (uSurfaceType == 5) {
-        // Emissive: PS2 GS overbright self-lit
+        // Emissive: PS2 GS overbright self-lit + Color/Video texture support
+        vec3 emitBase = uBaseColor;
+        if (uHasColorTex == 1) {
+            emitBase *= texture(uColorTex, uv, uTexLodBias).rgb;
+        }
         float pulse = (uParamB > 0.01) ? (0.65 + 0.35 * sin(uTime * uParamB * 6.2831853)) : 1.0;
-        outColor = uBaseColor * uParamA * pulse;
+        outColor = emitBase * uParamA * pulse;
         outAlpha = 1.0;
     } else if (uSurfaceType == 7) {
         // Volume: PS2 volumetric fog/haze falloff
@@ -511,17 +635,26 @@ void main() {
         outColor = uBaseColor * (0.45 + 0.55 * vVertexLight);
         outAlpha = dens;
     }
+    if (uAlphaMode == 2 && (uSurfaceType == 2 || uSurfaceType == 5)) {
+        outAlpha = clamp(uAlpha, 0.0, 1.0);
+    }
 
-    vec3 fogColor = mix(vec3(0.065, 0.070, 0.095), vec3(0.16, 0.19, 0.24), clamp(uRainFog, 0.0, 1.0));
-    float effFog = clamp(vFogFactor + uRainFog * 0.42 * clamp(length(uCameraPos - vWorldPos) / 38.0, 0.0, 1.0), 0.0, 0.90);
+    vec3 fogColor = mix(uFogColor * 0.22, uFogColor * 0.45, clamp(uRainFog, 0.0, 1.0));
+    float effFog = clamp((vFogFactor * uFogDensity) + uRainFog * 0.42 * clamp(length(uCameraPos - vWorldPos) / 38.0, 0.0, 1.0), 0.0, 0.90);
     if (uSurfaceType != 5) {
         outColor = mix(outColor, fogColor, effFog);
     }
 
-    // PS2 GS DTHE 4x4 ordered dithering + 16-bit RGB555 quantization
-    float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (1.0 / 31.0);
+    // Emotion Engine ACES-like exposure & PS2 showcase color grade
+    outColor = outColor * uExposure * uColorGradeTint;
+    outColor = (outColor * (2.51 * outColor + 0.03)) / (outColor * (2.43 * outColor + 0.59) + 0.14);
+
+    // PS2 GS DTHE 4x4 ordered dithering + optional 16-bit RGB555 quantization
+    float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (uGsDitherStrength / 31.0);
     outColor = clamp(outColor + dither, 0.0, 1.0);
-    outColor = floor(outColor * 31.0 + 0.5) / 31.0;
+    if (uGs16BitQuantize == 1) {
+        outColor = floor(outColor * 31.0 + 0.5) / 31.0;
+    }
 
     FragColor = vec4(outColor, outAlpha);
 }
@@ -583,6 +716,8 @@ uniform vec2 uUvScale;
 uniform float uUvRotRad;
 uniform float uRainFog;
 uniform float uRainWetness;
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
 
 out vec4 FragColor;
 
@@ -609,6 +744,10 @@ void main() {
     float taper = 1.0 - vShellLayer * 0.85;
     if (vShellLayer > 0.01 && strand > taper) {
         discard; // PS2 GS Alpha Test (ATST) fur strand cutout
+    }
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
     }
 
     vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
@@ -656,29 +795,35 @@ void main() {
 }
 )";
 
-// PS2 GS Quarter-Res Bloom Extract & Blur Pass
+// PS2 GS Quarter-Res Pseudo-HDR Bloom Extract & Warm Blur Pass (SotC / PoP T2T)
 constexpr const char* kOgreBloomFragmentShader = R"(
 #version 330 core
 in vec2 vUv;
 uniform sampler2D uGsTexture;
 uniform vec2 uGsResolution;
+uniform float uBloomThreshold;
+uniform float uBloomTintWarmth;
 out vec4 FragColor;
 
 void main() {
     vec2 texel = 1.0 / max(uGsResolution, vec2(1.0));
     vec3 sum = vec3(0.0);
     float totalW = 0.0;
+    float thLo = max(uBloomThreshold - 0.18, 0.10);
+    float thHi = uBloomThreshold + 0.36;
     for (int y = -2; y <= 2; ++y) {
         for (int x = -2; x <= 2; ++x) {
-            float w = 1.0 / (1.0 + float(x * x + y * y) * 0.45);
-            vec3 c = texture(uGsTexture, vUv + vec2(float(x), float(y)) * texel * 1.8).rgb;
+            float w = 1.0 / (1.0 + float(x * x + y * y) * 0.42);
+            vec3 c = texture(uGsTexture, vUv + vec2(float(x), float(y)) * texel * 1.85).rgb;
             float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-            float mask = smoothstep(0.42, 0.92, luma);
+            float mask = smoothstep(thLo, thHi, luma);
             sum += c * mask * w;
             totalW += w;
         }
     }
-    FragColor = vec4(sum / max(totalW, 1.0), 1.0);
+    vec3 bloomCol = sum / max(totalW, 1.0);
+    vec3 warmTint = mix(vec3(1.0), vec3(1.22, 0.96, 0.68), clamp(uBloomTintWarmth, 0.0, 1.0));
+    FragColor = vec4(bloomCol * warmTint, 1.0);
 }
 )";
 
@@ -699,11 +844,18 @@ in vec2 vUv;
 
 uniform sampler2D uGsTexture;
 uniform sampler2D uBloomTexture;
+uniform sampler2D uHistoryTexture;
 uniform vec2 uGsResolution;
 uniform vec2 uOutputResolution;
 uniform float uTime;
 uniform float uBloomIntensity;
 uniform float uBlurIntensity;
+uniform float uMotionBlur;
+uniform vec2 uMotionVec;
+uniform int uHasHistory;
+uniform float uInterlaceScanlines;
+uniform float uCrtCurvature;
+uniform float uRcaChroma;
 
 out vec4 FragColor;
 
@@ -743,7 +895,8 @@ vec3 SampleGsWithDefocus(vec2 uv, vec2 texel) {
 
 void main() {
     vec2 centered = vUv * 2.0 - 1.0;
-    vec2 offset = centered.yx / 6.8;
+    float curveScale = clamp(uCrtCurvature, 0.0, 0.45) * 4.0;
+    vec2 offset = (centered.yx / 6.8) * curveScale;
     vec2 curvedUv = (centered + centered * offset * offset) * 0.5 + 0.5;
 
     if (curvedUv.x < 0.0 || curvedUv.x > 1.0 || curvedUv.y < 0.0 || curvedUv.y > 1.0) {
@@ -752,22 +905,37 @@ void main() {
     }
 
     vec2 texel = 1.0 / max(uGsResolution, vec2(1.0));
-    float lineJitter = (Hash12(vec2(floor(curvedUv.y * uGsResolution.y), floor(uTime * 30.0))) - 0.5) * 0.18 * texel.x;
+    float lineJitter = (Hash12(vec2(floor(curvedUv.y * uGsResolution.y), floor(uTime * 30.0))) - 0.5) * 0.18 * uInterlaceScanlines * texel.x;
     vec2 uv = vec2(curvedUv.x + lineJitter, curvedUv.y);
 
-    float lumaCenter = RgbToYiq(SampleGsWithDefocus(uv, texel)).x;
-    float lumaLeft   = RgbToYiq(SampleGsWithDefocus(uv - vec2(texel.x * 0.6, 0.0), texel)).x;
-    float lumaRight  = RgbToYiq(SampleGsWithDefocus(uv + vec2(texel.x * 0.6, 0.0), texel)).x;
-    float Y = lumaCenter * 0.72 + (lumaLeft + lumaRight) * 0.14;
-
-    vec2 iq = vec2(0.0);
-    const float kWeights[5] = float[5](0.12, 0.22, 0.32, 0.22, 0.12);
-    for (int i = -2; i <= 2; ++i) {
-        vec2 sampleUv = uv + vec2((float(i) * 1.45 + 0.35) * texel.x, 0.0);
-        iq += RgbToYiq(SampleGsWithDefocus(sampleUv, texel)).yz * kWeights[i + 2];
+    vec3 gsSample = SampleGsWithDefocus(uv, texel);
+    if (uMotionBlur > 0.01 && uHasHistory == 1) {
+        vec2 radialVel = (curvedUv - vec2(0.5)) * (length(uMotionVec) * 0.14 + 0.008) * uMotionBlur;
+        vec2 vel = clamp(uMotionVec * 0.45 + radialVel, vec2(-0.08), vec2(0.08));
+        vec3 hist0 = texture(uHistoryTexture, clamp(uv - vel * 0.35, 0.002, 0.998)).rgb;
+        vec3 hist1 = texture(uHistoryTexture, clamp(uv - vel * 0.72, 0.002, 0.998)).rgb;
+        vec3 hist2 = texture(uHistoryTexture, clamp(uv - vel * 1.10, 0.002, 0.998)).rgb;
+        vec3 accumHist = hist0 * 0.45 + hist1 * 0.35 + hist2 * 0.20;
+        gsSample = mix(gsSample, accumHist, clamp(uMotionBlur * 0.72, 0.0, 0.75));
     }
 
-    vec3 color = clamp(YiqToRgb(vec3(Y, iq * 1.08)), 0.0, 1.0);
+    float lumaCenter = RgbToYiq(gsSample).x;
+    float lumaLeft   = RgbToYiq(SampleGsWithDefocus(uv - vec2(texel.x * 0.6, 0.0), texel)).x;
+    float lumaRight  = RgbToYiq(SampleGsWithDefocus(uv + vec2(texel.x * 0.6, 0.0), texel)).x;
+    float Y = mix(lumaCenter, lumaCenter * 0.72 + (lumaLeft + lumaRight) * 0.14, clamp(uRcaChroma * 4.0, 0.0, 1.0));
+
+    vec2 iq = vec2(0.0);
+    if (uRcaChroma > 0.005) {
+        const float kWeights[5] = float[5](0.12, 0.22, 0.32, 0.22, 0.12);
+        for (int i = -2; i <= 2; ++i) {
+            vec2 sampleUv = uv + vec2((float(i) * (1.2 + uRcaChroma * 2.0) + 0.35) * texel.x, 0.0);
+            iq += RgbToYiq(SampleGsWithDefocus(sampleUv, texel)).yz * kWeights[i + 2];
+        }
+    } else {
+        iq = RgbToYiq(gsSample).yz;
+    }
+
+    vec3 color = clamp(YiqToRgb(vec3(Y, iq * (1.0 + uRcaChroma * 0.45))), 0.0, 1.0);
 
     // PS2 GS additive Bloom composite
     if (uBloomIntensity > 0.005) {
@@ -775,17 +943,20 @@ void main() {
         color = clamp(color + bloom, 0.0, 1.0);
     }
 
-    float interlacePhase = mod(floor(uTime * 59.94), 2.0) * 0.28;
-    float scanPhase = (curvedUv.y * uGsResolution.y + interlacePhase) * 6.2831853;
-    float scanline = 0.85 + 0.15 * cos(scanPhase);
-    color *= scanline;
+    if (uInterlaceScanlines > 0.01) {
+        float interlacePhase = mod(floor(uTime * 59.94), 2.0) * 0.28;
+        float scanPhase = (curvedUv.y * uGsResolution.y + interlacePhase) * 6.2831853;
+        float scanline = 1.0 - (0.16 * uInterlaceScanlines) * (1.0 - cos(scanPhase));
+        color *= scanline;
+    }
 
     float triad = mod(floor(gl_FragCoord.x), 3.0);
     vec3 mask = mix(vec3(0.95), vec3(1.06), vec3(float(triad == 0.0), float(triad == 1.0), float(triad == 2.0)));
-    color *= mix(vec3(1.0), mask, 0.35);
+    color *= mix(vec3(1.0), mask, 0.35 * clamp(uInterlaceScanlines * 1.2 + uCrtCurvature * 2.0, 0.0, 1.0));
 
-    float grain = (Hash12(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5) * 0.022;
-    float vig = 1.0 - dot(centered * 0.42, centered * 0.42);
+    float grain = (Hash12(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5) * 0.018;
+    float vigAmt = clamp(uCrtCurvature * 2.0 + 0.18, 0.15, 0.55);
+    float vig = 1.0 - dot(centered * vigAmt, centered * vigAmt);
     color = clamp((color + grain) * clamp(vig, 0.62, 1.0), 0.0, 1.0);
 
     FragColor = vec4(color, 1.0);
@@ -795,22 +966,55 @@ void main() {
 constexpr const char* kOutlineVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
+uniform vec2 uViewportSize;
+uniform float uOutlinePixels;
 void main() {
-    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+    vec4 clipPos = uViewProj * uModel * vec4(aPos, 1.0);
+    if (uOutlinePixels > 0.0) {
+        mat3 nMat = transpose(inverse(mat3(uModel)));
+        vec3 worldN = normalize(nMat * aNormal);
+        vec4 clipN = uViewProj * vec4(worldN, 0.0);
+        vec2 dir2 = clipN.xy;
+        float len2 = length(dir2);
+        if (len2 > 1e-5) {
+            dir2 /= len2;
+            vec2 ndcStep = (uOutlinePixels * 2.0) / max(uViewportSize, vec2(1.0));
+            clipPos.xy += dir2 * ndcStep * clipPos.w;
+        }
+    }
+    gl_Position = clipPos;
 }
 )";
 
 constexpr const char* kInstancedOutlineVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
 layout (location = 2) in mat4 aInstanceMatrix;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform float uLocalScale;
+uniform vec2 uViewportSize;
+uniform float uOutlinePixels;
 void main() {
-    gl_Position = uViewProj * uModel * aInstanceMatrix * vec4(aPos * uLocalScale, 1.0);
+    mat4 instModel = uModel * aInstanceMatrix;
+    vec4 clipPos = uViewProj * instModel * vec4(aPos * uLocalScale, 1.0);
+    if (uOutlinePixels > 0.0) {
+        mat3 nMat = transpose(inverse(mat3(instModel)));
+        vec3 worldN = normalize(nMat * aNormal);
+        vec4 clipN = uViewProj * vec4(worldN, 0.0);
+        vec2 dir2 = clipN.xy;
+        float len2 = length(dir2);
+        if (len2 > 1e-5) {
+            dir2 /= len2;
+            vec2 ndcStep = (uOutlinePixels * 2.0) / max(uViewportSize, vec2(1.0));
+            clipPos.xy += dir2 * ndcStep * clipPos.w;
+        }
+    }
+    gl_Position = clipPos;
 }
 )";
 
@@ -918,6 +1122,90 @@ void main() {
 }
 )";
 
+constexpr const char* kRainDepthVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+void main() {
+    float s = (abs(uLocalScale) < 1e-4) ? 1.0 : uLocalScale;
+    gl_Position = uViewProj * uModel * vec4(aPos * s, 1.0);
+}
+)";
+
+constexpr const char* kRainInstancedDepthVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 2) in mat4 aInstanceMatrix;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+void main() {
+    float s = (abs(uLocalScale) < 1e-4) ? 1.0 : uLocalScale;
+    gl_Position = uViewProj * (uModel * aInstanceMatrix) * vec4(aPos * s, 1.0);
+}
+)";
+
+constexpr const char* kRainDepthFragmentShader = R"(
+#version 330 core
+void main() {}
+)";
+
+constexpr const char* kRainVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uRainViewProj;
+uniform mat4 uInvRainViewProj;
+uniform sampler2D uRainDepthTex;
+uniform int uHasRainOcclusion;
+uniform int uPlaceOnRoof;
+out vec3 vWorldPos;
+void main() {
+    vec3 wp = aPos;
+    if (uPlaceOnRoof == 1 && uHasRainOcclusion == 1) {
+        vec4 rc = uRainViewProj * vec4(wp.xy, 0.0, 1.0);
+        vec2 ruv = (rc.xy / max(rc.w, 1e-5)) * 0.5 + 0.5;
+        if (ruv.x >= 0.0 && ruv.x <= 1.0 && ruv.y >= 0.0 && ruv.y <= 1.0) {
+            float d = texture(uRainDepthTex, ruv).r;
+            if (d < 0.999) {
+                vec4 rw = uInvRainViewProj * vec4(ruv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+                rw /= max(rw.w, 1e-5);
+                wp = vec3(rw.x, rw.y, rw.z + 0.03);
+            }
+        }
+    }
+    vWorldPos = wp;
+    gl_Position = uViewProj * vec4(wp, 1.0);
+}
+)";
+
+constexpr const char* kRainFragmentShader = R"(
+#version 330 core
+in vec3 vWorldPos;
+uniform sampler2D uRainDepthTex;
+uniform mat4 uRainViewProj;
+uniform int uHasRainOcclusion;
+uniform int uPlaceOnRoof;
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() {
+    if (uPlaceOnRoof == 0 && uHasRainOcclusion == 1) {
+        vec4 clip = uRainViewProj * vec4(vWorldPos, 1.0);
+        vec3 uvd = (clip.xyz / max(clip.w, 1e-5)) * 0.5 + 0.5;
+        if (uvd.x >= 0.0 && uvd.x <= 1.0 && uvd.y >= 0.0 && uvd.y <= 1.0 &&
+            uvd.z >= 0.0 && uvd.z <= 1.0) {
+            float occDepth = texture(uRainDepthTex, uvd.xy).r;
+            if (uvd.z > occDepth + 0.0025) {
+                discard;
+            }
+        }
+    }
+    FragColor = uColor;
+}
+)";
+
 constexpr const char* kCursorVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec2 aOffsetPx;
@@ -949,10 +1237,10 @@ void main() {
 }
 )";
 
-// PS2 Crossed-Quad Grass Tuft Instanced Shader
+// PS2 Multi-Blade Curved Grass Clump Instanced Shader
 constexpr const char* kGrassVertexShader = R"(
 #version 330 core
-layout (location = 0) in vec3 aBladeLocal; // x=[-0.5..0.5], y=0, z=[0..1], height factor = aBladeLocal.z
+layout (location = 0) in vec3 aBladeLocal; // Clump-local offset & normalized height [0..1]
 layout (location = 1) in vec3 aInstancePos; // world base XYZ
 layout (location = 2) in vec4 aInstanceParams; // x=height, y=width, z=yaw, w=tint
 
@@ -975,13 +1263,15 @@ void main() {
     float c = cos(yaw);
     float s = sin(yaw);
 
-    vec3 scaled = vec3(aBladeLocal.x * w, aBladeLocal.y * w, aBladeLocal.z * h);
+    // Slight per-tuft scale variety from tint so clumps overlap naturally without uniform rows
+    float clumpScale = 0.85 + 0.35 * aInstanceParams.w;
+    vec3 scaled = vec3(aBladeLocal.x * w * 1.65 * clumpScale, aBladeLocal.y * w * 1.65 * clumpScale, aBladeLocal.z * h * clumpScale);
     vec3 rotP = vec3(c * scaled.x - s * scaled.y, s * scaled.x + c * scaled.y, scaled.z);
 
     // Classic PS2 vertex-animated grass sway (strongest at blade tip)
     float tipW = aBladeLocal.z * aBladeLocal.z;
     float phase = uTime * uWindSpeed + aInstancePos.x * 0.55 + aInstancePos.y * 0.42;
-    vec2 sway = vec2(sin(phase), cos(phase * 0.73)) * (uWindStrength * 0.35 * tipW);
+    vec2 sway = vec2(sin(phase), cos(phase * 0.73)) * (uWindStrength * 0.36 * tipW);
     vec3 worldPos = aInstancePos + rotP + vec3(sway.x, sway.y, 0.0);
 
     vHeightFrac = clamp(aBladeLocal.z, 0.0, 1.0);
@@ -1025,7 +1315,8 @@ float Bayer4x4(ivec2 p) {
 }
 
 void main() {
-    vec3 col = mix(uBaseColor * (0.78 + 0.35 * vTint), uTipColor * (0.85 + 0.30 * vTint), vHeightFrac);
+    float rootAo = mix(0.46, 1.04, sqrt(clamp(vHeightFrac, 0.0, 1.0)));
+    vec3 col = mix(uBaseColor * (0.76 + 0.36 * vTint), uTipColor * (0.86 + 0.30 * vTint), pow(vHeightFrac, 0.85)) * rootAo;
     col *= (1.0 - uRainFog * 0.22);
     if (uOgreMode == 1) {
         vec3 fogCol = mix(vec3(0.065, 0.070, 0.095), vec3(0.16, 0.19, 0.24), clamp(uRainFog, 0.0, 1.0));
@@ -1035,6 +1326,112 @@ void main() {
         col = floor(col * 31.0 + 0.5) / 31.0;
     }
     FragColor = vec4(col, 1.0);
+}
+)";
+
+constexpr const char* kOgreGodRayVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vWorldPos;
+
+void main() {
+    vLocalPos = aPos;
+    vLocalNormal = aNormal;
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = uViewProj * wp;
+}
+)";
+
+constexpr const char* kOgreGodRayFragmentShader = R"(
+#version 330 core
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vWorldPos;
+
+uniform vec3 uCameraLocalPos;
+uniform vec3 uHalfExtents;
+uniform vec3 uLightDirLocal;
+uniform vec3 uGodRayColor;
+uniform float uIntensity;
+uniform float uBeamDensity;
+uniform float uEdgeSoftness;
+uniform float uDustSpeed;
+uniform float uTime;
+uniform int uOgreMode;
+
+out vec4 FragColor;
+
+float Bayer4x4(ivec2 p) {
+    const int kBayer[16] = int[16](
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    );
+    int idx = (p.y & 3) * 4 + (p.x & 3);
+    return (float(kBayer[idx]) / 16.0) - 0.5;
+}
+
+float Hash12(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+void main() {
+    vec3 rayDir = normalize(uLightDirLocal);
+    vec3 viewDir = normalize(uCameraLocalPos - vLocalPos);
+    float facing = abs(dot(normalize(vLocalNormal), viewDir));
+    // Smooth grazing fade eliminates planar card popping (classic PS2 light-shaft trick)
+    float planeFade = smoothstep(0.05, 0.55, facing);
+
+    // Soft 3D volume feathering so box faces dissolve seamlessly
+    vec3 margin = max(vec3(uEdgeSoftness), vec3(0.06));
+    vec3 edge3 = smoothstep(vec3(0.0), margin, 1.0 - abs(vLocalPos));
+    float boxFade = edge3.x * edge3.y * edge3.z;
+
+    // Project onto plane perpendicular to light shaft vector in world meters
+    vec3 worldPt = vLocalPos * max(uHalfExtents, vec3(0.25));
+    vec3 rayScaled = normalize(rayDir * max(uHalfExtents, vec3(0.25)));
+    float alongBeam = dot(vLocalPos, rayDir); // +1 toward light source, -1 away
+    float beamHeightFade = smoothstep(-1.05, 0.72, alongBeam) * mix(0.45, 1.0, (alongBeam * 0.5 + 0.5));
+
+    // Build orthonormal basis perpendicular to rayScaled
+    vec3 upHint = (abs(rayScaled.z) < 0.90) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangentA = normalize(cross(upHint, rayScaled));
+    vec3 tangentB = normalize(cross(rayScaled, tangentA));
+    float u = dot(worldPt, tangentA);
+    float v = dot(worldPt, tangentB);
+
+    // Multi-frequency PS2 cathedral/window light-shaft flutes
+    float drift = uTime * (0.22 + 0.35 * uDustSpeed);
+    float flute1 = 0.5 + 0.5 * sin(u * 2.4 + v * 1.15 + drift * 0.55);
+    float flute2 = 0.5 + 0.5 * sin(u * 5.2 - v * 3.7 - drift * 0.40 + 1.3);
+    float flute3 = 0.5 + 0.5 * cos(length(vec2(u * 1.3, v * 1.3)) * 3.1 + u * 1.8);
+    float shafts = mix(0.32, 1.0, pow(flute1 * 0.55 + flute2 * 0.30 + flute3 * 0.15, 0.9 + uBeamDensity * 1.7));
+
+    // Subtle drifting PS2 dust motes suspended in the shaft
+    float dustCoord = alongBeam * 5.0 + uTime * max(uDustSpeed, 0.05) * 0.85;
+    float dCell = Hash12(floor(vec2(u * 4.5 + dustCoord * 0.3, v * 4.5 - dustCoord * 0.45)));
+    float dustMote = smoothstep(0.92, 0.995, dCell) * (0.5 + 0.5 * sin(uTime * 3.5 + dCell * 28.0));
+
+    float density = boxFade * planeFade * beamHeightFade * (shafts + dustMote * 0.45 * uDustSpeed);
+    vec3 shaftRgb = uGodRayColor * (0.78 + 0.35 * flute1 + 0.35 * dustMote) * uIntensity;
+    float alpha = clamp(density * uIntensity * 0.165, 0.0, 0.55);
+
+    if (uOgreMode == 1) {
+        float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (1.0 / 31.0);
+        shaftRgb = clamp(shaftRgb + vec3(dither * 0.65), 0.0, 2.5);
+    }
+    FragColor = vec4(shaftRgb * alpha, alpha);
 }
 )";
 
@@ -1085,6 +1482,7 @@ bool Renderer::Initialize() {
     if (!ogreLitShader_.CompileFromSource(kOgreLitVertexShader, kOgreLitFragmentShader)) return false;
     if (!ogreInstancedLitShader_.CompileFromSource(kOgreInstancedLitVertexShader, kOgreLitFragmentShader)) return false;
     if (!ogreFurShader_.CompileFromSource(kOgreFurVertexShader, kOgreFurFragmentShader)) return false;
+    if (!ogreGodRayShader_.CompileFromSource(kOgreGodRayVertexShader, kOgreGodRayFragmentShader)) return false;
     if (!ogreSkyShader_.CompileFromSource(kOgreSkyVertexShader, kOgreSkyFragmentShader)) return false;
     if (!ogreBloomShader_.CompileFromSource(kOgreCrtVertexShader, kOgreBloomFragmentShader)) return false;
     if (!ogreCrtShader_.CompileFromSource(kOgreCrtVertexShader, kOgreCrtFragmentShader)) return false;
@@ -1094,22 +1492,66 @@ bool Renderer::Initialize() {
     if (!lineShader_.CompileFromSource(kLineVertexShader, kLineFragmentShader)) return false;
     if (!cursorShader_.CompileFromSource(kCursorVertexShader, kCursorFragmentShader)) return false;
     if (!grassShader_.CompileFromSource(kGrassVertexShader, kGrassFragmentShader)) return false;
+    if (!rainDepthShader_.CompileFromSource(kRainDepthVertexShader, kRainDepthFragmentShader)) return false;
+    if (!rainInstancedDepthShader_.CompileFromSource(kRainInstancedDepthVertexShader, kRainDepthFragmentShader)) return false;
+    if (!rainShader_.CompileFromSource(kRainVertexShader, kRainFragmentShader)) return false;
+
+    // 512x512 Directional Rain Occlusion Depth Map FBO (blocks rain inside houses / under roofs)
+    glGenFramebuffers(1, &rainDepthFbo_);
+    glGenTextures(1, &rainDepthTex_);
+    glBindTexture(GL_TEXTURE_2D, rainDepthTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 512, 512, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+    const float borderWhite[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderWhite);
+    glBindFramebuffer(GL_FRAMEBUFFER, rainDepthFbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, rainDepthTex_, 0);
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
 
     glGenBuffers(1, &instanceVbo_);
     glGenVertexArrays(1, &grassVao_);
     glGenBuffers(1, &grassVbo_);
     glGenBuffers(1, &grassInstVbo_);
     {
-        // Two crossed tapered blades forming one 3D PS2 grass tuft (4 triangles = 12 verts)
-        const glm::vec3 bladeVerts[12] = {
-            {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {0.12f, 0.0f, 1.0f},
-            {-0.5f, 0.0f, 0.0f}, {0.12f, 0.0f, 1.0f}, {-0.12f, 0.0f, 1.0f},
-            {0.0f, -0.5f, 0.0f}, {0.0f, 0.5f, 0.0f}, {0.0f, 0.12f, 1.0f},
-            {0.0f, -0.5f, 0.0f}, {0.0f, 0.12f, 1.0f}, {0.0f, -0.12f, 1.0f},
+        // Five curved splayed grass blades forming one lush organic PS2 grass clump (15 triangles = 45 verts)
+        std::vector<glm::vec3> bladeVerts;
+        bladeVerts.reserve(45);
+        struct BladeSpec {
+            float ox, oy, ang, wScale, hScale, bend;
         };
+        const BladeSpec specs[5] = {
+            { 0.00f,  0.00f, 0.15f, 0.42f, 1.05f, 0.20f},
+            { 0.55f,  0.30f, 1.05f, 0.38f, 0.90f, 0.34f},
+            {-0.52f,  0.35f, 2.25f, 0.36f, 0.85f, 0.32f},
+            {-0.40f, -0.52f, 3.65f, 0.40f, 0.95f, 0.36f},
+            { 0.48f, -0.42f, 5.20f, 0.35f, 0.78f, 0.30f}
+        };
+        for (const auto& sp : specs) {
+            const float ca = std::cos(sp.ang);
+            const float sa = std::sin(sp.ang);
+            const glm::vec2 right(ca * sp.wScale, sa * sp.wScale);
+            const glm::vec2 fwd(-sa, ca);
+            const glm::vec2 baseC(sp.ox, sp.oy);
+            const glm::vec3 bL(baseC - right, 0.0f);
+            const glm::vec3 bR(baseC + right, 0.0f);
+            const glm::vec2 midC = baseC + fwd * (sp.bend * 0.42f);
+            const glm::vec3 mL(midC - right * 0.62f, sp.hScale * 0.54f);
+            const glm::vec3 mR(midC + right * 0.62f, sp.hScale * 0.54f);
+            const glm::vec2 tipC = baseC + fwd * (sp.bend * 1.15f);
+            const glm::vec3 tip(tipC, sp.hScale);
+            bladeVerts.push_back(bL); bladeVerts.push_back(bR); bladeVerts.push_back(mR);
+            bladeVerts.push_back(bL); bladeVerts.push_back(mR); bladeVerts.push_back(mL);
+            bladeVerts.push_back(mL); bladeVerts.push_back(mR); bladeVerts.push_back(tip);
+        }
         glBindVertexArray(grassVao_);
         glBindBuffer(GL_ARRAY_BUFFER, grassVbo_);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(bladeVerts), bladeVerts, GL_STATIC_DRAW);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(bladeVerts.size() * sizeof(glm::vec3)), bladeVerts.data(), GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
         glBindVertexArray(0);
@@ -1149,6 +1591,12 @@ void Renderer::ClearDynamicAssets() {
     delMap(dynamicMeshes_);
     delMap(dynamicCurves_);
     delMap(characterRestMeshes_);
+    for (auto& [id, m] : multiSlotMeshes_) {
+        if (m.vao) glDeleteVertexArrays(1, &m.vao);
+        if (m.vbo) glDeleteBuffers(1, &m.vbo);
+        if (m.ebo) glDeleteBuffers(1, &m.ebo);
+    }
+    multiSlotMeshes_.clear();
 }
 
 void Renderer::ClearBakedLighting() {
@@ -1197,6 +1645,8 @@ void Renderer::DestroyOgreFramebuffer() {
     if (ogreDepthStencilRbo_) { glDeleteRenderbuffers(1, &ogreDepthStencilRbo_); ogreDepthStencilRbo_ = 0; }
     if (ogreBloomFbo_) { glDeleteFramebuffers(1, &ogreBloomFbo_); ogreBloomFbo_ = 0; }
     if (ogreBloomTex_) { glDeleteTextures(1, &ogreBloomTex_); ogreBloomTex_ = 0; }
+    if (ogreHistoryTex_) { glDeleteTextures(1, &ogreHistoryTex_); ogreHistoryTex_ = 0; }
+    hasPrevOgreViewProj_ = false;
     ogreFbWidth_ = 0;
     ogreFbHeight_ = 0;
 }
@@ -1240,6 +1690,16 @@ void Renderer::EnsureOgreFramebuffer(int targetWidth, int targetHeight) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ogreBloomTex_, 0);
+
+    // PS2 Accumulation History Texture for directional motion blur
+    glGenTextures(1, &ogreHistoryTex_);
+    glBindTexture(GL_TEXTURE_2D, ogreHistoryTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, targetWidth, targetHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -1292,10 +1752,23 @@ void Renderer::UploadSceneAssets(const Scene& scene) {
 
     for (const auto& ch : scene.characterAssets) {
         if (ch.bindVertices.empty()) continue;
-        std::vector<SkinnedRenderVertex> restVerts(ch.bindVertices.size());
-        for (size_t i = 0; i < ch.bindVertices.size(); ++i) {
-            restVerts[i] = {ch.bindVertices[i].position, ch.bindVertices[i].normal, ch.bindVertices[i].color};
+        std::vector<SkinnedRenderVertex> restVerts;
+        if (ch.submeshes.empty()) {
+            restVerts.resize(ch.bindVertices.size());
+            for (size_t i = 0; i < ch.bindVertices.size(); ++i) {
+                restVerts[i] = {ch.bindVertices[i].position, ch.bindVertices[i].normal, ch.bindVertices[i].color, ch.bindVertices[i].uv};
+            }
+        } else {
+            for (const auto& sm : ch.submeshes) {
+                if (!sm.visible) continue;
+                const size_t start = sm.vertexStart;
+                const size_t end = std::min(start + sm.vertexCount, ch.bindVertices.size());
+                for (size_t i = start; i < end; ++i) {
+                    restVerts.push_back({ch.bindVertices[i].position, ch.bindVertices[i].normal, ch.bindVertices[i].color, ch.bindVertices[i].uv});
+                }
+            }
         }
+        if (restVerts.empty()) continue;
         MeshBuffer buf;
         buf.vertexCount = static_cast<GLsizei>(restVerts.size());
         glGenVertexArrays(1, &buf.vao);
@@ -1314,6 +1787,8 @@ void Renderer::UploadSceneAssets(const Scene& scene) {
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(3 * sizeof(float)));
         glEnableVertexAttribArray(5);
         glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(6 * sizeof(float)));
+        glEnableVertexAttribArray(7);
+        glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(9 * sizeof(float)));
         glBindVertexArray(0);
         characterRestMeshes_[ch.id] = buf;
     }
@@ -1323,6 +1798,9 @@ void Renderer::Shutdown() {
     ClearDynamicAssets();
     ClearBakedLighting();
     DestroyOgreFramebuffer();
+    if (rainDepthFbo_) { glDeleteFramebuffers(1, &rainDepthFbo_); rainDepthFbo_ = 0; }
+    if (rainDepthTex_) { glDeleteTextures(1, &rainDepthTex_); rainDepthTex_ = 0; }
+    rainOcclusionReady_ = false;
     if (instanceVbo_) { glDeleteBuffers(1, &instanceVbo_); instanceVbo_ = 0; }
     auto delMesh = [](MeshBuffer& m) {
         if (m.vao) { glDeleteVertexArrays(1, &m.vao); m.vao = 0; }
@@ -1341,9 +1819,11 @@ void Renderer::Shutdown() {
     delMesh(unitCylinder_);
     delMesh(unitBarrel_);
     delMesh(unitHemisphere_);
+    delMesh(godRaySlices_);
     delMesh(deformedSoftMesh_);
     delMesh(deformedCharMesh_);
     delMesh(deformedFluidMesh_);
+    delMesh(bogeChunkMesh_);
 
     delVao(grassVao_); delVbo(grassVbo_); delVbo(grassInstVbo_);
     delVao(rainVao_); delVbo(rainVbo_);
@@ -1353,6 +1833,7 @@ void Renderer::Shutdown() {
     delVao(guideVao_); delVbo(guideVbo_);
     delVao(lightGizmoVao_); delVbo(lightGizmoVbo_);
     delVao(wireBoxVao_); delVbo(wireBoxVbo_);
+    delVao(assignOverlayVao_); delVbo(assignOverlayVbo_);
     delVao(cursorRingVao_); delVbo(cursorRingVbo_);
     delVao(cursorCrossVao_); delVbo(cursorCrossVbo_);
 }
@@ -1375,6 +1856,34 @@ void Renderer::CreateUnitMeshes() {
             {-h,-h,-h, 0,-1,0},{ h,-h, h, 0,-1,0},{-h,-h, h, 0,-1,0},
         };
         UploadMeshPN(box, unitBox_.vao, unitBox_.vbo, unitBox_.vertexCount);
+    }
+    // PS2 Multi-Slice Volumetric GodRay Box Proxy (X, Y, Z overlapping slabs inside [-1, +1]^3)
+    {
+        std::vector<VertexPN> slices;
+        auto addX = [&](float x) {
+            PushTriangle(slices, {x,-1,-1},{1,0,0}, {x, 1,-1},{1,0,0}, {x, 1, 1},{1,0,0});
+            PushTriangle(slices, {x,-1,-1},{1,0,0}, {x, 1, 1},{1,0,0}, {x,-1, 1},{1,0,0});
+        };
+        auto addY = [&](float y) {
+            PushTriangle(slices, {-1,y,-1},{0,1,0}, { 1,y,-1},{0,1,0}, { 1,y, 1},{0,1,0});
+            PushTriangle(slices, {-1,y,-1},{0,1,0}, { 1,y, 1},{0,1,0}, {-1,y, 1},{0,1,0});
+        };
+        auto addZ = [&](float z) {
+            PushTriangle(slices, {-1,-1,z},{0,0,1}, { 1,-1,z},{0,0,1}, { 1, 1,z},{0,0,1});
+            PushTriangle(slices, {-1,-1,z},{0,0,1}, { 1, 1,z},{0,0,1}, {-1, 1,z},{0,0,1});
+        };
+        constexpr int kSliceXY = 14;
+        for (int i = 0; i < kSliceXY; ++i) {
+            const float t = -0.90f + 1.80f * (static_cast<float>(i) / static_cast<float>(kSliceXY - 1));
+            addX(t);
+            addY(t);
+        }
+        constexpr int kSliceZ = 10;
+        for (int i = 0; i < kSliceZ; ++i) {
+            const float t = -0.88f + 1.76f * (static_cast<float>(i) / static_cast<float>(kSliceZ - 1));
+            addZ(t);
+        }
+        UploadMeshPN(slices, godRaySlices_.vao, godRaySlices_.vbo, godRaySlices_.vertexCount);
     }
     {
         constexpr int kSlices = 28, kStacks = 16;
@@ -1650,7 +2159,20 @@ void Renderer::DrawSceneObjectGeometry(
 
     switch (obj.shape) {
     case ShapeType::Box:
+    case ShapeType::GodRay: {
+        const glm::vec3 scale = obj.halfExtents + glm::vec3(outlinePaddingMeters);
+        drawMesh(unitBox_, glm::scale(baseTransform, scale));
+        break;
+    }
     case ShapeType::Trigger: {
+        if (obj.meshAssetId != 0) {
+            auto it = dynamicMeshes_.find(obj.meshAssetId);
+            if (it != dynamicMeshes_.end() && it->second.vertexCount > 0) {
+                const float padScale = outlinePaddingMeters > 0.0f ? 1.035f : 1.0f;
+                drawMesh(it->second, glm::scale(baseTransform, glm::vec3(padScale)));
+                break;
+            }
+        }
         const glm::vec3 scale = obj.halfExtents + glm::vec3(outlinePaddingMeters);
         drawMesh(unitBox_, glm::scale(baseTransform, scale));
         break;
@@ -1699,7 +2221,8 @@ void Renderer::DrawSceneObjectGeometry(
         drawMesh(unitSphere_, glm::scale(baseTransform, glm::vec3(r)));
         break;
     }
-    case ShapeType::Character: {
+    case ShapeType::Character:
+    case ShapeType::Npc: {
         const float padScale = outlinePaddingMeters > 0.0f ? 1.03f : 1.0f;
         const glm::mat4 cModel = glm::scale(baseTransform, glm::vec3(padScale));
         if (!obj.skinnedCharacterVertices.empty()) {
@@ -1714,6 +2237,8 @@ void Renderer::DrawSceneObjectGeometry(
                 glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(3 * sizeof(float)));
                 glEnableVertexAttribArray(5);
                 glVertexAttribPointer(5, 3, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(6 * sizeof(float)));
+                glEnableVertexAttribArray(7);
+                glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(SkinnedRenderVertex), reinterpret_cast<void*>(9 * sizeof(float)));
             } else {
                 glBindVertexArray(deformedCharMesh_.vao);
                 glBindBuffer(GL_ARRAY_BUFFER, deformedCharMesh_.vbo);
@@ -1742,6 +2267,341 @@ void Renderer::DrawSceneObjectGeometry(
         break;
     }
 
+    glBindVertexArray(0);
+}
+
+const Renderer::MultiSlotMeshBuffer* Renderer::EnsureMultiSlotMesh(const Scene& scene, const SceneObject& obj) {
+    uint32_t effectiveAssetId = obj.meshAssetId;
+    if (const MeshFrame* mf = obj.FindMeshFrame(obj.evaluatedFrame)) {
+        effectiveAssetId = mf->meshAssetId;
+    }
+
+    auto existing = multiSlotMeshes_.find(obj.id);
+    if (existing != multiSlotMeshes_.end()) {
+        const MultiSlotMeshBuffer& buf = existing->second;
+        if (buf.builtRevision == obj.faceSlotsRevision &&
+            buf.builtMeshAssetId == effectiveAssetId &&
+            buf.builtShape == obj.shape &&
+            glm::all(glm::lessThan(glm::abs(buf.builtHalfExtents - obj.halfExtents), glm::vec3(1e-4f)))) {
+            return &buf;
+        }
+    }
+
+    std::vector<MeshVertex> tris;
+    BuildObjectLocalTriangles(scene, obj, tris);
+    if (tris.size() < 3) {
+        return nullptr;
+    }
+
+    const size_t triCount = tris.size() / 3;
+    std::vector<uint32_t> bucketIndices[9];
+    for (size_t t = 0; t < triCount; ++t) {
+        uint8_t s = (t < obj.faceMaterialSlots.size()) ? obj.faceMaterialSlots[t] : 0;
+        if (s >= 9) s = 0;
+        const uint32_t base = static_cast<uint32_t>(t * 3);
+        bucketIndices[s].push_back(base + 0);
+        bucketIndices[s].push_back(base + 1);
+        bucketIndices[s].push_back(base + 2);
+    }
+
+    MultiSlotMeshBuffer& buf = multiSlotMeshes_[obj.id];
+    if (buf.vao == 0) {
+        glGenVertexArrays(1, &buf.vao);
+        glGenBuffers(1, &buf.vbo);
+        glGenBuffers(1, &buf.ebo);
+    }
+
+    std::vector<uint32_t> packedIndices;
+    packedIndices.reserve(tris.size());
+    buf.ranges.clear();
+    for (uint8_t s = 0; s < 9; ++s) {
+        if (bucketIndices[s].empty()) continue;
+        MultiSlotRange r{};
+        r.slotIdx = s;
+        r.indexOffsetBytes = packedIndices.size() * sizeof(uint32_t);
+        r.indexCount = static_cast<GLsizei>(bucketIndices[s].size());
+        packedIndices.insert(packedIndices.end(), bucketIndices[s].begin(), bucketIndices[s].end());
+        buf.ranges.push_back(r);
+    }
+
+    glBindVertexArray(buf.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, buf.vbo);
+    glBufferData(
+        GL_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(tris.size() * sizeof(MeshVertex)),
+        tris.data(),
+        GL_STATIC_DRAW
+    );
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buf.ebo);
+    glBufferData(
+        GL_ELEMENT_ARRAY_BUFFER,
+        static_cast<GLsizeiptr>(packedIndices.size() * sizeof(uint32_t)),
+        packedIndices.data(),
+        GL_STATIC_DRAW
+    );
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    buf.builtRevision = obj.faceSlotsRevision;
+    buf.builtMeshAssetId = effectiveAssetId;
+    buf.builtShape = obj.shape;
+    buf.builtHalfExtents = obj.halfExtents;
+    return &buf;
+}
+
+void Renderer::DrawMaterialAssignerOverlay(
+    const glm::mat4& viewProj,
+    const Scene& scene,
+    const SceneObject& obj,
+    const TransformGuideOverlay& guide
+) {
+    std::vector<MeshVertex> tris;
+    BuildObjectLocalTriangles(scene, obj, tris);
+    if (tris.size() < 3) return;
+
+    if (assignOverlayVao_ == 0) {
+        glGenVertexArrays(1, &assignOverlayVao_);
+        glGenBuffers(1, &assignOverlayVbo_);
+        glBindVertexArray(assignOverlayVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, assignOverlayVbo_);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+        glBindVertexArray(0);
+    }
+
+    const glm::mat4 model =
+        glm::translate(glm::mat4(1.0f), obj.position) *
+        glm::mat4_cast(obj.rotation) *
+        glm::scale(glm::mat4(1.0f), obj.scale);
+
+    const size_t triCount = tris.size() / 3;
+    std::vector<glm::vec3> selVerts;
+    std::vector<glm::vec3> hoverVerts;
+    std::vector<glm::vec3> slotRimVerts;
+    selVerts.reserve(256);
+
+    for (size_t t = 0; t < triCount; ++t) {
+        const glm::vec3& p0 = tris[t * 3 + 0].position;
+        const glm::vec3& p1 = tris[t * 3 + 1].position;
+        const glm::vec3& p2 = tris[t * 3 + 2].position;
+        const bool isSel = (t < guide.materialAssignSelectedFaces.size() && guide.materialAssignSelectedFaces[t] != 0);
+        const bool isHov = (guide.materialAssignHoverFace >= 0 && static_cast<size_t>(guide.materialAssignHoverFace) == t);
+        if (isSel) {
+            selVerts.push_back(p0);
+            selVerts.push_back(p1);
+            selVerts.push_back(p2);
+        } else if (isHov) {
+            hoverVerts.push_back(p0);
+            hoverVerts.push_back(p1);
+            hoverVerts.push_back(p2);
+        } else if (t < obj.faceMaterialSlots.size() && obj.faceMaterialSlots[t] > 0) {
+            // Subtle slot tint indicator on assigned faces
+            slotRimVerts.push_back(p0);
+            slotRimVerts.push_back(p1);
+            slotRimVerts.push_back(p1);
+            slotRimVerts.push_back(p2);
+            slotRimVerts.push_back(p2);
+            slotRimVerts.push_back(p0);
+        }
+    }
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glDisable(GL_CULL_FACE);
+
+    // 1) Crisp subtle wireframe edges across the isolated object
+    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    glEnable(GL_POLYGON_OFFSET_LINE);
+    glPolygonOffset(-1.2f, -1.2f);
+    lineShader_.Bind();
+    lineShader_.SetMat4("uViewProj", viewProj);
+    lineShader_.SetMat4("uModel", model);
+    lineShader_.SetVec4("uColor", glm::vec4(0.78f, 0.88f, 1.0f, 0.28f));
+    DrawSceneObjectGeometry(lineShader_, viewProj, obj, 0.0f, 0);
+    glDisable(GL_POLYGON_OFFSET_LINE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+
+    // 2) Hover face highlight (before selection so orange selected wins on top)
+    if (!hoverVerts.empty()) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-2.0f, -2.0f);
+        lineShader_.Bind();
+        lineShader_.SetMat4("uViewProj", viewProj);
+        lineShader_.SetMat4("uModel", model);
+        lineShader_.SetVec4("uColor", glm::vec4(0.32f, 0.88f, 1.0f, 0.30f));
+        glBindVertexArray(assignOverlayVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, assignOverlayVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(hoverVerts.size() * sizeof(glm::vec3)), hoverVerts.data(), GL_DYNAMIC_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(hoverVerts.size()));
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    // 3) Selected faces highlight (Blender orange)
+    if (!selVerts.empty()) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(-2.4f, -2.4f);
+        lineShader_.Bind();
+        lineShader_.SetMat4("uViewProj", viewProj);
+        lineShader_.SetMat4("uModel", model);
+        lineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.56f, 0.14f, 0.44f));
+        glBindVertexArray(assignOverlayVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, assignOverlayVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(selVerts.size() * sizeof(glm::vec3)), selVerts.data(), GL_DYNAMIC_DRAW);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(selVerts.size()));
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    // 4) Non-zero slot wireframe accent so assigned multi-material boundaries are visible in Q mode
+    if (!slotRimVerts.empty()) {
+        lineShader_.Bind();
+        lineShader_.SetMat4("uViewProj", viewProj);
+        lineShader_.SetMat4("uModel", model);
+        lineShader_.SetVec4("uColor", glm::vec4(0.42f, 0.96f, 0.58f, 0.52f));
+        glBindVertexArray(assignOverlayVao_);
+        glBindBuffer(GL_ARRAY_BUFFER, assignOverlayVbo_);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(slotRimVerts.size() * sizeof(glm::vec3)), slotRimVerts.data(), GL_DYNAMIC_DRAW);
+        glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(slotRimVerts.size()));
+    }
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDepthMask(GL_TRUE);
+}
+
+void Renderer::DrawBogeChunks(
+    const Shader& shader,
+    const glm::mat4& viewProj,
+    const SceneObject& obj,
+    const glm::vec3& exteriorColor,
+    const FrustumPlanes* cullingFrustum,
+    float cullingMarginMeters
+) {
+    if (obj.boge.renderChunks.empty()) return;
+
+    std::vector<MeshVertex> solidExtVerts;
+    std::vector<MeshVertex> solidIntVerts;
+    struct FadingChunkBatch {
+        float opacity = 1.0f;
+        std::vector<MeshVertex> extVerts;
+        std::vector<MeshVertex> intVerts;
+    };
+    std::vector<FadingChunkBatch> fadingBatches;
+
+    for (const auto& rc : obj.boge.renderChunks) {
+        if (rc.vertices.size() < 3 || rc.opacity <= 0.005f) continue;
+        if (cullingFrustum) {
+            const glm::vec3 cw = glm::vec3(rc.worldTransform * glm::vec4(rc.centroid, 1.0f));
+            if (!IsSphereInFrustum(*cullingFrustum, cw, std::max(rc.boundRadius, 1.25f) + cullingMarginMeters)) {
+                continue;
+            }
+        }
+        const glm::mat3 nMat = glm::transpose(glm::inverse(glm::mat3(rc.worldTransform)));
+        const size_t triCount = rc.vertices.size() / 3;
+        const bool isFading = (rc.opacity < 0.995f);
+        if (isFading) {
+            fadingBatches.emplace_back();
+            fadingBatches.back().opacity = rc.opacity;
+        }
+        auto& extDst = isFading ? fadingBatches.back().extVerts : solidExtVerts;
+        auto& intDst = isFading ? fadingBatches.back().intVerts : solidIntVerts;
+
+        for (size_t t = 0; t < triCount; ++t) {
+            const bool isInt = (t < rc.isInteriorTri.size() && rc.isInteriorTri[t] != 0);
+            auto& dst = isInt ? intDst : extDst;
+            for (int k = 0; k < 3; ++k) {
+                const MeshVertex& sv = rc.vertices[t * 3 + k];
+                MeshVertex wv;
+                wv.position = glm::vec3(rc.worldTransform * glm::vec4(sv.position, 1.0f));
+                wv.normal = glm::normalize(nMat * sv.normal);
+                if (!std::isfinite(wv.normal.x)) wv.normal = glm::vec3(0.0f, 0.0f, 1.0f);
+                dst.push_back(wv);
+            }
+        }
+    }
+
+    if (solidExtVerts.empty() && solidIntVerts.empty() && fadingBatches.empty()) return;
+
+    if (bogeChunkMesh_.vao == 0) {
+        glGenVertexArrays(1, &bogeChunkMesh_.vao);
+        glGenBuffers(1, &bogeChunkMesh_.vbo);
+        glBindVertexArray(bogeChunkMesh_.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, bogeChunkMesh_.vbo);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(0));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+    } else {
+        glBindVertexArray(bogeChunkMesh_.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, bogeChunkMesh_.vbo);
+    }
+
+    shader.SetMat4("uViewProj", viewProj);
+    shader.SetMat4("uModel", glm::mat4(1.0f));
+
+    if (!solidExtVerts.empty() || !solidIntVerts.empty()) {
+        shader.SetFloat("uAlpha", 1.0f);
+        shader.SetInt("uAlphaMode", 0);
+        if (!solidExtVerts.empty()) {
+            shader.SetVec3("uBaseColor", exteriorColor);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(solidExtVerts.size() * sizeof(MeshVertex)), solidExtVerts.data(), GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(solidExtVerts.size()));
+        }
+        if (!solidIntVerts.empty()) {
+            shader.SetVec3("uBaseColor", obj.boge.interiorColor);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(solidIntVerts.size() * sizeof(MeshVertex)), solidIntVerts.data(), GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(solidIntVerts.size()));
+        }
+    }
+
+    if (!fadingBatches.empty()) {
+        // Depth-prepass + GL_LEQUAL alpha blend ensures overlapping interior fracture faces fade organically without bleed-through
+        for (const auto& fb : fadingBatches) {
+            shader.SetFloat("uAlpha", fb.opacity);
+            shader.SetInt("uAlphaMode", 2);
+
+            glDisable(GL_BLEND);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glDepthMask(GL_TRUE);
+            glDepthFunc(GL_LESS);
+            if (!fb.extVerts.empty()) {
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(fb.extVerts.size() * sizeof(MeshVertex)), fb.extVerts.data(), GL_DYNAMIC_DRAW);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fb.extVerts.size()));
+            }
+            if (!fb.intVerts.empty()) {
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(fb.intVerts.size() * sizeof(MeshVertex)), fb.intVerts.data(), GL_DYNAMIC_DRAW);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fb.intVerts.size()));
+            }
+
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glDepthMask(GL_FALSE);
+            glDepthFunc(GL_LEQUAL);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            if (!fb.extVerts.empty()) {
+                shader.SetVec3("uBaseColor", exteriorColor);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(fb.extVerts.size() * sizeof(MeshVertex)), fb.extVerts.data(), GL_DYNAMIC_DRAW);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fb.extVerts.size()));
+            }
+            if (!fb.intVerts.empty()) {
+                shader.SetVec3("uBaseColor", obj.boge.interiorColor);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(fb.intVerts.size() * sizeof(MeshVertex)), fb.intVerts.data(), GL_DYNAMIC_DRAW);
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fb.intVerts.size()));
+            }
+        }
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        shader.SetFloat("uAlpha", 1.0f);
+        shader.SetInt("uAlphaMode", 0);
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBindVertexArray(0);
 }
 
@@ -1781,6 +2641,22 @@ bool Renderer::IsSphereInFrustum(const FrustumPlanes& frustum, const glm::vec3& 
 
 void Renderer::ComputeObjectWorldBounds(const Scene& scene, const SceneObject& obj, glm::vec3& outCenter, float& outRadius) {
     const glm::vec3 absScale = glm::abs(obj.scale);
+    if (obj.boge.enabled && obj.boge.runtimeFractured && !obj.boge.renderChunks.empty()) {
+        glm::vec3 bMin(1e9f), bMax(-1e9f);
+        for (const auto& rc : obj.boge.renderChunks) {
+            for (const auto& v : rc.vertices) {
+                const glm::vec3 wp = glm::vec3(rc.worldTransform * glm::vec4(v.position, 1.0f));
+                bMin = glm::min(bMin, wp);
+                bMax = glm::max(bMax, wp);
+            }
+        }
+        if (bMin.x <= bMax.x) {
+            outCenter = (bMin + bMax) * 0.5f;
+            outRadius = std::max(glm::length((bMax - bMin) * 0.5f), 0.5f);
+            return;
+        }
+    }
+
     switch (obj.shape) {
     case ShapeType::Box:
     case ShapeType::Trigger:
@@ -1825,8 +2701,13 @@ void Renderer::ComputeObjectWorldBounds(const Scene& scene, const SceneObject& o
         break;
     }
     case ShapeType::Character:
+    case ShapeType::Npc:
         outCenter = obj.position + glm::vec3(0.0f, 0.0f, 1.0f);
         outRadius = 2.0f;
+        return;
+    case ShapeType::GodRay:
+        outCenter = obj.position;
+        outRadius = glm::length(obj.halfExtents * glm::max(absScale, glm::vec3(0.05f)));
         return;
     default:
         break;
@@ -1991,8 +2872,20 @@ void Renderer::DrawTriggerVolume(const glm::mat4& viewProj, const SceneObject& o
     DrawSceneObjectGeometry(outlineShader_, viewProj, obj, 0.0f, 0);
     glDepthMask(GL_TRUE);
 
-    // Crisp wireframe box outline
+    // Crisp wireframe outline (copies proxy mesh geometry when meshAssetId != 0, else box)
     glLineWidth(selected ? 2.8f : 1.8f);
+    if (obj.meshAssetId != 0) {
+        auto it = dynamicMeshes_.find(obj.meshAssetId);
+        if (it != dynamicMeshes_.end() && it->second.vertexCount > 0) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+            lineShader_.Bind();
+            lineShader_.SetVec4("uColor", glm::vec4(wireRgb, 0.95f));
+            DrawSceneObjectGeometry(lineShader_, viewProj, obj, 0.0f, 0);
+            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+            glLineWidth(1.0f);
+            return;
+        }
+    }
     lineShader_.Bind();
     lineShader_.SetMat4("uViewProj", viewProj);
     lineShader_.SetMat4("uModel", model);
@@ -2001,6 +2894,92 @@ void Renderer::DrawTriggerVolume(const glm::mat4& viewProj, const SceneObject& o
     glDrawArrays(GL_LINES, 0, 24);
     glBindVertexArray(0);
     glLineWidth(1.0f);
+}
+
+void Renderer::DrawGodRayGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected) {
+    const glm::mat4 model =
+        glm::translate(glm::mat4(1.0f), obj.position) *
+        glm::mat4_cast(obj.rotation) *
+        glm::scale(glm::mat4(1.0f), obj.scale * obj.halfExtents);
+    const glm::vec3 col = selected ? glm::vec3(1.0f, 0.72f, 0.22f) : glm::min(obj.godRay.color * 0.95f + glm::vec3(0.12f), glm::vec3(1.0f));
+    glLineWidth(selected ? 2.6f : 1.5f);
+    lineShader_.Bind();
+    lineShader_.SetMat4("uViewProj", viewProj);
+    lineShader_.SetMat4("uModel", model);
+    lineShader_.SetVec4("uColor", glm::vec4(col, selected ? 0.95f : 0.68f));
+    glBindVertexArray(wireBoxVao_);
+    glDrawArrays(GL_LINES, 0, 24);
+    glBindVertexArray(0);
+    glLineWidth(1.0f);
+}
+
+void Renderer::DrawGodRayVolume(
+    const glm::mat4& viewProj,
+    const glm::vec3& camPos,
+    bool ogreMode,
+    const Scene& scene,
+    const SceneObject& obj,
+    float elapsedSeconds
+) {
+    if (godRaySlices_.vertexCount <= 0 || obj.godRay.intensity <= 0.005f) return;
+
+    const glm::vec3 worldHalf = glm::max(obj.halfExtents * glm::abs(obj.scale), glm::vec3(0.15f));
+    const glm::mat4 model =
+        glm::translate(glm::mat4(1.0f), obj.position) *
+        glm::mat4_cast(glm::normalize(obj.rotation)) *
+        glm::scale(glm::mat4(1.0f), worldHalf);
+    const glm::mat4 invModel = glm::inverse(model);
+    const glm::vec3 camLocal = glm::vec3(invModel * glm::vec4(camPos, 1.0f));
+
+    // Determine primary sun/directional ray vector in world space
+    const float pitchR = glm::radians(std::clamp(obj.godRay.beamPitchDeg, 5.0f, 89.0f));
+    const float yawR = glm::radians(obj.godRay.beamYawDeg);
+    glm::vec3 lightOriginDirWorld(
+        std::cos(pitchR) * std::cos(yawR),
+        std::cos(pitchR) * std::sin(yawR),
+        std::sin(pitchR)
+    );
+    if (obj.godRay.alignToSunLight) {
+        const SceneObject* bestSun = nullptr;
+        const SceneObject* bestAnyLight = nullptr;
+        for (const auto& l : scene.objects) {
+            if (l.shape != ShapeType::Light || l.light.intensity <= 0.01f) continue;
+            if (l.light.type == LightType::Sun) {
+                bestSun = &l;
+                break;
+            }
+            if (!bestAnyLight) bestAnyLight = &l;
+        }
+        if (bestSun) {
+            const glm::vec3 dirToSun = glm::normalize(bestSun->rotation * glm::vec3(0.0f, 0.0f, 1.0f));
+            if (glm::length(dirToSun) > 0.1f) lightOriginDirWorld = dirToSun;
+        } else if (bestAnyLight) {
+            const glm::vec3 delta = bestAnyLight->position - obj.position;
+            if (glm::length(delta) > 0.25f) lightOriginDirWorld = glm::normalize(delta);
+        }
+    }
+    glm::vec3 lightDirLocal = glm::normalize(glm::vec3(glm::mat3(glm::inverse(glm::mat4_cast(glm::normalize(obj.rotation)))) * lightOriginDirWorld));
+    if (!std::isfinite(lightDirLocal.x) || glm::length(lightDirLocal) < 0.05f) {
+        lightDirLocal = glm::normalize(glm::vec3(0.35f, 0.25f, 0.90f));
+    }
+
+    ogreGodRayShader_.Bind();
+    ogreGodRayShader_.SetMat4("uViewProj", viewProj);
+    ogreGodRayShader_.SetMat4("uModel", model);
+    ogreGodRayShader_.SetVec3("uCameraLocalPos", camLocal);
+    ogreGodRayShader_.SetVec3("uHalfExtents", worldHalf);
+    ogreGodRayShader_.SetVec3("uLightDirLocal", lightDirLocal);
+    ogreGodRayShader_.SetVec3("uGodRayColor", obj.godRay.color);
+    ogreGodRayShader_.SetFloat("uIntensity", obj.godRay.intensity);
+    ogreGodRayShader_.SetFloat("uBeamDensity", obj.godRay.beamDensity);
+    ogreGodRayShader_.SetFloat("uEdgeSoftness", obj.godRay.edgeSoftness);
+    ogreGodRayShader_.SetFloat("uDustSpeed", obj.godRay.dustSpeed);
+    ogreGodRayShader_.SetFloat("uTime", elapsedSeconds);
+    ogreGodRayShader_.SetInt("uOgreMode", ogreMode ? 1 : 0);
+
+    glBindVertexArray(godRaySlices_.vao);
+    glDrawArrays(GL_TRIANGLES, 0, godRaySlices_.vertexCount);
+    glBindVertexArray(0);
 }
 
 void Renderer::DrawAudioGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected) {
@@ -2119,19 +3098,74 @@ void Renderer::DrawPaintBrushRing(const glm::mat4& viewProj, const TransformGuid
     glLineWidth(1.0f);
 }
 
+void Renderer::RenderRainOcclusionMap(const glm::vec3& camPos, const Scene& scene) {
+    if (!scene.rain.enabled || rainDepthFbo_ == 0 || rainDepthTex_ == 0) {
+        rainOcclusionReady_ = false;
+        return;
+    }
+
+    const Ps2RainSettings& rs = scene.rain;
+    const glm::vec3 vel(rs.windXY.x, rs.windXY.y, -std::max(rs.fallSpeed, 4.0f));
+    const glm::vec3 rainDir = vel / std::max(glm::length(vel), 1e-4f);
+    const glm::vec3 skyEye = camPos - rainDir * 44.0f;
+    const glm::vec3 upRef = (std::abs(rainDir.y) < 0.9f)
+        ? glm::vec3(0.0f, 1.0f, 0.0f)
+        : glm::vec3(1.0f, 0.0f, 0.0f);
+
+    const glm::mat4 rainView = glm::lookAt(skyEye, camPos, upRef);
+    const glm::mat4 rainProj = glm::ortho(-64.0f, 64.0f, -64.0f, 64.0f, 0.5f, 132.0f);
+    rainViewProj_ = rainProj * rainView;
+    invRainViewProj_ = glm::inverse(rainViewProj_);
+
+    glBindFramebuffer(GL_FRAMEBUFFER, rainDepthFbo_);
+    glViewport(0, 0, 512, 512);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+
+    for (const auto& obj : scene.objects) {
+        if (obj.shape == ShapeType::Curve || obj.shape == ShapeType::Empty ||
+            obj.shape == ShapeType::Trigger || obj.shape == ShapeType::Light ||
+            obj.shape == ShapeType::Audio || obj.shape == ShapeType::Fluid ||
+            obj.pegoType == PegoPhysicsType::WaterVolume) {
+            continue;
+        }
+        if (!obj.instanceFrames.empty()) {
+            if (const InstanceFrame* iframe = obj.FindInstanceFrame(obj.evaluatedFrame)) {
+                rainInstancedDepthShader_.Bind();
+                DrawInstancedMesh(rainInstancedDepthShader_, rainViewProj_, scene, obj, *iframe, 1.0f, nullptr, 0.0f);
+            }
+        } else {
+            rainDepthShader_.Bind();
+            rainDepthShader_.SetFloat("uLocalScale", 1.0f);
+            if (obj.boge.enabled && obj.boge.runtimeFractured) {
+                if (!obj.boge.renderChunks.empty()) {
+                    DrawBogeChunks(rainDepthShader_, rainViewProj_, obj, obj.color, nullptr, 0.0f);
+                }
+            } else {
+                DrawSceneObjectGeometry(rainDepthShader_, rainViewProj_, obj, 0.0f, 0);
+            }
+        }
+    }
+
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    rainOcclusionReady_ = true;
+}
+
 void Renderer::DrawPs2Rain(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, float elapsedSeconds) {
     if (!scene.rain.enabled || rainVao_ == 0 || rainVbo_ == 0) return;
 
     const Ps2RainSettings& rs = scene.rain;
-    const int dropCount = std::clamp(static_cast<int>(std::lround(140.0f + rs.intensity * 760.0f)), 40, 900);
-    constexpr float kBoxXY = 18.0f;
-    constexpr float kBoxZ = 14.0f;
+    const int baseDrops = std::clamp(static_cast<int>(std::lround(180.0f + rs.intensity * 1120.0f)), 60, 1300);
     const glm::vec3 vel(rs.windXY.x, rs.windXY.y, -std::max(rs.fallSpeed, 4.0f));
     const float velLen = std::max(glm::length(vel), 1.0f);
-    const glm::vec3 streakDir = (vel / velLen) * std::clamp(rs.streakLengthMeters, 0.15f, 2.5f);
-
-    std::vector<glm::vec3> lines;
-    lines.reserve(static_cast<size_t>(dropCount) * 2 + 240);
+    const glm::vec3 velDir = vel / velLen;
+    const float baseStreak = std::clamp(rs.streakLengthMeters, 0.15f, 2.5f);
 
     auto wrapCoord = [](float val, float center, float span) {
         const float half = span * 0.5f;
@@ -2140,59 +3174,112 @@ void Renderer::DrawPs2Rain(const glm::mat4& viewProj, const glm::vec3& camPos, c
         return (center - half) + rel;
     };
 
-    for (int i = 0; i < dropCount; ++i) {
-        const float fi = static_cast<float>(i);
-        const float h1 = std::fmod(std::sin(fi * 12.9898f + 1.23f) * 43758.5453f, 1.0f);
-        const float h2 = std::fmod(std::sin(fi * 78.233f + 4.56f) * 29758.1234f, 1.0f);
-        const float h3 = std::fmod(std::sin(fi * 37.719f + 7.89f) * 19283.7465f, 1.0f);
-        const glm::vec3 baseP(
-            (h1 < 0.0f ? h1 + 1.0f : h1) * kBoxXY,
-            (h2 < 0.0f ? h2 + 1.0f : h2) * kBoxXY,
-            (h3 < 0.0f ? h3 + 1.0f : h3) * kBoxZ
-        );
-        const glm::vec3 moved = baseP + vel * elapsedSeconds;
-        const glm::vec3 p(
-            wrapCoord(moved.x, camPos.x, kBoxXY),
-            wrapCoord(moved.y, camPos.y, kBoxXY),
-            wrapCoord(moved.z, camPos.z, kBoxZ)
-        );
-        lines.push_back(p);
-        lines.push_back(p - streakDir);
-    }
+    struct RainLayerSpec {
+        float boxXY;
+        float boxZ;
+        int count;
+        float streakScale;
+        float alphaMul;
+        float lineW;
+        int seedOffset;
+        bool drawSplashes;
+        float splashSpan;
+    };
 
-    // PS2 ground splash diamond ticks around ground plane near camera view
-    if (rs.splashIntensity > 0.05f) {
-        const int splashCount = std::clamp(static_cast<int>(rs.splashIntensity * rs.intensity * 64.0f), 0, 64);
-        const float baseZ = std::max(0.02f, camPos.z - 5.5f);
-        const float splashFloorZ = (camPos.z > 0.5f && camPos.z < 12.0f) ? 0.03f : baseZ;
-        for (int s = 0; s < splashCount; ++s) {
-            const float phase = std::fmod(elapsedSeconds * 3.8f + static_cast<float>(s) * 0.37f, 1.0f);
-            const float hx = std::fmod(std::abs(std::sin(static_cast<float>(s) * 45.12f + std::floor(elapsedSeconds * 3.8f) * 7.1f) * 4375.5f), 1.0f) - 0.5f;
-            const float hy = std::fmod(std::abs(std::cos(static_cast<float>(s) * 91.34f + std::floor(elapsedSeconds * 3.8f) * 3.7f) * 2911.3f), 1.0f) - 0.5f;
-            const float rx = camPos.x + hx * 14.0f;
-            const float ry = camPos.y + hy * 14.0f;
-            const float rad = (0.06f + phase * 0.22f) * rs.splashIntensity;
-            lines.emplace_back(rx - rad, ry, splashFloorZ);
-            lines.emplace_back(rx, ry + rad, splashFloorZ);
-            lines.emplace_back(rx, ry + rad, splashFloorZ);
-            lines.emplace_back(rx + rad, ry, splashFloorZ);
-            lines.emplace_back(rx + rad, ry, splashFloorZ);
-            lines.emplace_back(rx, ry - rad, splashFloorZ);
-            lines.emplace_back(rx, ry - rad, splashFloorZ);
-            lines.emplace_back(rx - rad, ry, splashFloorZ);
+    const int nearN = (baseDrops * 36) / 100;
+    const int midN = (baseDrops * 36) / 100;
+    const int farN = std::max(baseDrops - nearN - midN, 16);
+    const RainLayerSpec layers[3] = {
+        {18.0f,  14.0f, nearN, 1.00f, 1.00f, 1.20f,    0, true,  16.0f},
+        {52.0f,  26.0f, midN,  1.35f, 0.62f, 1.00f, 1700, true,  38.0f},
+        {124.0f, 44.0f, farN,  1.85f, 0.34f, 1.00f, 3900, false,  0.0f}
+    };
+
+    const float baseAlpha = std::clamp(rs.alpha * (0.4f + 0.6f * rs.intensity), 0.08f, 0.92f);
+    const float baseZ = std::max(0.02f, camPos.z - 5.5f);
+    const float splashFloorZ = (camPos.z > 0.5f && camPos.z < 12.0f) ? 0.03f : baseZ;
+
+    glDepthMask(GL_FALSE);
+    rainShader_.Bind();
+    rainShader_.SetMat4("uViewProj", viewProj);
+    rainShader_.SetMat4("uRainViewProj", rainViewProj_);
+    rainShader_.SetMat4("uInvRainViewProj", invRainViewProj_);
+    rainShader_.SetInt("uHasRainOcclusion", (rainOcclusionReady_ && rainDepthTex_ != 0) ? 1 : 0);
+    if (rainOcclusionReady_ && rainDepthTex_ != 0) {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, rainDepthTex_);
+        rainShader_.SetInt("uRainDepthTex", 0);
+    }
+    glBindVertexArray(rainVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, rainVbo_);
+
+    std::vector<glm::vec3> lines;
+    std::vector<glm::vec3> splashLines;
+    for (int li = 0; li < 3; ++li) {
+        const RainLayerSpec& L = layers[li];
+        const glm::vec3 streakVec = velDir * (baseStreak * L.streakScale);
+        lines.clear();
+        splashLines.clear();
+        lines.reserve(static_cast<size_t>(L.count) * 2);
+
+        for (int i = 0; i < L.count; ++i) {
+            const float fi = static_cast<float>(i + L.seedOffset);
+            const float h1 = std::fmod(std::sin(fi * 12.9898f + 1.23f) * 43758.5453f, 1.0f);
+            const float h2 = std::fmod(std::sin(fi * 78.233f + 4.56f) * 29758.1234f, 1.0f);
+            const float h3 = std::fmod(std::sin(fi * 37.719f + 7.89f) * 19283.7465f, 1.0f);
+            const glm::vec3 baseP(
+                (h1 < 0.0f ? h1 + 1.0f : h1) * L.boxXY,
+                (h2 < 0.0f ? h2 + 1.0f : h2) * L.boxXY,
+                (h3 < 0.0f ? h3 + 1.0f : h3) * L.boxZ
+            );
+            const glm::vec3 moved = baseP + vel * elapsedSeconds;
+            const glm::vec3 p(
+                wrapCoord(moved.x, camPos.x, L.boxXY),
+                wrapCoord(moved.y, camPos.y, L.boxXY),
+                wrapCoord(moved.z, camPos.z, L.boxZ)
+            );
+            lines.push_back(p);
+            lines.push_back(p - streakVec);
+        }
+
+        if (L.drawSplashes && rs.splashIntensity > 0.05f) {
+            const int splashCount = std::clamp(static_cast<int>(rs.splashIntensity * rs.intensity * (li == 0 ? 48.0f : 36.0f)), 0, 56);
+            splashLines.reserve(static_cast<size_t>(splashCount) * 8);
+            for (int s = 0; s < splashCount; ++s) {
+                const float sf = static_cast<float>(s + L.seedOffset);
+                const float phase = std::fmod(elapsedSeconds * 3.8f + sf * 0.37f, 1.0f);
+                const float hx = std::fmod(std::abs(std::sin(sf * 45.12f + std::floor(elapsedSeconds * 3.8f) * 7.1f) * 4375.5f), 1.0f) - 0.5f;
+                const float hy = std::fmod(std::abs(std::cos(sf * 91.34f + std::floor(elapsedSeconds * 3.8f) * 3.7f) * 2911.3f), 1.0f) - 0.5f;
+                const float rx = camPos.x + hx * L.splashSpan;
+                const float ry = camPos.y + hy * L.splashSpan;
+                const float rad = (0.06f + phase * (li == 0 ? 0.22f : 0.32f)) * rs.splashIntensity;
+                splashLines.emplace_back(rx - rad, ry, splashFloorZ);
+                splashLines.emplace_back(rx, ry + rad, splashFloorZ);
+                splashLines.emplace_back(rx, ry + rad, splashFloorZ);
+                splashLines.emplace_back(rx + rad, ry, splashFloorZ);
+                splashLines.emplace_back(rx + rad, ry, splashFloorZ);
+                splashLines.emplace_back(rx, ry - rad, splashFloorZ);
+                splashLines.emplace_back(rx, ry - rad, splashFloorZ);
+                splashLines.emplace_back(rx - rad, ry, splashFloorZ);
+            }
+        }
+
+        glLineWidth(L.lineW);
+        rainShader_.SetVec4("uColor", glm::vec4(rs.color, std::clamp(baseAlpha * L.alphaMul, 0.05f, 0.92f)));
+        if (!lines.empty()) {
+            rainShader_.SetInt("uPlaceOnRoof", 0);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lines.size() * sizeof(glm::vec3)), lines.data(), GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size()));
+        }
+        if (!splashLines.empty()) {
+            rainShader_.SetInt("uPlaceOnRoof", 1);
+            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(splashLines.size() * sizeof(glm::vec3)), splashLines.data(), GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(splashLines.size()));
         }
     }
 
-    glDepthMask(GL_FALSE);
-    glLineWidth(1.2f);
-    lineShader_.Bind();
-    lineShader_.SetMat4("uViewProj", viewProj);
-    lineShader_.SetMat4("uModel", glm::mat4(1.0f));
-    lineShader_.SetVec4("uColor", glm::vec4(rs.color, std::clamp(rs.alpha * (0.4f + 0.6f * rs.intensity), 0.08f, 0.92f)));
-    glBindVertexArray(rainVao_);
-    glBindBuffer(GL_ARRAY_BUFFER, rainVbo_);
-    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lines.size() * sizeof(glm::vec3)), lines.data(), GL_DYNAMIC_DRAW);
-    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size()));
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
     glLineWidth(1.0f);
     glDepthMask(GL_TRUE);
@@ -2251,7 +3338,7 @@ void Renderer::DrawGrassForObject(
     glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(PackedTuftGpu), reinterpret_cast<void*>(sizeof(glm::vec3)));
     glVertexAttribDivisor(2, 1);
 
-    glDrawArraysInstanced(GL_TRIANGLES, 0, 12, static_cast<GLsizei>(gpuBuf.size()));
+    glDrawArraysInstanced(GL_TRIANGLES, 0, 45, static_cast<GLsizei>(gpuBuf.size()));
 
     glVertexAttribDivisor(1, 0);
     glVertexAttribDivisor(2, 0);
@@ -2328,6 +3415,11 @@ void Renderer::DrawFegoFluidObject(
         sh.SetVec3("uCameraPos", camPos);
         sh.SetVec3("uBaseColor", obj.fluid.shallowColor);
         sh.SetInt("uUseVertColor", 1);
+        sh.SetInt("uWireframe", 0);
+        if (!ogreMode) {
+            sh.SetFloat("uAlpha", 1.0f);
+            sh.SetInt("uHasColorTex", 0);
+        }
         UploadLightsToShader(sh, scene);
         if (ogreMode) {
             sh.SetVec2("uGsResolution", glm::vec2(640.0f, 448.0f));
@@ -2448,16 +3540,30 @@ void Renderer::RenderWorldContents(
     const SceneObject* selectedObj = nullptr;
 
     // Helper to bind OGRE surface parameters & textures
+    const auto& og = scene.ogreSettings;
     auto bindOgreSurface = [&](const Shader& sh, const SceneObject& obj, const EvaluatedOgreSurface& surf, GLuint bakedVbo) {
         sh.SetVec3("uCameraPos", camPos);
         sh.SetVec2("uGsResolution", gsRes);
+        sh.SetFloat("uVertexSnapJitter", og.vertexSnapJitter);
+        sh.SetFloat("uFogStartMeters", og.fogStartMeters);
         sh.SetFloat("uTime", elapsedSeconds);
         sh.SetVec2("uUvOffset", obj.uvOffset);
         sh.SetVec2("uUvScale", obj.uvScale);
         sh.SetFloat("uUvRotRad", obj.uvRotationRad);
+        sh.SetInt("uUseMeshUv", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
         const bool rainEnvActive = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
         sh.SetFloat("uRainFog", rainEnvActive ? scene.rain.fogInfluence : 0.0f);
         sh.SetFloat("uRainWetness", rainEnvActive ? scene.rain.wetnessGloss : 0.0f);
+
+        sh.SetFloat("uTexLodBias", og.textureMipLodBias);
+        sh.SetFloat("uShadowContrast", og.shadowContrast);
+        sh.SetFloat("uExposure", og.exposure);
+        sh.SetFloat("uFogDensity", og.fogDensity);
+        sh.SetVec3("uFogColor", og.fogColor);
+        sh.SetVec3("uColorGradeTint", og.colorGradeTint);
+        sh.SetFloat("uGsDitherStrength", og.gsDitherStrength);
+        sh.SetInt("uGs16BitQuantize", og.gs16BitQuantize ? 1 : 0);
+
         UploadLightsToShader(sh, scene);
 
         if (!surf.hasCustomSurface) {
@@ -2472,6 +3578,10 @@ void Renderer::RenderWorldContents(
             sh.SetFloat("uMetallic", 0.0f);
             sh.SetFloat("uGsSpecular", 0.22f);
             sh.SetFloat("uNormalStrength", 1.0f);
+            sh.SetFloat("uClearCoat", og.globalClearCoat);
+            sh.SetFloat("uRimBoost", og.rimLightIntensity);
+            sh.SetFloat("uWrapDiffuse", og.globalWrapDiffuse);
+            sh.SetFloat("uMicroGrit", og.surfaceMicroGrit);
             sh.SetFloat("uParamA", 0.0f);
             sh.SetFloat("uParamB", 0.0f);
             sh.SetFloat("uParamC", 0.0f);
@@ -2491,6 +3601,10 @@ void Renderer::RenderWorldContents(
             sh.SetFloat("uMetallic", surf.metallic);
             sh.SetFloat("uGsSpecular", surf.gsSpecular);
             sh.SetFloat("uNormalStrength", surf.normalStrength);
+            sh.SetFloat("uClearCoat", std::clamp(surf.clearCoat + og.globalClearCoat * 0.65f, 0.0f, 1.5f));
+            sh.SetFloat("uRimBoost", std::clamp(surf.rimBoost + og.rimLightIntensity * 0.75f, 0.0f, 2.0f));
+            sh.SetFloat("uWrapDiffuse", std::clamp(surf.wrapDiffuse + og.globalWrapDiffuse * 0.70f, 0.0f, 1.0f));
+            sh.SetFloat("uMicroGrit", std::clamp(surf.detailGrit * 0.5f + og.surfaceMicroGrit * 0.85f, 0.0f, 1.5f));
             sh.SetFloat("uParamA", surf.paramA);
             sh.SetFloat("uParamB", surf.paramB);
             sh.SetFloat("uParamC", surf.paramC);
@@ -2522,15 +3636,63 @@ void Renderer::RenderWorldContents(
     };
 
     std::vector<const SceneObject*> transparentQueue;
+    std::vector<const SceneObject*> godRayQueue;
 
     const bool paintIsolated = (guide.isolatedGrassPaintObjId != 0);
+    const bool matAssignIsolated = (!playMode && guide.materialAssignObjId != 0);
+    const bool isolatedAny = paintIsolated || matAssignIsolated;
+    const SceneObject* matAssignObj = nullptr;
+    const bool wireframe = guide.wireframeMode && !playMode;
+    auto wireColorFor = [&](const SceneObject& obj, bool selected) -> glm::vec3 {
+        if (selected) return glm::vec3(1.0f, 0.58f, 0.14f); // Blender orange selection wireframe
+        if (obj.pegoType == PegoPhysicsType::WaterVolume) return glm::vec3(0.28f, 0.78f, 1.0f);
+        if (obj.boge.enabled) return glm::vec3(0.92f, 0.72f, 0.44f);
+        if (obj.shape == ShapeType::Character) return glm::vec3(0.55f, 0.88f, 1.0f);
+        if (obj.shape == ShapeType::Npc) return glm::vec3(0.55f, 0.96f, 0.68f);
+        if (obj.shape == ShapeType::GodRay) return glm::vec3(1.0f, 0.86f, 0.36f);
+        return glm::vec3(0.76f, 0.80f, 0.86f);
+    };
+
+    auto bindNormalBaseSurface = [&](const Shader& sh, const SceneObject& obj, const EvaluatedOgreSurface& nSurf, bool selectedObjFlag) {
+        sh.SetVec3("uCameraPos", camPos);
+        sh.SetFloat("uAlpha", 1.0f);
+        sh.SetInt("uUseVertColor", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
+        sh.SetInt("uUseMeshUv", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
+        UploadLightsToShader(sh, scene);
+        const GLuint colorGl = (nSurf.hasCustomSurface && nSurf.colorTexId != 0) ? textures.GetGlTexture(nSurf.colorTexId) : 0;
+        if (colorGl != 0) {
+            sh.SetVec3("uBaseColor", nSurf.color);
+            sh.SetInt("uHasColorTex", 1);
+            sh.SetVec2("uUvOffset", obj.uvOffset);
+            sh.SetVec2("uUvScale", obj.uvScale);
+            sh.SetFloat("uUvRotRad", obj.uvRotationRad);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, colorGl);
+            sh.SetInt("uColorTex", 0);
+        } else {
+            const glm::vec3 baseCol = nSurf.hasCustomSurface ? nSurf.color : obj.color;
+            const glm::vec3 color = selectedObjFlag ? glm::min(baseCol + glm::vec3(0.07f), glm::vec3(1.0f)) : baseCol;
+            sh.SetVec3("uBaseColor", color);
+            sh.SetInt("uHasColorTex", 0);
+        }
+    };
+
+    if (wireframe) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+    }
 
     // 1. Opaque scene objects & Light bulbs
     for (const auto& obj : scene.objects) {
-        const bool isSelected = (obj.id != 0 && obj.id == selectedObjectId);
+        const bool isSelected = (!matAssignIsolated && obj.id != 0 && obj.id == selectedObjectId);
         if (isSelected) selectedObj = &obj;
+        if (matAssignIsolated && obj.id == guide.materialAssignObjId) matAssignObj = &obj;
 
         if (paintIsolated && obj.id != guide.isolatedGrassPaintObjId) {
+            continue;
+        }
+        if (matAssignIsolated && obj.id != guide.materialAssignObjId) {
             continue;
         }
 
@@ -2540,14 +3702,22 @@ void Renderer::RenderWorldContents(
         }
 
         if (obj.shape == ShapeType::Fluid) {
-            if (!paintIsolated && obj.fluid.role == FegoFluidRole::Container) {
+            if (!isolatedAny && obj.fluid.role == FegoFluidRole::Container) {
                 transparentQueue.push_back(&obj);
             }
             continue;
         }
 
+        if (obj.shape == ShapeType::GodRay) {
+            if (!isolatedAny) {
+                godRayQueue.push_back(&obj);
+            }
+            continue;
+        }
+
         if (cullActive && obj.instanceFrames.empty() && obj.shape != ShapeType::Character &&
-            obj.shape != ShapeType::Light && obj.shape != ShapeType::Audio) {
+            obj.shape != ShapeType::Npc && obj.shape != ShapeType::Light && obj.shape != ShapeType::Audio &&
+            !(obj.boge.enabled && obj.boge.runtimeFractured)) {
             glm::vec3 bCenter(0.0f);
             float bRadius = 1.0f;
             ComputeObjectWorldBounds(scene, obj, bCenter, bRadius);
@@ -2582,8 +3752,8 @@ void Renderer::RenderWorldContents(
             continue;
         }
 
-        const EvaluatedOgreSurface surf = ogreMode ? materials.EvaluateSurface(obj.materialId) : EvaluatedOgreSurface{};
-        if (ogreMode && surf.hasCustomSurface && surf.alphaMode == GsAlphaMode::AlphaBlend) {
+        const EvaluatedOgreSurface surf = materials.EvaluateSurface(obj.materialId);
+        if (!matAssignIsolated && ogreMode && surf.hasCustomSurface && surf.alphaMode == GsAlphaMode::AlphaBlend) {
             transparentQueue.push_back(&obj);
             continue;
         }
@@ -2595,9 +3765,66 @@ void Renderer::RenderWorldContents(
             glStencilMask(0xFF);
         }
 
-        if (ogreMode && surf.hasCustomSurface && surf.surfaceType == OgreNodeType::Fur && obj.instanceFrames.empty()) {
+        const bool useMultiSlot = obj.HasMultipleMaterialSlots() &&
+            obj.instanceFrames.empty() &&
+            obj.softBodyDeformedVertices.empty() &&
+            !(obj.boge.enabled && obj.boge.runtimeFractured) &&
+            obj.shape != ShapeType::Character &&
+            obj.shape != ShapeType::Npc;
+
+        if (useMultiSlot) {
+            const MultiSlotMeshBuffer* msMesh = EnsureMultiSlotMesh(scene, obj);
+            if (msMesh != nullptr && !msMesh->ranges.empty()) {
+                const Shader& sh = ogreMode ? ogreLitShader_ : litShader_;
+                sh.Bind();
+                sh.SetInt("uWireframe", wireframe ? 1 : 0);
+                sh.SetVec3("uWireframeColor", wireColorFor(obj, isSelected));
+                sh.SetMat4("uViewProj", viewProj);
+                const glm::mat4 model =
+                    glm::translate(glm::mat4(1.0f), obj.position) *
+                    glm::mat4_cast(obj.rotation) *
+                    glm::scale(glm::mat4(1.0f), obj.scale);
+                sh.SetMat4("uModel", model);
+                GLuint bakedVbo = 0;
+                if (ogreMode) {
+                    auto bit = bakedBuffers_.find(obj.id);
+                    if (bit != bakedBuffers_.end()) bakedVbo = bit->second.vbo;
+                }
+                glBindVertexArray(msMesh->vao);
+                for (const MultiSlotRange& range : msMesh->ranges) {
+                    const uint32_t slotMatId = obj.GetSlotMaterialId(range.slotIdx);
+                    const EvaluatedOgreSurface slotSurf = materials.EvaluateSurface(slotMatId);
+                    if (ogreMode) {
+                        sh.SetInt("uUseVertColor", 0);
+                        bindOgreSurface(sh, obj, slotSurf, bakedVbo);
+                    } else {
+                        bindNormalBaseSurface(sh, obj, slotSurf, isSelected);
+                    }
+                    const bool bindBake = (ogreMode && slotSurf.useLightBaker && bakedVbo != 0);
+                    if (bindBake) {
+                        glBindBuffer(GL_ARRAY_BUFFER, bakedVbo);
+                        glEnableVertexAttribArray(6);
+                        glVertexAttribPointer(6, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), nullptr);
+                        glBindBuffer(GL_ARRAY_BUFFER, 0);
+                    }
+                    glDrawElements(
+                        GL_TRIANGLES,
+                        range.indexCount,
+                        GL_UNSIGNED_INT,
+                        reinterpret_cast<const void*>(range.indexOffsetBytes)
+                    );
+                    if (bindBake) {
+                        glDisableVertexAttribArray(6);
+                    }
+                }
+                glBindVertexArray(0);
+                ++lastDrawnCount_;
+            }
+        } else if (ogreMode && surf.hasCustomSurface && surf.surfaceType == OgreNodeType::Fur && obj.instanceFrames.empty()) {
             // Shadow of the Colossus Multi-Pass Fur Shells
             ogreFurShader_.Bind();
+            ogreFurShader_.SetInt("uWireframe", wireframe ? 1 : 0);
+            ogreFurShader_.SetVec3("uWireframeColor", wireColorFor(obj, isSelected));
             ogreFurShader_.SetVec2("uGsResolution", gsRes);
             ogreFurShader_.SetVec3("uRootColor", surf.color);
             ogreFurShader_.SetVec3("uTipColor", surf.secondaryColor);
@@ -2608,7 +3835,7 @@ void Renderer::RenderWorldContents(
             ogreFurShader_.SetVec2("uUvScale", obj.uvScale);
             ogreFurShader_.SetFloat("uUvRotRad", obj.uvRotationRad);
 
-            const int shells = std::clamp(surf.furShellCount, 4, 16);
+            const int shells = wireframe ? 1 : std::clamp(surf.furShellCount, 4, 16);
             for (int s = 0; s < shells; ++s) {
                 const float layer = static_cast<float>(s) / static_cast<float>(std::max(shells - 1, 1));
                 ogreFurShader_.SetFloat("uShellLayer", layer);
@@ -2619,12 +3846,17 @@ void Renderer::RenderWorldContents(
             if (const InstanceFrame* iframe = obj.FindInstanceFrame(obj.evaluatedFrame)) {
                 const Shader& sh = ogreMode ? ogreInstancedLitShader_ : instancedLitShader_;
                 sh.Bind();
+                sh.SetInt("uWireframe", wireframe ? 1 : 0);
+                sh.SetVec3("uWireframeColor", wireColorFor(obj, isSelected));
                 if (ogreMode) {
                     bindOgreSurface(sh, obj, surf, 0);
                 } else {
                     const glm::vec3 color = isSelected ? glm::min(obj.color + glm::vec3(0.07f), glm::vec3(1.0f)) : obj.color;
                     sh.SetVec3("uCameraPos", camPos);
                     sh.SetVec3("uBaseColor", color);
+                    sh.SetFloat("uAlpha", 1.0f);
+                    sh.SetInt("uUseVertColor", 0);
+                    sh.SetInt("uHasColorTex", 0);
                     UploadLightsToShader(sh, scene);
                 }
                 DrawInstancedMesh(sh, viewProj, scene, obj, *iframe, 1.0f, cullActive ? &viewFrustum : nullptr, cullMargin);
@@ -2632,23 +3864,32 @@ void Renderer::RenderWorldContents(
         } else {
             const Shader& sh = ogreMode ? ogreLitShader_ : litShader_;
             sh.Bind();
+            sh.SetInt("uWireframe", wireframe ? 1 : 0);
+            sh.SetVec3("uWireframeColor", wireColorFor(obj, isSelected));
             GLuint bakedVbo = 0;
             if (ogreMode && surf.useLightBaker) {
                 auto bit = bakedBuffers_.find(obj.id);
                 if (bit != bakedBuffers_.end()) bakedVbo = bit->second.vbo;
             }
             if (ogreMode) {
-                sh.SetInt("uUseVertColor", (obj.shape == ShapeType::Character) ? 1 : 0);
+                sh.SetInt("uUseVertColor", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
                 bindOgreSurface(sh, obj, surf, bakedVbo);
             } else {
-                const glm::vec3 color = isSelected ? glm::min(obj.color + glm::vec3(0.07f), glm::vec3(1.0f)) : obj.color;
-                sh.SetVec3("uCameraPos", camPos);
-                sh.SetVec3("uBaseColor", color);
-                sh.SetInt("uUseVertColor", (obj.shape == ShapeType::Character) ? 1 : 0);
-                UploadLightsToShader(sh, scene);
+                bindNormalBaseSurface(sh, obj, surf, isSelected);
             }
-            DrawSceneObjectGeometry(sh, viewProj, obj, 0.0f, bakedVbo);
-            ++lastDrawnCount_;
+            if (obj.boge.enabled && obj.boge.runtimeFractured) {
+                if (!obj.boge.renderChunks.empty()) {
+                    const glm::vec3 extColor = ogreMode
+                        ? (surf.hasCustomSurface ? surf.color : obj.color)
+                        : (isSelected ? glm::min(obj.color + glm::vec3(0.07f), glm::vec3(1.0f)) : obj.color);
+                    if (!ogreMode) sh.SetInt("uHasColorTex", 0);
+                    DrawBogeChunks(sh, viewProj, obj, extColor, cullActive ? &viewFrustum : nullptr, cullMargin);
+                    ++lastDrawnCount_;
+                }
+            } else {
+                DrawSceneObjectGeometry(sh, viewProj, obj, 0.0f, bakedVbo);
+                ++lastDrawnCount_;
+            }
         }
 
         if (isSelected) {
@@ -2663,16 +3904,21 @@ void Renderer::RenderWorldContents(
                 scene,
                 obj,
                 elapsedSeconds,
-                (cullActive && !paintIsolated) ? &viewFrustum : nullptr
+                (cullActive && !isolatedAny) ? &viewFrustum : nullptr
             );
         }
+    }
+
+    if (wireframe) {
+        glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        glDepthMask(GL_TRUE);
     }
 
     // 2. Translucent Grid, Curves, Light Gizmos, Transform Guides, FEGO Fluids, Rain & Paint Brush
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    if (!playMode && !paintIsolated) {
+    if (!playMode && !isolatedAny) {
         DrawZAxis(viewProj);
         for (const auto& obj : scene.objects) {
             const bool isSel = (obj.id != 0 && obj.id == selectedObjectId);
@@ -2684,16 +3930,21 @@ void Renderer::RenderWorldContents(
                 DrawTriggerVolume(viewProj, obj, isSel);
             } else if (obj.shape == ShapeType::Audio) {
                 DrawAudioGizmo(viewProj, obj, isSel);
+            } else if (obj.shape == ShapeType::GodRay) {
+                DrawGodRayGizmo(viewProj, obj, isSel);
             } else if (obj.shape == ShapeType::Fluid && obj.fluid.role != FegoFluidRole::Container) {
                 DrawFegoFluidObject(viewProj, camPos, ogreMode, scene, obj, isSel, playMode);
             }
         }
         DrawGrid(viewProj, camPos);
-    } else if (!playMode && paintIsolated) {
+    } else if (!playMode && isolatedAny) {
         DrawGrid(viewProj, camPos);
     }
 
-    if (!transparentQueue.empty() && !paintIsolated) {
+    if (!transparentQueue.empty() && !isolatedAny) {
+        if (wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        }
         glDepthMask(GL_FALSE);
         for (const SceneObject* tObj : transparentQueue) {
             const bool isSelected = (tObj->id != 0 && tObj->id == selectedObjectId);
@@ -2701,7 +3952,7 @@ void Renderer::RenderWorldContents(
                 DrawFegoFluidObject(viewProj, camPos, ogreMode, scene, *tObj, isSelected, playMode);
                 continue;
             }
-            if (isSelected) {
+            if (isSelected && !wireframe) {
                 glEnable(GL_STENCIL_TEST);
                 glStencilFunc(GL_ALWAYS, 1, 0xFF);
                 glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
@@ -2722,9 +3973,11 @@ void Renderer::RenderWorldContents(
                 surf.paramC = 0.65f;
             }
             ogreLitShader_.Bind();
-            ogreLitShader_.SetInt("uUseVertColor", (tObj->shape == ShapeType::Character) ? 1 : 0);
+            ogreLitShader_.SetInt("uWireframe", wireframe ? 1 : 0);
+            ogreLitShader_.SetVec3("uWireframeColor", wireColorFor(*tObj, isSelected));
+            ogreLitShader_.SetInt("uUseVertColor", (tObj->shape == ShapeType::Character || tObj->shape == ShapeType::Npc) ? 1 : 0);
             bindOgreSurface(ogreLitShader_, *tObj, surf, 0);
-            const bool isWater = (tObj->pegoType == PegoPhysicsType::WaterVolume);
+            const bool isWater = (tObj->pegoType == PegoPhysicsType::WaterVolume) && !wireframe;
             if (isWater) {
                 glEnable(GL_CULL_FACE);
                 glCullFace(GL_BACK);
@@ -2733,12 +3986,27 @@ void Renderer::RenderWorldContents(
             if (isWater) {
                 glDisable(GL_CULL_FACE);
             }
-            if (isSelected) glDisable(GL_STENCIL_TEST);
+            if (isSelected && !wireframe) glDisable(GL_STENCIL_TEST);
         }
+        glDepthMask(GL_TRUE);
+        if (wireframe) {
+            glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+        }
+    }
+
+    if (!godRayQueue.empty() && !isolatedAny) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_CULL_FACE);
+        for (const SceneObject* grObj : godRayQueue) {
+            DrawGodRayVolume(viewProj, camPos, ogreMode, scene, *grObj, elapsedSeconds);
+        }
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_TRUE);
     }
 
-    if (!paintIsolated && scene.rain.enabled) {
+    if (!isolatedAny && scene.rain.enabled) {
         DrawPs2Rain(viewProj, camPos, scene, elapsedSeconds);
     }
 
@@ -2746,34 +4014,51 @@ void Renderer::RenderWorldContents(
         DrawPaintBrushRing(viewProj, guide);
     }
 
-    if (!playMode && !paintIsolated) {
+    if (matAssignIsolated && matAssignObj != nullptr) {
+        DrawMaterialAssignerOverlay(viewProj, scene, *matAssignObj, guide);
+    }
+
+    if (!playMode && !isolatedAny) {
         DrawTransformGuide(viewProj, guide);
     }
 
-    // 3. Orange selection silhouette outline
-    if (!playMode && !paintIsolated && selectedObj != nullptr &&
+    // 3. Subtle depth-tested selection silhouette outline (skipped in wireframe since selection is highlighted in orange lines)
+    if (!playMode && !isolatedAny && !wireframe && selectedObj != nullptr &&
         selectedObj->shape != ShapeType::Curve && selectedObj->shape != ShapeType::Empty &&
-        selectedObj->shape != ShapeType::Fluid) {
+        selectedObj->shape != ShapeType::Fluid && selectedObj->shape != ShapeType::Trigger &&
+        selectedObj->shape != ShapeType::GodRay) {
         glEnable(GL_STENCIL_TEST);
         glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
         glStencilMask(0x00);
-        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+        const glm::vec2 vpSize(static_cast<float>(targetWidth), static_cast<float>(targetHeight));
         if (!selectedObj->instanceFrames.empty()) {
             if (const InstanceFrame* iframe = selectedObj->FindInstanceFrame(selectedObj->evaluatedFrame)) {
                 instancedOutlineShader_.Bind();
-                instancedOutlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.60f, 0.18f, 1.0f));
-                DrawInstancedMesh(instancedOutlineShader_, viewProj, scene, *selectedObj, *iframe, 1.045f, nullptr, 0.0f);
+                instancedOutlineShader_.SetVec2("uViewportSize", vpSize);
+                instancedOutlineShader_.SetFloat("uOutlinePixels", 1.85f);
+                instancedOutlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.64f, 0.20f, 0.62f));
+                DrawInstancedMesh(instancedOutlineShader_, viewProj, scene, *selectedObj, *iframe, 1.0f, nullptr, 0.0f);
+                instancedOutlineShader_.SetFloat("uOutlinePixels", 0.0f);
             }
         } else {
             outlineShader_.Bind();
-            outlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.60f, 0.18f, 1.0f));
-            DrawSceneObjectGeometry(outlineShader_, viewProj, *selectedObj, 0.035f, 0);
+            outlineShader_.SetVec2("uViewportSize", vpSize);
+            outlineShader_.SetFloat("uOutlinePixels", 1.85f);
+            outlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.64f, 0.20f, 0.62f));
+            DrawSceneObjectGeometry(outlineShader_, viewProj, *selectedObj, 0.0f, 0);
+            outlineShader_.SetFloat("uOutlinePixels", 0.0f);
         }
 
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LESS);
         glStencilMask(0xFF);
         glDisable(GL_STENCIL_TEST);
-        glEnable(GL_DEPTH_TEST);
     }
 
     // 4. 3D Cursor at world origin (0, 0, 0)
@@ -2807,6 +4092,8 @@ void Renderer::RenderScene(
         return;
     }
 
+    RenderRainOcclusionMap(camera.Position(), scene);
+
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, fullFramebufferWidth, fullFramebufferHeight);
     glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
@@ -2818,21 +4105,44 @@ void Renderer::RenderScene(
         return;
     }
 
+    const auto& og = scene.ogreSettings;
     constexpr int kPs2VerticalLines = 448;
     const float aspect = static_cast<float>(viewport.width) / static_cast<float>(viewport.height);
-    const int gsW = std::clamp(static_cast<int>(std::round(kPs2VerticalLines * aspect)), 256, 1024);
+    float widthScale = 1.0f;
+    switch (og.gsResolution) {
+    case OgreGsResolutionMode::Ntsc512x448i:      widthScale = 0.80f; break;
+    case OgreGsResolutionMode::Ntsc640x448i:      widthScale = 1.00f; break;
+    case OgreGsResolutionMode::Progressive640x448p: widthScale = 1.00f; break;
+    case OgreGsResolutionMode::Wide800x448:       widthScale = 1.25f; break;
+    }
+    const int gsW = std::clamp(static_cast<int>(std::round(kPs2VerticalLines * aspect * widthScale)), 256, 1280);
     const int gsH = kPs2VerticalLines;
 
     EnsureOgreFramebuffer(gsW, gsH);
+
+    // Camera screen-space velocity for PS2 accumulation motion blur
+    const glm::mat4 curViewProj = camera.ProjectionMatrix(aspect) * camera.ViewMatrix();
+    glm::vec2 motionVec(0.0f);
+    if (hasPrevOgreViewProj_) {
+        const glm::vec3 refWorld = camera.Target();
+        const glm::vec4 curClip = curViewProj * glm::vec4(refWorld, 1.0f);
+        const glm::vec4 prevClip = prevOgreViewProj_ * glm::vec4(refWorld, 1.0f);
+        if (std::abs(curClip.w) > 1e-4f && std::abs(prevClip.w) > 1e-4f) {
+            const glm::vec2 curNdc(curClip.x / curClip.w, curClip.y / curClip.w);
+            const glm::vec2 prevNdc(prevClip.x / prevClip.w, prevClip.y / prevClip.w);
+            motionVec = (curNdc - prevNdc) * 0.5f;
+        }
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, ogreFbo_);
     glViewport(0, 0, gsW, gsH);
     RenderWorldContents(camera, gsW, gsH, scene, materials, textures, selectedObjectId, true, elapsedSeconds, guide, playMode);
 
     // Quarter-res PS2 Bloom extract & blur pass
+    const float effBloom = std::max(ogreBloomIntensity, og.bloomIntensity);
     const int bw = std::max(gsW / 4, 64);
     const int bh = std::max(gsH / 4, 64);
-    if (ogreBloomIntensity > 0.005f) {
+    if (effBloom > 0.005f) {
         glBindFramebuffer(GL_FRAMEBUFFER, ogreBloomFbo_);
         glViewport(0, 0, bw, bh);
         glDisable(GL_DEPTH_TEST);
@@ -2842,6 +4152,8 @@ void Renderer::RenderScene(
         glBindTexture(GL_TEXTURE_2D, ogreColorTex_);
         ogreBloomShader_.SetInt("uGsTexture", 0);
         ogreBloomShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
+        ogreBloomShader_.SetFloat("uBloomThreshold", og.bloomThreshold);
+        ogreBloomShader_.SetFloat("uBloomTintWarmth", og.bloomTintWarmth);
         glBindVertexArray(gridVao_);
         glDrawArrays(GL_TRIANGLES, 0, 6);
         glBindVertexArray(0);
@@ -2859,19 +4171,42 @@ void Renderer::RenderScene(
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, ogreBloomTex_);
     ogreCrtShader_.SetInt("uBloomTexture", 1);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, ogreHistoryTex_);
+    ogreCrtShader_.SetInt("uHistoryTexture", 2);
     ogreCrtShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
     ogreCrtShader_.SetVec2("uOutputResolution", glm::vec2(static_cast<float>(viewport.width), static_cast<float>(viewport.height)));
     ogreCrtShader_.SetFloat("uTime", elapsedSeconds);
-    ogreCrtShader_.SetFloat("uBloomIntensity", ogreBloomIntensity);
-    ogreCrtShader_.SetFloat("uBlurIntensity", ogreBlurIntensity);
+    ogreCrtShader_.SetFloat("uBloomIntensity", effBloom);
+    ogreCrtShader_.SetFloat("uBlurIntensity", std::max(ogreBlurIntensity, og.defocusBlur));
+    ogreCrtShader_.SetFloat("uMotionBlur", og.motionBlurAmount);
+    ogreCrtShader_.SetVec2("uMotionVec", motionVec);
+    ogreCrtShader_.SetInt("uHasHistory", (hasPrevOgreViewProj_ && ogreHistoryTex_ != 0) ? 1 : 0);
+    ogreCrtShader_.SetFloat("uInterlaceScanlines", og.interlaceScanlines);
+    ogreCrtShader_.SetFloat("uCrtCurvature", og.crtCurvature);
+    ogreCrtShader_.SetFloat("uRcaChroma", og.rcaCompositeChroma);
 
     glBindVertexArray(gridVao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);
     glBindVertexArray(0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, 0);
+
+    // Capture current GS color buffer into history texture for next frame's accumulation motion blur
+    if (ogreHistoryTex_ != 0 && ogreFbo_ != 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, ogreFbo_);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, ogreHistoryTex_);
+        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, gsW, gsH);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
+    prevOgreViewProj_ = curViewProj;
+    hasPrevOgreViewProj_ = true;
 }
 
 void Renderer::DrawGrid(const glm::mat4& viewProj, const glm::vec3& cameraPos) {

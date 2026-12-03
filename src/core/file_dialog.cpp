@@ -171,11 +171,11 @@ bool OpenImageFilesDialog(GLFWwindow* window, std::vector<std::string>& outFileP
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = window ? glfwGetWin32Window(window) : nullptr;
-    ofn.lpstrFilter = L"Imagenes (*.png;*.jpg;*.jpeg;*.tga;*.bmp)\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0Todos los archivos (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Imagenes y Videos (*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.mp4;*.mov;*.avi;*.wmv;*.mkv;*.webm;*.gif)\0*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.mp4;*.mov;*.avi;*.wmv;*.mkv;*.webm;*.gif\0Todos los archivos (*.*)\0*.*\0";
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = fileBuffer.data();
     ofn.nMaxFile = static_cast<DWORD>(fileBuffer.size());
-    ofn.lpstrTitle = L"OGRE - Importar Texturas (Ctrl+T)";
+    ofn.lpstrTitle = L"OGRE - Importar Texturas o Videos (Ctrl+T)";
     ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
 
     if (!GetOpenFileNameW(&ofn)) {
@@ -201,6 +201,16 @@ bool OpenImageFilesDialog(GLFWwindow* window, std::vector<std::string>& outFileP
     (void)window;
     return false;
 #endif
+}
+
+bool OpenVideoFileDialog(GLFWwindow* window, std::string& outFilePath) {
+    return RunOpenDialog(
+        window,
+        L"Videos (*.mp4;*.mov;*.avi;*.wmv;*.mkv;*.webm;*.gif)\0*.mp4;*.mov;*.avi;*.wmv;*.mkv;*.webm;*.gif\0Todos los archivos (*.*)\0*.*\0",
+        L"OGRE - Cargar Video en Material Base",
+        nullptr,
+        outFilePath
+    );
 }
 
 bool OpenEnvironmentImageDialog(GLFWwindow* window, std::string& outFilePath) {
@@ -235,19 +245,24 @@ bool OpenAudioFileDialog(GLFWwindow* window, std::string& outFilePath) {
     );
 }
 
-bool OpenCharacterFbxDialog(GLFWwindow* window, std::string& outFilePath) {
+bool OpenCharacterFbxDialog(GLFWwindow* window, std::string& outFilePath, const std::string& initialDir) {
+    const std::wstring customDir = initialDir.empty() ? std::wstring() : Utf8ToWide(initialDir);
+    const std::wstring fallbackDir = L"C:\\OGE\\character_and_animations";
+    const wchar_t* chosenDir = (!customDir.empty() && std::filesystem::exists(customDir))
+        ? customDir.c_str()
+        : fallbackDir.c_str();
     return RunOpenDialog(
         window,
         L"Personaje FBX (*.fbx)\0*.fbx\0Todos los archivos (*.*)\0*.*\0",
         L"OGE - Importar Personaje Riggeado (.fbx)",
-        L"C:\\OGE\\character_and_animations",
+        chosenDir,
         outFilePath
     );
 }
 
 #ifdef _WIN32
 namespace {
-bool ShowFolderPickerOnStaThread(HWND owner, const std::string& title, std::string& outFolderPath) {
+bool ShowFolderPickerOnStaThread(HWND owner, const std::string& title, const std::string& initialDir, std::string& outFolderPath) {
     outFolderPath.clear();
     IFileOpenDialog* dlg = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg));
@@ -260,9 +275,13 @@ bool ShowFolderPickerOnStaThread(HWND owner, const std::string& title, std::stri
         dlg->SetTitle(wTitle.c_str());
 
         std::error_code ec;
-        if (std::filesystem::exists("C:\\OGE\\character_and_animations", ec)) {
+        const std::wstring customDir = initialDir.empty() ? std::wstring() : Utf8ToWide(initialDir);
+        const std::filesystem::path initPath = (!customDir.empty() && std::filesystem::exists(customDir, ec))
+            ? std::filesystem::path(customDir)
+            : std::filesystem::path(L"C:\\OGE\\character_and_animations");
+        if (std::filesystem::exists(initPath, ec)) {
             IShellItem* initItem = nullptr;
-            if (SUCCEEDED(SHCreateItemFromParsingName(L"C:\\OGE\\character_and_animations", nullptr, IID_PPV_ARGS(&initItem))) && initItem) {
+            if (SUCCEEDED(SHCreateItemFromParsingName(initPath.c_str(), nullptr, IID_PPV_ARGS(&initItem))) && initItem) {
                 dlg->SetDefaultFolder(initItem);
                 initItem->Release();
             }
@@ -305,14 +324,14 @@ void ShutdownMainThreadStaCom(bool didInit) {
 #endif
 }
 
-bool OpenFolderDialog(GLFWwindow* window, const std::string& title, std::string& outFolderPath) {
+bool OpenFolderDialog(GLFWwindow* window, const std::string& title, std::string& outFolderPath, const std::string& initialDir) {
     outFolderPath.clear();
 #ifdef _WIN32
     const HRESULT coHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const HWND owner = window ? glfwGetWin32Window(window) : nullptr;
 
     if (coHr == S_OK || coHr == S_FALSE) {
-        ShowFolderPickerOnStaThread(owner, title, outFolderPath);
+        ShowFolderPickerOnStaThread(owner, title, initialDir, outFolderPath);
         CoUninitialize();
         return !outFolderPath.empty();
     }
@@ -324,7 +343,7 @@ bool OpenFolderDialog(GLFWwindow* window, const std::string& title, std::string&
     if (owner) EnableWindow(owner, FALSE);
     std::thread staThread([&]() {
         const HRESULT thrCo = OleInitialize(nullptr);
-        ShowFolderPickerOnStaThread(nullptr, title, threadOut);
+        ShowFolderPickerOnStaThread(nullptr, title, initialDir, threadOut);
         if (thrCo == S_OK || thrCo == S_FALSE) {
             OleUninitialize();
         }

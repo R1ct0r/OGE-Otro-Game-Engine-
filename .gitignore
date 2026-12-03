@@ -11,3 +11,13 @@ CMakeUserPresets.json
 *.vcxproj*
 .DS_Store
 Thumbs.db
+
+# Large feedback videos (GitHub rejects files > 100 MB)
+feedback_for_fixes/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Blender auto-backups
+*.blend1

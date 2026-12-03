@@ -11,7 +11,7 @@ namespace oge {
 namespace {
 
 constexpr float kTwoPi = 6.28318530718f;
-constexpr int kMaxTuftsPerMesh = 5500;
+constexpr int kMaxTuftsPerMesh = 24000;
 
 float Hash01(uint32_t seed) {
     seed ^= seed >> 16;
@@ -262,14 +262,14 @@ void MeasureMeshForGrass(const Scene& scene, SceneObject& meshObj) {
     g.measuredDimensionsMeters = dims;
     g.measuredSurfaceAreaSqM = safeArea;
 
-    // Performance-safe PS2 target: ~4200 tufts max by default, scale height gently with mesh size
-    g.suggestedHeightMeters = std::clamp(0.32f + std::sqrt(effArea) * 0.014f, 0.30f, 0.75f);
-    g.suggestedDensityPerSqM = std::clamp(3800.0f / effArea, 3.0f, 26.0f);
+    // Performance-safe lush PS2 target: ~16000 multi-blade clumps max by default (75,000+ blades in 1 instanced draw)
+    g.suggestedHeightMeters = std::clamp(0.32f + std::sqrt(effArea) * 0.012f, 0.28f, 0.70f);
+    g.suggestedDensityPerSqM = std::clamp(16000.0f / effArea, 18.0f, 80.0f);
 
     if (!g.enabled) {
         g.heightMeters = g.suggestedHeightMeters;
         g.densityPerSqM = g.suggestedDensityPerSqM;
-        g.bladeWidthMeters = std::clamp(g.heightMeters * 0.22f, 0.05f, 0.16f);
+        g.bladeWidthMeters = std::clamp(g.heightMeters * 0.34f, 0.09f, 0.24f);
         g.brushRadiusMeters = std::clamp(std::max(dims.x, dims.y) * 0.08f, 0.6f, 4.0f);
     }
 

@@ -1,6 +1,7 @@
 #include "scene/demo_scene.hpp"
 
 #include "character/fbx_importer.hpp"
+#include "physics/boge_world.hpp"
 #include "physics/physics_world.hpp"
 #include <cmath>
 #include <filesystem>
@@ -380,6 +381,205 @@ Scene CreateCharacterAlsDemoScene(const std::string& fbxFolder) {
             scene.thirdPersonCamera.distanceMeters = 4.2f;
             scene.thirdPersonCamera.heightOffsetMeters = 1.50f;
             scene.thirdPersonCamera.shoulderOffsetMeters = 0.38f;
+            scene.thirdPersonCamera.yaw = 1.5708f;
+            scene.thirdPersonCamera.pitch = 0.25f;
+        }
+    }
+
+    return scene;
+}
+
+Scene CreateBogeDestructionDemoScene(const std::string& fbxFolder) {
+    Scene scene;
+    scene.name = "Demo Destruccion BOGE + PEGO";
+    scene.cameraTarget = glm::vec3(0.0f, -1.0f, 1.5f);
+    scene.cameraDistance = 9.5f;
+    scene.cameraYaw = 1.5708f;
+    scene.cameraPitch = 0.34f;
+
+    uint32_t nextId = 1;
+    auto addBox = [&](const std::string& name, const glm::vec3& pos, const glm::vec3& hx,
+                      const glm::vec3& color, MotionType motion, const glm::quat& rot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) -> SceneObject& {
+        SceneObject o;
+        o.id = nextId++;
+        o.materialId = o.id;
+        o.name = name;
+        o.shape = ShapeType::Box;
+        o.motion = motion;
+        o.physicsEnabled = true;
+        o.halfExtents = hx;
+        o.initialPosition = pos;
+        o.localPosition = pos;
+        o.position = pos;
+        o.initialRotation = glm::normalize(rot);
+        o.localRotation = o.initialRotation;
+        o.rotation = o.initialRotation;
+        o.color = color;
+        o.initialColor = color;
+        o.InferPegoTypeFromLegacy();
+        scene.objects.push_back(o);
+        return scene.objects.back();
+    };
+
+    // 1. Suelo metrico de arena (36x36m) + Sol Principal
+    addBox("Suelo Arena Destruccion", {0.0f, 0.0f, -0.25f}, {18.0f, 18.0f, 0.25f}, {0.22f, 0.25f, 0.28f}, MotionType::Static);
+    {
+        SceneObject sun;
+        sun.id = nextId++;
+        sun.materialId = sun.id;
+        sun.name = "Sol Principal";
+        sun.shape = ShapeType::Light;
+        sun.motion = MotionType::Static;
+        sun.physicsEnabled = false;
+        sun.light.type = LightType::Sun;
+        sun.light.intensity = 2.8f;
+        sun.light.color = glm::vec3(1.0f, 0.96f, 0.90f);
+        sun.initialPosition = glm::vec3(8.0f, 8.0f, 14.0f);
+        sun.localPosition = sun.initialPosition;
+        sun.position = sun.initialPosition;
+        sun.initialRotation = glm::angleAxis(glm::radians(-45.0f), glm::normalize(glm::vec3(1.0f, 0.5f, 0.0f)));
+        sun.localRotation = sun.initialRotation;
+        sun.rotation = sun.initialRotation;
+        scene.objects.push_back(sun);
+    }
+
+    // 2. ZONA PERSONAJE: Objetos destructibles por acciones del personaje (Click Izq/Der, F, R, Espacio)
+    {
+        SceneObject& wallLeft = addBox("Muro Rompible (Click Izq / F)", {-2.6f, -3.0f, 1.0f}, {0.85f, 0.28f, 1.0f}, {0.72f, 0.36f, 0.26f}, MotionType::Static);
+        const uint32_t wallLeftId = wallLeft.id;
+        ConvertObjectHierarchyToBogeDestructible(scene, wallLeftId, BogeComplexityLevel::Balanced);
+        if (SceneObject* w = scene.FindById(wallLeftId)) {
+            w->boge.supportAnchoredBase = false;
+            w->boge.destroyActions.push_back({CharacterAnimRole::AttackPrimary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackPrimary)});
+            w->boge.destroyActions.push_back({CharacterAnimRole::Interact, 0, FormatCharacterActionLabel(CharacterAnimRole::Interact)});
+            w->boge.destroyActions.push_back({CharacterAnimRole::AimShoot, 0, FormatCharacterActionLabel(CharacterAnimRole::AimShoot)});
+        }
+
+        SceneObject& pillarCenter = addBox("Pilar Anclado (Click Der / R)", {0.0f, -3.8f, 1.25f}, {0.55f, 0.55f, 1.25f}, {0.62f, 0.64f, 0.68f}, MotionType::Static);
+        const uint32_t pillarId = pillarCenter.id;
+        ConvertObjectHierarchyToBogeDestructible(scene, pillarId, BogeComplexityLevel::UltraVoronoi);
+        if (SceneObject* p = scene.FindById(pillarId)) {
+            p->boge.supportAnchoredBase = true;
+            p->boge.impactThreshold = 28.0f;
+            p->boge.destroyActions.push_back({CharacterAnimRole::AttackSecondary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackSecondary)});
+            p->boge.destroyActions.push_back({CharacterAnimRole::Run, 0, FormatCharacterActionLabel(CharacterAnimRole::Run)});
+        }
+
+        SceneObject& crateRight = addBox("Caja Dinamica (Click / Salto)", {2.6f, -3.0f, 0.50f}, {0.50f, 0.50f, 0.50f}, {0.78f, 0.56f, 0.28f}, MotionType::Dynamic);
+        ApplyPegoPreset(crateRight, PegoPreset::Wood);
+        crateRight.material.massKg = 14.0f;
+        const uint32_t crateId = crateRight.id;
+        ConvertObjectHierarchyToBogeDestructible(scene, crateId, BogeComplexityLevel::Balanced);
+        if (SceneObject* c = scene.FindById(crateId)) {
+            c->boge.destroyActions.push_back({CharacterAnimRole::AttackPrimary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackPrimary)});
+            c->boge.destroyActions.push_back({CharacterAnimRole::AttackSecondary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackSecondary)});
+            c->boge.destroyActions.push_back({CharacterAnimRole::Jump, 0, FormatCharacterActionLabel(CharacterAnimRole::Jump)});
+        }
+    }
+
+    // 3. ZONA PEGO DINAMICO -> ESTATICO BOGE: Esfera pesada rueda por rampa y rompe muro estatico
+    {
+        const glm::quat rampRot = glm::angleAxis(glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        addBox("Rampa Demolicion", {-9.5f, 3.8f, 1.15f}, {2.8f, 1.0f, 0.12f}, {0.35f, 0.42f, 0.52f}, MotionType::Static, rampRot);
+
+        SceneObject ball;
+        ball.id = nextId++;
+        ball.materialId = ball.id;
+        ball.name = "Esfera Demolicion (PEGO Dinamico)";
+        ball.shape = ShapeType::Sphere;
+        ball.motion = MotionType::Dynamic;
+        ball.physicsEnabled = true;
+        ball.halfExtents = glm::vec3(0.60f);
+        ball.initialPosition = glm::vec3(-11.4f, 3.8f, 2.75f);
+        ball.localPosition = ball.initialPosition;
+        ball.position = ball.initialPosition;
+        ball.initialLinearVelocity = glm::vec3(2.2f, 0.0f, 0.0f);
+        ball.color = glm::vec3(0.88f, 0.34f, 0.24f);
+        ball.initialColor = ball.color;
+        ApplyPegoPreset(ball, PegoPreset::HeavyMetal);
+        ball.material.massKg = 65.0f;
+        scene.objects.push_back(ball);
+
+        SceneObject& staticTarget = addBox("Muro Estatico (Impacto PEGO)", {-5.8f, 3.8f, 1.1f}, {0.42f, 1.3f, 1.1f}, {0.76f, 0.48f, 0.32f}, MotionType::Static);
+        const uint32_t targetId = staticTarget.id;
+        ConvertObjectHierarchyToBogeDestructible(scene, targetId, BogeComplexityLevel::Balanced);
+        if (SceneObject* t = scene.FindById(targetId)) {
+            t->boge.impactThreshold = 7.5f;
+        }
+    }
+
+    // 4. ZONA KINEMATICO ANIMADO -> ESTATICO BOGE
+    {
+        SceneObject& ram = addBox("Ariete Kinematico (Animado)", {-1.6f, 5.8f, 0.95f}, {0.55f, 0.65f, 0.55f}, {0.26f, 0.72f, 0.84f}, MotionType::Kinematic);
+        ram.kinematicBehavior = KinematicBehavior::OscillateX;
+        ram.kinematicSpeed = 2.4f;
+        ram.kinematicAmplitude = 2.4f;
+
+        SceneObject& bar = addBox("Barrera Estatica (Impacto Kinematico)", {0.2f, 5.8f, 0.95f}, {0.38f, 1.15f, 0.95f}, {0.58f, 0.72f, 0.42f}, MotionType::Static);
+        const uint32_t barId = bar.id;
+        ConvertObjectHierarchyToBogeDestructible(scene, barId, BogeComplexityLevel::Balanced);
+        if (SceneObject* b = scene.FindById(barId)) {
+            b->boge.impactThreshold = 7.5f;
+        }
+    }
+
+    // 5. ZONA CHOQUE MUTUO DINAMICO BOGE + DINAMICO BOGE
+    {
+        SceneObject& dynA = addBox("Bloque Dinamico BOGE A", {5.8f, 4.0f, 1.1f}, {0.58f, 0.58f, 0.58f}, {0.86f, 0.58f, 0.24f}, MotionType::Dynamic);
+        ApplyPegoPreset(dynA, PegoPreset::Wood);
+        dynA.material.massKg = 28.0f;
+        dynA.initialLinearVelocity = glm::vec3(4.8f, 0.0f, 1.2f);
+        ConvertObjectHierarchyToBogeDestructible(scene, dynA.id, BogeComplexityLevel::Fast);
+
+        SceneObject& dynB = addBox("Bloque Dinamico BOGE B", {9.4f, 4.0f, 1.1f}, {0.58f, 0.58f, 0.58f}, {0.34f, 0.74f, 0.86f}, MotionType::Dynamic);
+        ApplyPegoPreset(dynB, PegoPreset::Wood);
+        dynB.material.massKg = 28.0f;
+        dynB.initialLinearVelocity = glm::vec3(-4.8f, 0.0f, 1.2f);
+        ConvertObjectHierarchyToBogeDestructible(scene, dynB.id, BogeComplexityLevel::Fast);
+    }
+
+    // 6. Personaje Riggeado (ChICO.fbx) + animaciones Mixamo frente a la Zona 1
+    const std::filesystem::path fbxRoot(fbxFolder);
+    const std::filesystem::path chicoPath = fbxRoot / "ChICO.fbx";
+    if (std::filesystem::exists(chicoPath)) {
+        CharacterAsset chico;
+        std::string err;
+        if (ImportRiggedCharacterFbx(chicoPath.string(), chico, &err)) {
+            int animCount = 0;
+            ImportMixamoAnimationsFolder(fbxRoot.string(), chico, animCount, &err);
+            chico.id = 1;
+            chico.characterPhysicsApplied = true;
+            scene.characterAssets.push_back(std::move(chico));
+            const CharacterAsset& stored = scene.characterAssets.back();
+
+            SceneObject charObj;
+            charObj.id = nextId++;
+            charObj.materialId = charObj.id;
+            charObj.name = stored.name;
+            charObj.shape = ShapeType::Character;
+            charObj.characterAssetId = stored.id;
+            charObj.pegoType = PegoPhysicsType::Kinematic;
+            charObj.motion = MotionType::Kinematic;
+            charObj.physicsEnabled = true;
+            charObj.halfExtents = glm::vec3(stored.radiusMeters, stored.radiusMeters, stored.heightMeters * 0.5f);
+            charObj.initialPosition = glm::vec3(0.0f, 0.0f, 0.0f);
+            charObj.localPosition = charObj.initialPosition;
+            charObj.position = charObj.initialPosition;
+            charObj.initialRotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            charObj.localRotation = charObj.initialRotation;
+            charObj.rotation = charObj.initialRotation;
+            charObj.skinnedCharacterVertices.resize(stored.bindVertices.size());
+            for (size_t i = 0; i < stored.bindVertices.size(); ++i) {
+                charObj.skinnedCharacterVertices[i].position = stored.bindVertices[i].position;
+                charObj.skinnedCharacterVertices[i].normal = stored.bindVertices[i].normal;
+                charObj.skinnedCharacterVertices[i].color = stored.bindVertices[i].color;
+            }
+            scene.objects.push_back(std::move(charObj));
+
+            scene.thirdPersonCamera.enabled = true;
+            scene.thirdPersonCamera.distanceMeters = 4.6f;
+            scene.thirdPersonCamera.heightOffsetMeters = 1.50f;
+            scene.thirdPersonCamera.shoulderOffsetMeters = 0.35f;
             scene.thirdPersonCamera.yaw = 1.5708f;
             scene.thirdPersonCamera.pitch = 0.25f;
         }

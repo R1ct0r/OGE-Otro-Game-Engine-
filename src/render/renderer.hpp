@@ -34,6 +34,14 @@ struct TransformGuideOverlay {
     bool brushRingActive = false;
     glm::vec3 brushWorldPos{0.0f};
     float brushRadiusMeters = 1.5f;
+
+    // Blender-style Wireframe Viewport Shading (H toggle)
+    bool wireframeMode = false;
+
+    // Material Assigner Mode (Q toggle): isolates object, shows subtle face wireframe & selected faces
+    uint32_t materialAssignObjId = 0;
+    int materialAssignHoverFace = -1;
+    std::vector<uint8_t> materialAssignSelectedFaces;
 };
 
 struct FrustumPlanes {
@@ -94,9 +102,34 @@ private:
         GLsizei vertexCount = 0;
     };
 
+    struct MultiSlotRange {
+        uint8_t slotIdx = 0;
+        size_t indexOffsetBytes = 0;
+        GLsizei indexCount = 0;
+    };
+
+    struct MultiSlotMeshBuffer {
+        GLuint vao = 0;
+        GLuint vbo = 0;
+        GLuint ebo = 0;
+        uint64_t builtRevision = 0;
+        uint32_t builtMeshAssetId = 0;
+        ShapeType builtShape = ShapeType::Box;
+        glm::vec3 builtHalfExtents{0.5f};
+        std::vector<MultiSlotRange> ranges;
+    };
+
     void ClearDynamicAssets();
+    const MultiSlotMeshBuffer* EnsureMultiSlotMesh(const Scene& scene, const SceneObject& obj);
+    void DrawMaterialAssignerOverlay(
+        const glm::mat4& viewProj,
+        const Scene& scene,
+        const SceneObject& obj,
+        const TransformGuideOverlay& guide
+    );
     void EnsureOgreFramebuffer(int targetWidth, int targetHeight);
     void DestroyOgreFramebuffer();
+    void RenderRainOcclusionMap(const glm::vec3& camPos, const Scene& scene);
 
     void CreateUnitMeshes();
     void CreateGridGeometry();
@@ -127,6 +160,14 @@ private:
         float outlinePaddingMeters,
         GLuint bakedVbo
     );
+    void DrawBogeChunks(
+        const Shader& shader,
+        const glm::mat4& viewProj,
+        const SceneObject& obj,
+        const glm::vec3& exteriorColor,
+        const FrustumPlanes* cullingFrustum,
+        float cullingMarginMeters
+    );
 
     void DrawInstancedMesh(
         const Shader& shader,
@@ -143,6 +184,15 @@ private:
     void DrawLightGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected);
     void DrawTriggerVolume(const glm::mat4& viewProj, const SceneObject& obj, bool selected);
     void DrawAudioGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected);
+    void DrawGodRayGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected);
+    void DrawGodRayVolume(
+        const glm::mat4& viewProj,
+        const glm::vec3& camPos,
+        bool ogreMode,
+        const Scene& scene,
+        const SceneObject& obj,
+        float elapsedSeconds
+    );
     void DrawSkyDome(const glm::mat4& viewProj, const glm::vec3& camPos, const EvaluatedOgreEnvironment& env, const TextureManager& textures);
     void DrawTransformGuide(const glm::mat4& viewProj, const TransformGuideOverlay& guide);
     void DrawPaintBrushRing(const glm::mat4& viewProj, const TransformGuideOverlay& guide);
@@ -174,6 +224,7 @@ private:
     Shader ogreLitShader_;
     Shader ogreInstancedLitShader_;
     Shader ogreFurShader_;
+    Shader ogreGodRayShader_;
     Shader ogreSkyShader_;
     Shader ogreBloomShader_;
     Shader ogreCrtShader_;
@@ -183,12 +234,16 @@ private:
     Shader lineShader_;
     Shader cursorShader_;
     Shader grassShader_;
+    Shader rainDepthShader_;
+    Shader rainInstancedDepthShader_;
+    Shader rainShader_;
 
     MeshBuffer unitBox_;
     MeshBuffer unitSphere_;
     MeshBuffer unitCylinder_;
     MeshBuffer unitBarrel_;
     MeshBuffer unitHemisphere_;
+    MeshBuffer godRaySlices_;
 
     GLuint instanceVbo_ = 0;
     GLuint grassVao_ = 0;
@@ -203,6 +258,9 @@ private:
     std::unordered_map<uint32_t, MeshBuffer> dynamicCurves_;
     std::unordered_map<uint32_t, MeshBuffer> characterRestMeshes_;
     std::unordered_map<uint32_t, BakedBuffer> bakedBuffers_;
+    std::unordered_map<uint32_t, MultiSlotMeshBuffer> multiSlotMeshes_;
+    GLuint assignOverlayVao_ = 0;
+    GLuint assignOverlayVbo_ = 0;
 
     GLuint gridVao_ = 0;
     GLuint gridVbo_ = 0;
@@ -221,6 +279,7 @@ private:
     GLuint wireBoxVbo_ = 0;
     MeshBuffer deformedSoftMesh_;
     MeshBuffer deformedCharMesh_;
+    MeshBuffer bogeChunkMesh_;
 
     GLuint cursorRingVao_ = 0;
     GLuint cursorRingVbo_ = 0;
@@ -235,8 +294,17 @@ private:
     GLuint ogreDepthStencilRbo_ = 0;
     GLuint ogreBloomFbo_ = 0;
     GLuint ogreBloomTex_ = 0;
+    GLuint ogreHistoryTex_ = 0;
+    glm::mat4 prevOgreViewProj_{1.0f};
+    bool hasPrevOgreViewProj_ = false;
     int ogreFbWidth_ = 0;
     int ogreFbHeight_ = 0;
+
+    GLuint rainDepthFbo_ = 0;
+    GLuint rainDepthTex_ = 0;
+    glm::mat4 rainViewProj_{1.0f};
+    glm::mat4 invRainViewProj_{1.0f};
+    bool rainOcclusionReady_ = false;
 
     int lastCulledCount_ = 0;
     int lastDrawnCount_ = 0;

@@ -3,6 +3,7 @@
 #include "material/ogre_material.hpp"
 #include "material/texture_manager.hpp"
 #include "render/renderer.hpp"
+#include "scene/camera.hpp"
 #include "scene/scene.hpp"
 #include <cstdint>
 #include <string>
@@ -62,6 +63,56 @@ struct UIActions {
     bool fegoAddInitialRequested = false;
     bool fegoAddEffectorRequested = false;
     bool fegoRebuildRequested = false;
+    bool fegoBakeFlowmapRequested = false;
+    bool fegoUnbakeFlowmapRequested = false;
+    uint32_t fegoTargetContainerId = 0;
+    bool fegoFollowCharacterRequested = false;
+    bool toggleInteractsWithFluidRequested = false;
+    uint32_t targetFluidInteractObjId = 0;
+
+    bool lockTriggerToObjectRequested = false;
+    uint32_t targetLockTriggerId = 0;
+    bool assignWallTriggerToSelectedRequested = false;
+    uint32_t targetWallTriggerObjId = 0;
+
+    int gizmoSnapAxis = -1; // 0:+X, 1:-X, 2:+Y, 3:-Y, 4:+Z, 5:-Z
+    glm::vec2 gizmoOrbitDelta{0.0f};
+
+    bool startAudioTriggerEyedropperRequested = false;
+    uint32_t eyedropperAudioObjId = 0;
+
+    // BOGE (NVIDIA Blast) destructibles panel actions
+    bool bogeConvertSelectedRequested = false;
+    bool bogeDisableSelectedRequested = false;
+    bool bogeRebuildRequested = false;
+    bool loadBogeDemoRequested = false;
+    uint32_t targetBogeObjId = 0;
+
+    // OGRE Render Engine PS2 Showcase panel actions
+    bool ogreApplyTextureSettingsRequested = false;
+    bool ogreBakeAllSceneRequested = false;
+    bool addGodRayBoxRequested = false;
+
+    // NPC Companion panel actions
+    bool importNpcFbxRequested = false;
+    bool importNpcAnimationsFolderRequested = false;
+    bool applyNpcPhysicsRequested = false;
+
+    // OGRE Material Manager actions (Shader Editor header)
+    uint32_t assignMaterialIdRequested = 0;
+    bool createNewMaterialRequested = false;
+    bool duplicateMaterialRequested = false;
+    uint32_t deleteMaterialIdRequested = 0;
+    bool loadVideoForBaseRequested = false;
+    uint32_t targetVideoBaseNodeId = 0;
+    int activeMaterialSlotIdx = 0;
+    bool addMaterialSlotRequested = false;
+    bool removeMaterialSlotRequested = false;
+    int removeMaterialSlotIdx = 0;
+
+    // Live .blend sync manual / link triggers
+    bool syncLinkedBlendRequested = false;
+    bool linkBlendFileRequested = false;
 };
 
 /// Minimalist UI layer for OGE (HUD, OGRE switch, Bloom/Blur panel, Light panel, Timeline, Node Editor).
@@ -89,7 +140,15 @@ public:
         float deltaTime,
         bool fbxImportBusy = false,
         bool uvEditMode = false,
-        uint32_t grassPaintObjectId = 0
+        uint32_t grassPaintObjectId = 0,
+        const Camera* camera = nullptr,
+        uint32_t audioEyedropperSourceId = 0,
+        bool wireframeMode = false,
+        uint32_t materialAssignObjectId = 0,
+        int materialAssignFaceCount = 0,
+        bool matAssignBoxActive = false,
+        glm::vec2 matAssignBoxMin = {},
+        glm::vec2 matAssignBoxMax = {}
     );
     void EndFrame();
 
@@ -97,6 +156,9 @@ public:
     bool IsContextMenuOpen() const { return contextMenuOpen_; }
     bool IsMouseOverNodeEditor() const { return mouseOverNodeEditor_; }
     bool IsDraggingNodeInEditor() const { return nodeGrabActive_; }
+    bool IsPointOverInspectorPanel(float mouseX, float mouseY) const;
+    void ScrollInspectorTabs(float wheelYOffset);
+    int ActiveInspectorTabIndex() const { return activeInspectorTabIdx_; }
     bool IsEditingEnvironmentGraph() const { return editingEnvironment_; }
     bool WantCaptureMouse() const;
     bool WantCaptureKeyboard() const;
@@ -108,10 +170,23 @@ private:
     void ApplyMinimalistStyle();
     void DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions);
     void DrawOgrePostFxPanel(float& bloomIntensity, float& blurIntensity);
+    void DrawOutlinerPanel(
+        const Scene& scene,
+        const SceneObject* selectedObject,
+        float leftX,
+        float topY,
+        UIActions& actions
+    );
     void DrawLightPropertiesPanel(SceneObject& lightObj, float topY);
+    void Draw3DNavGizmo(const Camera& camera, float rightEdgeX, float topY, UIActions& actions);
     void DrawPegoAndAudioPanel(
         Scene& scene,
         SceneObject* selectedObject,
+        const OgreMaterialLibrary& materials,
+        const TextureManager& textures,
+        RenderMode renderMode,
+        float& ogreBloomIntensity,
+        float& ogreBlurIntensity,
         float topY,
         UIActions& actions
     );
@@ -153,11 +228,25 @@ private:
     int fpsFrameCount_ = 0;
     float displayedFps_ = 0.0f;
     float displayedFrameMs_ = 0.0f;
+    bool gizmoDragging_ = false;
 
     // Key/combo rebinding capture state inside Personaje tab
     uint32_t capturingClipId_ = 0;
     bool fbxImportBusy_ = false;
     uint32_t grassPaintObjectId_ = 0;
+    uint32_t audioEyedropperSourceId_ = 0;
+    bool outlinerExpanded_ = true;
+    char outlinerFilter_[64] = {};
+    int activeMaterialSlot_ = 0;
+    uint32_t lastSelectedSlotObjId_ = 0;
+
+    // Right-hand inspector panel bounds & Alt+Wheel tab scrolling state
+    glm::vec2 inspectorPanelMin_{0.0f};
+    glm::vec2 inspectorPanelMax_{0.0f};
+    bool inspectorPanelBoundsValid_ = false;
+    int activeInspectorTabIdx_ = 0;
+    int pendingInspectorTabSelectIdx_ = -1;
+    static constexpr int kInspectorTabCount = 8;
 };
 
 } // namespace oge

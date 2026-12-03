@@ -265,6 +265,14 @@ bool ImportBlendScene(const std::string& blendFilePath, Scene& outScene, std::st
 
     Scene parsed;
     parsed.sourcePath = blendFilePath;
+    parsed.linkedBlendPath = blendFilePath;
+    {
+        std::error_code mEc;
+        const auto mt = std::filesystem::last_write_time(blendPath, mEc);
+        if (!mEc) {
+            parsed.linkedBlendMtimeTicks = static_cast<int64_t>(mt.time_since_epoch().count());
+        }
+    }
     uint32_t assetCount = 0;
     if (!reader.ReadString(parsed.name) ||
         !reader.ReadPod(parsed.timeline.frameStart) ||
@@ -550,6 +558,7 @@ bool ImportBlendScene(const std::string& blendFilePath, Scene& outScene, std::st
         obj.initialPosition = obj.position;
         obj.initialRotation = glm::normalize(obj.rotation);
         obj.materialId = (obj.id > 0) ? obj.id : 1;
+        obj.fromBlendSource = true;
     }
 
     outScene = std::move(parsed);

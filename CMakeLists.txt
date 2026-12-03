@@ -60,6 +60,100 @@ target_link_libraries(imgui PUBLIC glfw)
 # OpenGL
 find_package(OpenGL REQUIRED)
 
+# NVIDIA Blast SDK (static library with zero Boost/PhysX dependencies)
+set(BLAST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/blast")
+add_library(BlastSDK STATIC
+    src/physics/boge_mesh_cleaner_stub.cpp
+    "${BLAST_DIR}/source/sdk/common/NvBlastAssert.cpp"
+    "${BLAST_DIR}/source/sdk/common/NvBlastAtomic.cpp"
+    "${BLAST_DIR}/source/sdk/common/NvBlastTime.cpp"
+    "${BLAST_DIR}/source/sdk/common/NvBlastTimers.cpp"
+    "${BLAST_DIR}/source/sdk/globals/NvBlastGlobals.cpp"
+    "${BLAST_DIR}/source/sdk/globals/NvBlastInternalProfiler.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastActor.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastActorSerializationBlock.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastAsset.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastAssetHelper.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastFamily.cpp"
+    "${BLAST_DIR}/source/sdk/lowlevel/NvBlastFamilyGraph.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkActorImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkAssetImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkFamilyImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkFrameworkImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkGroupImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkJointImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkTask.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkTaskImpl.cpp"
+    "${BLAST_DIR}/source/sdk/toolkit/NvBlastTkTaskManager.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/shaders/NvBlastExtDamageAcceleratorAABBTree.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/shaders/NvBlastExtDamageAccelerators.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/shaders/NvBlastExtDamageShaders.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/assetutils/NvBlastExtAssetUtils.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/stress/NvBlastExtStressSolver.cpp"
+    "${BLAST_DIR}/source/shared/stress_solver/stress.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoringCommon/NvBlastExtAuthoringAcceleratorImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoringCommon/NvBlastExtAuthoringMeshImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtApexSharedParts.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoring.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringBondGeneratorImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringBooleanToolImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringCollisionBuilderImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringCutoutImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringFractureToolImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringMeshNoiser.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringMeshUtils.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringPatternGeneratorImpl.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtAuthoringTriangulator.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/NvBlastExtTriangleProcessor.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/btAlignedAllocator.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/btConvexHullComputer.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/FloatMath.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/VHACD-ASYNC.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/VHACD.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/vhacdICHull.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/vhacdManifoldMesh.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/vhacdMesh.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/vhacdRaycastMesh.cpp"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/src/vhacdVolume.cpp"
+)
+target_compile_definitions(BlastSDK PUBLIC
+    NV_FOUNDATION_DLL=0
+    NV_PROFILE=0
+)
+target_include_directories(BlastSDK PUBLIC
+    "${BLAST_DIR}/include"
+    "${BLAST_DIR}/include/shared/NvFoundation"
+    "${BLAST_DIR}/include/globals"
+    "${BLAST_DIR}/include/lowlevel"
+    "${BLAST_DIR}/include/toolkit"
+    "${BLAST_DIR}/include/extensions/assetutils"
+    "${BLAST_DIR}/include/extensions/authoring"
+    "${BLAST_DIR}/include/extensions/authoringCommon"
+    "${BLAST_DIR}/include/extensions/shaders"
+    "${BLAST_DIR}/include/extensions/stress"
+)
+target_include_directories(BlastSDK PRIVATE
+    "${BLAST_DIR}/source/sdk/common"
+    "${BLAST_DIR}/source/sdk/globals"
+    "${BLAST_DIR}/source/sdk/lowlevel"
+    "${BLAST_DIR}/source/sdk/toolkit"
+    "${BLAST_DIR}/source/sdk/extensions/authoring"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/inc"
+    "${BLAST_DIR}/source/sdk/extensions/authoring/VHACD/public"
+    "${BLAST_DIR}/source/sdk/extensions/authoringCommon"
+    "${BLAST_DIR}/source/sdk/extensions/shaders"
+    "${BLAST_DIR}/source/sdk/extensions/stress"
+    "${BLAST_DIR}/source/shared/NsFoundation/include"
+    "${BLAST_DIR}/source/shared/NvTask/include"
+    "${BLAST_DIR}/source/shared/stress_solver"
+)
+if(MSVC)
+    target_compile_options(BlastSDK PRIVATE /W0 /utf-8 /EHsc)
+endif()
+target_link_libraries(BlastSDK PUBLIC
+    $<$<PLATFORM_ID:Windows>:rpcrt4>
+)
+
 # Reusable Engine Core (shared by OGE Editor and standalone exported games)
 add_library(OGE_Core STATIC
     src/core/gl_loader.hpp
@@ -87,6 +181,8 @@ add_library(OGE_Core STATIC
     src/material/light_baker.cpp
     src/physics/physics_world.hpp
     src/physics/physics_world.cpp
+    src/physics/boge_world.hpp
+    src/physics/boge_world.cpp
     src/physics/fego_fluid.hpp
     src/physics/fego_fluid.cpp
     src/environment/env_systems.hpp
@@ -114,14 +210,20 @@ target_link_libraries(OGE_Core PUBLIC
     glfw
     glm
     Jolt
+    BlastSDK
     OpenGL::GL
     $<$<PLATFORM_ID:Windows>:winmm>
     $<$<PLATFORM_ID:Windows>:ole32>
+    $<$<PLATFORM_ID:Windows>:mfplat>
+    $<$<PLATFORM_ID:Windows>:mfreadwrite>
+    $<$<PLATFORM_ID:Windows>:mfuuid>
+    $<$<PLATFORM_ID:Windows>:shlwapi>
 )
 
 # Standalone Game Runtime template (and static runtime_main.obj for MSVC game export)
 add_executable(OGE_GameRuntime
     src/runtime/runtime_main.cpp
+    $<$<PLATFORM_ID:Windows>:src/resources/oge_icon.rc>
 )
 target_link_libraries(OGE_GameRuntime PRIVATE
     OGE_Core
@@ -149,6 +251,7 @@ add_executable(OGE
     src/export/game_exporter.cpp
     src/ui/editor_ui.hpp
     src/ui/editor_ui.cpp
+    $<$<PLATFORM_ID:Windows>:src/resources/oge_icon.rc>
 )
 
 target_link_libraries(OGE PRIVATE
@@ -178,4 +281,8 @@ add_custom_command(TARGET OGE POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/oge_fbx_bridge.py"
         "$<TARGET_FILE_DIR:OGE>/scripts/oge_fbx_bridge.py"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OGE>/ico"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/ico/OGE.ico"
+        "$<TARGET_FILE_DIR:OGE>/ico/OGE.ico"
 )

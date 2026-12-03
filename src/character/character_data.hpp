@@ -30,8 +30,21 @@ struct SkinnedVertex {
     glm::vec3 position{0.0f};
     glm::vec3 normal{0.0f, 0.0f, 1.0f};
     glm::vec3 color{0.78f, 0.78f, 0.80f};
+    glm::vec2 uv{0.0f, 0.0f};
     glm::ivec4 boneIds{0, 0, 0, 0};
     glm::vec4 boneWeights{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct CharacterSubmeshRange {
+    std::string name;
+    uint32_t vertexStart = 0;
+    uint32_t vertexCount = 0;
+    bool visible = true;
+};
+
+struct CharacterMorphTarget {
+    std::string name;
+    std::vector<glm::vec3> deltaPositions; // Matches bindVertices.size()
 };
 
 enum class CharacterAnimRole : uint8_t {
@@ -127,6 +140,9 @@ struct CharacterAsset {
 
     std::vector<SkeletonBone> bones;
     std::vector<SkinnedVertex> bindVertices;
+    std::vector<CharacterSubmeshRange> submeshes;
+    std::vector<CharacterMorphTarget> morphTargets;
+    std::string sourceTexturePath;
     CharacterSemanticBones semanticBones;
 
     std::vector<CharacterAnimClip> animations;

@@ -42,6 +42,10 @@ struct OgreNode {
     float roughness = 0.55f;
     float gsSpecular = 0.25f;
     float normalStrength = 1.0f;
+    float clearCoat = 0.0f;     // Gran Turismo 4 dual-lobe clear coat
+    float rimBoost = 0.22f;     // God of War II / Tekken 5 silhouette rim
+    float wrapDiffuse = 0.18f;  // Tekken 5 / MGS3 soft skin/cloth wrap
+    float detailGrit = 0.25f;   // Black / MGS3 procedural micro-detail weight
 
     // Metal parameters (PS2 env-mapped metallic)
     float metallic = 0.90f;
@@ -90,6 +94,7 @@ struct OgreNode {
     // TextureImage parameters
     uint32_t textureId = 0;
     std::string textureName;
+    bool isVideo = false;
 
     // LightBaker parameters
     bool bakedReady = false;
@@ -141,6 +146,10 @@ struct EvaluatedOgreSurface {
     float metallic = 0.0f;
     float gsSpecular = 0.25f;
     float normalStrength = 1.0f;
+    float clearCoat = 0.0f;
+    float rimBoost = 0.22f;
+    float wrapDiffuse = 0.18f;
+    float detailGrit = 0.25f;
 
     // Specialized parameters
     float paramA = 0.0f; // Glass IOR / Water speed / Emissive intensity / Fur length / Volume density
@@ -153,6 +162,7 @@ struct EvaluatedOgreSurface {
     uint32_t alphaTexId = 0;
     uint32_t roughnessTexId = 0;
     uint32_t normalTexId = 0;
+    bool hasVideo = false;
 
     // Light baking
     bool useLightBaker = false;
@@ -174,6 +184,7 @@ public:
     const OgreMaterialGraph* FindGraph(uint32_t materialId) const;
     const std::unordered_map<uint32_t, OgreMaterialGraph>& Graphs() const { return graphs_; }
     void SetGraph(uint32_t materialId, OgreMaterialGraph graph) { graphs_[materialId] = std::move(graph); }
+    bool RemoveGraph(uint32_t materialId);
 
     OgreMaterialGraph& GetEnvironmentGraph() { return environmentGraph_; }
     const OgreMaterialGraph& GetEnvironmentGraph() const { return environmentGraph_; }
@@ -181,6 +192,7 @@ public:
 
     EvaluatedOgreSurface EvaluateSurface(uint32_t materialId) const;
     EvaluatedOgreEnvironment EvaluateEnvironment() const;
+    bool HasAnyVideoMaterial(uint32_t primaryMaterialId, const std::vector<uint32_t>& extraSlots) const;
 
     void Clear();
 

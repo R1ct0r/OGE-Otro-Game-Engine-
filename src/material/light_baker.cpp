@@ -192,17 +192,48 @@ std::vector<glm::vec3> LightBaker::BakeObjectVertices(const Scene& scene, const 
         }
     }
 
+    const float aoStrength = std::clamp(scene.ogreSettings.bakeAoStrength, 0.0f, 1.0f);
+    const float bounceIntensity = std::clamp(scene.ogreSettings.bakeBounceIntensity, 0.0f, 1.0f);
+    const float softness = std::clamp(scene.ogreSettings.bakeSoftness, 0.0f, 1.0f);
+
     for (size_t i = 0; i < localVerts.size(); ++i) {
         const glm::vec3 worldPos = glm::vec3(model * glm::vec4(localVerts[i].pos, 1.0f));
         const glm::vec3 N = glm::normalize(normalMat * localVerts[i].norm);
 
-        // PS2-style hemisphere ambient base
+        // Construct tangent frame around N for hemisphere AO & bounce rays
+        const glm::vec3 refUp = (std::abs(N.z) < 0.9f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+        const glm::vec3 nT = glm::normalize(glm::cross(refUp, N));
+        const glm::vec3 nB = glm::cross(N, nT);
+
+        float aoFactor = 1.0f;
+        if (aoStrength > 0.01f) {
+            static constexpr glm::vec3 kHemiDirs[6] = {
+                {0.0f, 0.0f, 1.0f},
+                {0.58f, 0.0f, 0.81f},
+                {-0.58f, 0.0f, 0.81f},
+                {0.0f, 0.58f, 0.81f},
+                {0.0f, -0.58f, 0.81f},
+                {0.41f, 0.41f, 0.81f}
+            };
+            int hits = 0;
+            const glm::vec3 aoOrigin = worldPos + N * 0.03f;
+            for (const glm::vec3& hd : kHemiDirs) {
+                const glm::vec3 rayDir = glm::normalize(nT * hd.x + nB * hd.y + N * hd.z);
+                if (IsOccludedByScene(scene, obj.id, aoOrigin, rayDir, 1.75f)) {
+                    ++hits;
+                }
+            }
+            aoFactor = 1.0f - (static_cast<float>(hits) / 6.0f) * aoStrength;
+        }
+
+        // PS2-style hemisphere ambient + indirect ground/sky bounce modulated by AO
         const float hemi = N.z * 0.5f + 0.5f;
-        glm::vec3 accum = glm::mix(glm::vec3(0.11f, 0.12f, 0.16f), glm::vec3(0.22f, 0.24f, 0.29f), hemi);
+        const glm::vec3 groundCol(0.11f + 0.06f * bounceIntensity, 0.11f + 0.05f * bounceIntensity, 0.14f);
+        const glm::vec3 skyCol(0.22f + 0.08f * bounceIntensity, 0.25f + 0.08f * bounceIntensity, 0.31f + 0.09f * bounceIntensity);
+        glm::vec3 accum = glm::mix(groundCol, skyCol, hemi) * aoFactor;
 
         for (const SceneObject* lObj : lights) {
             const LightData& l = lObj->light;
-            // Default light forward direction is local -Z rotated by light's orientation
             const glm::vec3 lightForward = glm::normalize(lObj->rotation * glm::vec3(0.0f, 0.0f, -1.0f));
 
             glm::vec3 toLight(0.0f);
@@ -233,14 +264,42 @@ std::vector<glm::vec3> LightBaker::BakeObjectVertices(const Scene& scene, const 
                 }
             }
 
-            const float ndl = std::max(glm::dot(N, toLight), 0.0f);
-            if (ndl <= 0.0f || attenuation <= 1e-4f) continue;
+            if (attenuation <= 1e-4f) continue;
 
-            if (l.castShadows && IsOccludedByScene(scene, obj.id, worldPos + N * 0.025f, toLight, dist)) {
-                continue;
+            // Indirect light bounce on back/side surfaces even before direct N*L shadow cutoff
+            const float ndl = std::max(glm::dot(N, toLight), 0.0f);
+            if (bounceIntensity > 0.01f) {
+                const float wrapBounce = std::clamp((glm::dot(N, toLight) + 0.55f) / 1.55f, 0.0f, 1.0f);
+                accum += l.color * (wrapBounce * attenuation * bounceIntensity * 0.16f * aoFactor);
             }
 
-            accum += l.color * (ndl * attenuation);
+            if (ndl <= 0.0f) continue;
+
+            float visibility = 1.0f;
+            if (l.castShadows) {
+                const glm::vec3 shOrigin = worldPos + N * 0.025f;
+                if (softness > 0.02f) {
+                    const glm::vec3 lUp = (std::abs(toLight.z) < 0.9f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+                    const glm::vec3 lT = glm::normalize(glm::cross(lUp, toLight));
+                    const glm::vec3 lB = glm::cross(toLight, lT);
+                    const float jitterAng = softness * 0.065f;
+                    static constexpr glm::vec2 kPenumbraTaps[5] = {
+                        {0.0f, 0.0f}, {1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}
+                    };
+                    float clearSum = 0.0f;
+                    for (const glm::vec2& tap : kPenumbraTaps) {
+                        const glm::vec3 tapDir = glm::normalize(toLight + (lT * tap.x + lB * tap.y) * jitterAng);
+                        if (!IsOccludedByScene(scene, obj.id, shOrigin, tapDir, dist)) {
+                            clearSum += 1.0f;
+                        }
+                    }
+                    visibility = clearSum * 0.2f;
+                } else if (IsOccludedByScene(scene, obj.id, shOrigin, toLight, dist)) {
+                    visibility = 0.0f;
+                }
+            }
+
+            accum += l.color * (ndl * attenuation * visibility);
         }
 
         baked[i] = glm::clamp(accum, glm::vec3(0.0f), glm::vec3(3.0f));

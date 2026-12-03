@@ -42,6 +42,7 @@ struct SkinnedRenderVertex {
     glm::vec3 position{0.0f};
     glm::vec3 normal{0.0f, 0.0f, 1.0f};
     glm::vec3 color{0.78f, 0.78f, 0.80f};
+    glm::vec2 uv{0.0f, 0.0f};
 };
 
 struct RaycastHitResult {
@@ -70,8 +71,32 @@ struct AlsStepResult {
     bool interactTriggered = false;
     std::string activeBaseClipName;
     std::string activeUpperClipName;
+    uint32_t activeBaseClipId = 0;
+    uint32_t activeUpperClipId = 0;
     std::string stateDebugLabel;
 };
+
+struct CharacterAnimOverride {
+    bool active = false;
+    const CharacterAnimClip* clip = nullptr;
+    const CharacterAsset* sourceRig = nullptr; // Non-null when retargeting from another Mixamo rig (e.g. Player Swim onto NPC)
+    bool loop = true;
+    bool organicReverse = false;
+    float normalizedProgress01 = -1.0f; // >=0 drives position within clip [0..1]
+    float blendDurationSec = 0.28f;
+    std::string stateLabel;
+};
+
+/// Returns true if a clip name indicates dual forward+reverse usage such as "(and reverse)".
+inline bool ClipHasAndReverseTag(const std::string& clipName) {
+    std::string low = clipName;
+    for (char& ch : low) {
+        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    return low.find("and reverse") != std::string::npos ||
+           low.find("(reverse)") != std::string::npos ||
+           low.find("y reversa") != std::string::npos;
+}
 
 /// Advanced Locomotion System (ALS) runtime evaluator: smooth clip crossfades,
 /// upper/lower body layering, aim hold/release detection, physics-synced jump timing,
@@ -85,7 +110,8 @@ public:
         const CharacterInputState& input,
         const CharacterPhysicsState& physics,
         const SceneRaycastCallback& raycast,
-        float dt
+        float dt,
+        const CharacterAnimOverride* externalOverride = nullptr
     );
 
     const std::string& CurrentStateLabel() const { return stateLabel_; }
@@ -99,7 +125,16 @@ private:
     const CharacterAnimClip* FindClipByRole(const CharacterAsset& ch, CharacterAnimRole role) const;
     const CharacterAnimClip* FindCustomTriggeredClip(const CharacterAsset& ch, const CharacterInputState& input, bool moving, bool& outUpperOnly) const;
 
-    void SampleClipPose(const CharacterAsset& ch, const CharacterAnimClip& clip, float timeSec, bool loop, std::vector<BoneLocalPose>& outPose) const;
+    void SampleClipPose(
+        const CharacterAsset& ch,
+        const CharacterAnimClip& clip,
+        float timeSec,
+        bool loop,
+        std::vector<BoneLocalPose>& outPose,
+        const CharacterAsset* clipSourceRig = nullptr,
+        bool organicReverse = false,
+        float organicProgress01 = -1.0f
+    ) const;
     void BlendPoses(const std::vector<BoneLocalPose>& a, const std::vector<BoneLocalPose>& b, float alpha, std::vector<BoneLocalPose>& out) const;
     void ApplyUpperBodyMask(const CharacterAsset& ch, const std::vector<BoneLocalPose>& lower, const std::vector<BoneLocalPose>& upper, float weight, std::vector<BoneLocalPose>& out) const;
 
@@ -111,6 +146,8 @@ private:
     uint32_t prevBaseClipId_ = 0;
     float prevBaseTime_ = 0.0f;
     float baseBlendAlpha_ = 1.0f;
+    uint64_t currBaseStateKey_ = 0;
+    std::vector<BoneLocalPose> prevPoseSnapshot_;
 
     uint32_t activeActionClipId_ = 0;
     float activeActionTime_ = 0.0f;
@@ -129,6 +166,7 @@ private:
     float interactSuppressTimer_ = 0.0f;
 
     float smoothedHipOffsetZ_ = 0.0f;
+    float swimHipSinkZ_ = 0.0f;
     float smoothedLeftFootTargetZ_ = 0.0f;
     float smoothedRightFootTargetZ_ = 0.0f;
     float wallLeftBlend_ = 0.0f;
