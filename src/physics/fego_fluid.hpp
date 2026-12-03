@@ -29,6 +29,15 @@ public:
     /// Clears baked flowmap state and returns `containerObj` to live 2.5D simulation.
     void UnbakeContainerFlowmap(SceneObject& containerObj);
 
+    /// Water surface height and flow velocity (world space) under `worldPos`. False when no
+    /// container holds water (depth > 2 cm) at that point.
+    bool SampleSurface(const Scene& scene, const glm::vec3& worldPos, float& outSurfaceZ, glm::vec2& outFlowVelocity) const;
+
+    /// Two-way coupling: dynamic PEGO bodies marked `interactsWithFluid` float on FEGO water
+    /// (buoyancy proportional to the submerged fraction) and are dragged by its current.
+    /// Call after Step(). Returns how many bodies were in the water.
+    int ApplyBuoyancyToBodies(Scene& scene, PhysicsWorld& physics, float dt);
+
 private:
     struct SplashParticle {
         glm::vec3 localPos{0.0f};
@@ -67,6 +76,7 @@ private:
     void RebuildRenderMesh(SceneObject& containerObj, const ContainerSim& sim, float elapsedSeconds) const;
 
     std::unordered_map<uint32_t, ContainerSim> containers_;
+    std::unordered_map<uint32_t, glm::vec3> buoyancyPrevPos_; // body id -> last position (velocity estimate)
 };
 
 } // namespace oge

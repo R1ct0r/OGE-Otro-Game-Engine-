@@ -235,6 +235,71 @@ void ApplyFegoPreset(FegoFluidData& f, FegoPs2Preset preset) {
 
 void FegoFluidWorld::Clear() {
     containers_.clear();
+    buoyancyPrevPos_.clear();
+}
+
+bool FegoFluidWorld::SampleSurface(const Scene& scene, const glm::vec3& worldPos, float& outSurfaceZ, glm::vec2& outFlowVelocity) const {
+    bool found = false;
+    for (const auto& [contId, sim] : containers_) {
+        if (sim.nx < 3 || sim.ny < 3 || sim.depth.empty()) continue;
+        const SceneObject* cont = scene.FindById(contId);
+        if (!cont || cont->shape != ShapeType::Fluid) continue;
+        const glm::quat contRot = glm::normalize(cont->rotation);
+        const glm::vec3 localP = glm::inverse(contRot) * (worldPos - cont->position);
+        const float halfX = static_cast<float>(sim.nx) * sim.cellW * 0.5f;
+        const float halfY = static_cast<float>(sim.ny) * sim.cellH * 0.5f;
+        const int x = static_cast<int>((localP.x + halfX) / sim.cellW);
+        const int y = static_cast<int>((localP.y + halfY) / sim.cellH);
+        if (x < 0 || y < 0 || x >= sim.nx || y >= sim.ny) continue;
+        const size_t idx = static_cast<size_t>(y * sim.nx + x);
+        if (sim.depth[idx] < 0.02f) continue;
+        float surf = sim.baseZ + sim.groundH[idx] + sim.depth[idx];
+        if (idx < sim.rippleH.size()) surf += sim.rippleH[idx];
+        if (found && surf <= outSurfaceZ) continue;
+        outSurfaceZ = surf;
+        const glm::vec3 v = contRot * glm::vec3(idx < sim.velX.size() ? sim.velX[idx] : 0.0f,
+                                                idx < sim.velY.size() ? sim.velY[idx] : 0.0f, 0.0f);
+        outFlowVelocity = glm::vec2(v.x, v.y);
+        found = true;
+    }
+    return found;
+}
+
+int FegoFluidWorld::ApplyBuoyancyToBodies(Scene& scene, PhysicsWorld& physics, float dt) {
+    if (dt <= 0.0f || containers_.empty()) return 0;
+    const float step = std::min(dt, 0.05f);
+    const float g = std::max(std::abs(scene.pegoGlobal.gravityZ), 0.1f);
+    int inWater = 0;
+    for (auto& obj : scene.objects) {
+        if (!obj.interactsWithFluid || !obj.physicsEnabled || obj.pegoType != PegoPhysicsType::Dynamic ||
+            obj.boge.enabled || obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc ||
+            obj.shape == ShapeType::Fluid || obj.physicsBodyId == 0xffffffffu) {
+            continue;
+        }
+        // Velocity from the last two positions (the body has already been stepped this frame)
+        const auto prevIt = buoyancyPrevPos_.find(obj.id);
+        const glm::vec3 vel = (prevIt != buoyancyPrevPos_.end()) ? (obj.position - prevIt->second) / step : glm::vec3(0.0f);
+        buoyancyPrevPos_[obj.id] = obj.position;
+
+        float surfZ = 0.0f;
+        glm::vec2 flow(0.0f);
+        if (!SampleSurface(scene, obj.position, surfZ, flow)) continue;
+        // Vertical extent of the body (rotation-safe: use the largest scaled half extent for spheres/rotated boxes)
+        const glm::vec3 he = obj.halfExtents * glm::abs(obj.scale);
+        const float halfH = std::max(obj.shape == ShapeType::Sphere ? std::max({he.x, he.y, he.z}) : he.z, 0.05f);
+        const float frac = std::clamp((surfZ - (obj.position.z - halfH)) / (2.0f * halfH), 0.0f, 1.0f);
+        if (frac <= 0.0f) continue;
+        ++inWater;
+        const float mass = std::max(obj.material.massKg, 0.1f);
+        // 1.35 = default PEGO water buoyancy: a fully submerged body floats up, so it settles partly submerged
+        const float buoyancy = 1.35f * std::max(obj.material.waterBuoyancyScale, 0.05f);
+        glm::vec3 impulse(0.0f, 0.0f, mass * g * buoyancy * frac * step);
+        // Water drag toward the current (horizontal) and against vertical bobbing
+        const glm::vec3 relVel = glm::vec3(flow.x, flow.y, 0.0f) - vel;
+        impulse += mass * frac * step * glm::vec3(1.6f * relVel.x, 1.6f * relVel.y, 2.4f * relVel.z);
+        physics.ApplyManagedRigidBodyImpulse(obj.physicsBodyId, impulse, obj.position - glm::vec3(0.0f, 0.0f, halfH * 0.25f));
+    }
+    return inWater;
 }
 
 void FegoFluidWorld::SyncFollowCharacterEffectors(Scene& scene) const {
@@ -288,6 +353,9 @@ void FegoFluidWorld::SampleOptedInTerrainForContainer(const Scene& scene, const 
 
     for (const auto& obj : scene.objects) {
         if (!obj.interactsWithFluid || obj.id == containerObj.id) continue;
+        // Moving dynamic bodies are not terrain: they make waves (effector) and float (ApplyBuoyancyToBodies)
+        // instead of leaving a fixed "ghost" obstacle where they started
+        if (obj.physicsEnabled && obj.pegoType == PegoPhysicsType::Dynamic) continue;
         if (obj.shape == ShapeType::Fluid || obj.shape == ShapeType::Trigger ||
             obj.shape == ShapeType::Light || obj.shape == ShapeType::Audio ||
             obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc ||

@@ -28,8 +28,8 @@ constexpr const char* kDescriptions[kPegoDemoCount] = {
     "precalculadas que se desvanecen (derecha); ariete animado por keyframes, domino y personaje.",
     "Uniones PEGO (bisagra, motor, piston, pendulos), plataforma movil, empujador animado por keyframes "
     "y cuerpos blandos (gelatina, inflable, cojin).",
-    "Estanque FEGO con fuente (emisor), desague, olas que sigue al personaje y escalones sumergidos; "
-    "al lado, una poza de lava con brillo propio.",
+    "Estanque FEGO con fuente (emisor), desague, olas que siguen al personaje, cajas que flotan y derivan "
+    "con la corriente, un bloque que se hunde y escalones sumergidos; al lado, una poza de lava con brillo propio.",
 };
 constexpr const char* kFiles[kPegoDemoCount] = {
     "pego_1_parque_triggers.oge",
@@ -524,6 +524,21 @@ void BuildFluids(Scene& s) {
     AddKey(paddle, AnimTargetProperty::Location, 0, 72.0f, -3.0f);
     s.timeline.frameStart = 1;
     s.timeline.frameEnd = 72;
+
+    // Floating cargo: PEGO bodies marked "Interactua con Fluidos" float on the FEGO water and drift with the
+    // fountain current; the stone block is NOT marked and sinks to the bottom for comparison.
+    for (int i = 0; i < 5; ++i) {
+        SceneObject& c = b.Box("Caja Flotante FEGO " + std::to_string(i + 1),
+                               {-3.5f + 1.6f * static_cast<float>(i), 1.0f - 0.9f * static_cast<float>(i % 2), 2.2f + 0.5f * static_cast<float>(i)},
+                               i % 2 == 0 ? glm::vec3(0.35f) : glm::vec3(0.55f, 0.25f, 0.12f), {0.72f, 0.50f, 0.28f}, MotionType::Dynamic,
+                               glm::angleAxis(0.4f * static_cast<float>(i), glm::vec3(0, 0, 1)));
+        ApplyPegoPreset(c, PegoPreset::Wood);
+        c.interactsWithFluid = true;
+    }
+    SceneObject& stone = b.Box("Bloque de Piedra (se hunde)", {2.5f, -1.0f, 2.2f}, glm::vec3(0.35f), {0.45f, 0.45f, 0.48f}, MotionType::Dynamic);
+    ApplyPegoPreset(stone, PegoPreset::Concrete);
+    stone.pegoType = PegoPhysicsType::Dynamic;
+    stone.material.massKg = 60.0f;
 
     // Lava pool next to the pond
     b.Box("Borde Lava N", {0.0f, 11.4f, 0.4f}, {3.4f, 0.25f, 0.4f}, {0.20f, 0.18f, 0.17f}, MotionType::Static);

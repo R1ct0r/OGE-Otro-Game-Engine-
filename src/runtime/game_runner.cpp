@@ -429,6 +429,7 @@ void StepPlaySimulation(
 
     if (fegoFluids) {
         fegoFluids->Step(scene, &physics, dt, static_cast<float>(physics.ElapsedSimulationTime()));
+        fegoFluids->ApplyBuoyancyToBodies(scene, physics, dt);
     }
 
     if (audio) {

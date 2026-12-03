@@ -8,6 +8,7 @@
 #include "tests/self_tests.hpp"
 
 #include "core/paths.hpp"
+#include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/pego_demo_scenes.hpp"
@@ -216,6 +217,63 @@ bool PegoDemosTest() {
     return ok;
 }
 
+/// FEGO <-> PEGO coupling: a box marked "interactua con fluidos" floats on FEGO water, a normal box sinks.
+bool FegoBuoyancyTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeFloor(1));
+    oge::SceneObject cont;
+    cont.id = 2;
+    cont.name = "Contenedor";
+    cont.shape = oge::ShapeType::Fluid;
+    cont.pegoType = oge::PegoPhysicsType::None;
+    cont.physicsEnabled = false;
+    cont.halfExtents = glm::vec3(4.0f, 4.0f, 1.0f);
+    cont.fluid.role = oge::FegoFluidRole::Container;
+    cont.fluid.sizeX = 8.0f;
+    cont.fluid.sizeY = 8.0f;
+    cont.fluid.maxDepth = 2.0f;
+    oge::ApplyFegoPreset(cont.fluid, oge::FegoPs2Preset::WaterPS2);
+    cont.initialPosition = cont.position = glm::vec3(0.0f, 0.0f, 1.0f);
+    scene.objects.push_back(cont);
+    oge::SceneObject fill = cont;
+    fill.id = 3;
+    fill.name = "Agua Inicial";
+    fill.fluid.role = oge::FegoFluidRole::Initial;
+    fill.halfExtents = glm::vec3(4.0f, 4.0f, 0.6f);
+    fill.initialPosition = fill.position = glm::vec3(0.0f, 0.0f, 0.6f);
+    scene.objects.push_back(fill);
+    for (int i = 0; i < 2; ++i) {
+        oge::SceneObject box;
+        box.id = 4 + static_cast<uint32_t>(i);
+        box.name = i == 0 ? "Caja Flotante" : "Caja Normal";
+        box.shape = oge::ShapeType::Box;
+        box.halfExtents = glm::vec3(0.3f);
+        box.initialPosition = box.position = glm::vec3(i == 0 ? -1.5f : 1.5f, 0.0f, 2.5f);
+        oge::ApplyPegoPreset(box, oge::PegoPreset::Wood);
+        box.interactsWithFluid = (i == 0);
+        scene.objects.push_back(box);
+    }
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::FegoFluidWorld fego;
+    fego.BuildFromScene(scene, &physics);
+    int wetFrames = 0;
+    for (int f = 0; f < 300; ++f) {
+        physics.Step(scene, 1.0f / 60.0f);
+        fego.Step(scene, &physics, 1.0f / 60.0f, static_cast<float>(f) / 60.0f);
+        if (fego.ApplyBuoyancyToBodies(scene, physics, 1.0f / 60.0f) > 0) ++wetFrames;
+    }
+    float surf = 0.0f;
+    glm::vec2 flow(0.0f);
+    const bool hasWater = fego.SampleSurface(scene, glm::vec3(-1.5f, 0.0f, 0.0f), surf, flow);
+    const float zFloat = Find(scene, 4)->position.z;
+    const float zSink = Find(scene, 5)->position.z;
+    const bool ok = hasWater && wetFrames > 100 && zFloat > surf - 0.35f && zFloat < surf + 0.35f && zSink < 0.45f;
+    std::cout << "[OGE] FEGO flotacion: superficie=" << surf << " caja con 'interactua'=" << zFloat << " caja normal=" << zSink
+              << " -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 } // namespace
 
 int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
@@ -241,8 +299,9 @@ int RunTriggerSystemSelfTest() {
     const bool b = OverlappingZeroGravityTest();
     const bool c = CharacterTriggerTest();
     const bool d = PegoDemosTest();
+    const bool e = FegoBuoyancyTest();
     oge::PhysicsWorld::ShutdownEngineGlobals();
-    if (a && b && c && d) {
+    if (a && b && c && d && e) {
         std::cout << "[OGE] Trigger boxes self-test OK\n";
         return 0;
     }
