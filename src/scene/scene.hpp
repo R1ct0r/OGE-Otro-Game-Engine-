@@ -418,6 +418,9 @@ struct GrassSystemData {
     mutable bool rebuildDirty = true;
     mutable int totalTuftCount = 0;
     mutable std::vector<GrassCluster> clusters;
+    // Signature of the solid objects that hide grass; when one moves, the hidden-grass flags are refreshed
+    mutable uint64_t occluderSignature = 0;
+    mutable bool hasOccluderSignature = false;
 };
 
 enum class FegoFluidRole : uint8_t {

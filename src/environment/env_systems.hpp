@@ -41,4 +41,16 @@ void CollectVisibleGrassTufts(
     int* outCulledTufts = nullptr
 );
 
+/// Max number of objects that bend grass at once (shader uniform array size).
+inline constexpr int kMaxGrassPushers = 8;
+
+/// Interactive grass: gathers what pushes grass aside (player character, NPCs and dynamic physics bodies),
+/// nearest to the camera first. Each entry: xyz = bottom/feet point in world space, w = push radius (m).
+void CollectGrassPushers(const Scene& scene, const glm::vec3& cameraPos, std::vector<glm::vec4>& outPushers);
+
+/// CPU mirror of the grass shader bend (used by tests and kept identical to kGrassVertexShader):
+/// world-space offset added to a blade point at normalized height `heightFrac` (0 root .. 1 tip).
+glm::vec3 ComputeGrassPushOffset(const glm::vec3& tuftBase, float tuftHeight, float heightFrac,
+                                 const std::vector<glm::vec4>& pushers);
+
 } // namespace oge

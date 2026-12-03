@@ -441,6 +441,19 @@ uniform vec2 uUvScale;
 uniform float uUvRotRad;
 uniform float uRainFog;
 uniform float uRainWetness;
+// Rain shelter: surfaces hidden from the rain (under roofs, indoors) stay dry
+uniform sampler2D uRainDepthTex;
+uniform mat4 uRainViewProj;
+uniform int uHasRainOcclusion;
+
+float RainExposure() {
+    if (uHasRainOcclusion == 0) return 1.0;
+    vec4 c = uRainViewProj * vec4(vWorldPos, 1.0);
+    vec3 p = (c.xyz / max(c.w, 1e-5)) * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z < 0.0 || p.z > 1.0) return 1.0;
+    float occ = texture(uRainDepthTex, p.xy).r;
+    return (p.z > occ + 0.004) ? 0.0 : 1.0;
+}
 
 // OGRE PS2 Showcase Engine Controls (Materials, Textures & EE Lighting)
 uniform float uTexLodBias;
@@ -649,7 +662,7 @@ void main() {
         } else {
             vec3 H = normalize(keyDir + V);
             float specPow = mix(64.0, 6.0, rough);
-            float specScale = uGsSpecular * (1.0 - rough * 0.6) + uRainWetness * 0.28;
+            float specScale = uGsSpecular * (1.0 - rough * 0.6) + (uRainWetness > 0.0 ? uRainWetness * RainExposure() : 0.0) * 0.28;
             float spec = pow(max(dot(effN, H), 0.0), specPow) * specScale * keyStrength;
             float normalMod = (uHasNormalTex == 1) ? (0.7 + 0.35 * max(dot(effN, keyDir), 0.0)) : 1.0;
 
@@ -1412,6 +1425,8 @@ uniform int uOgreMode;
 uniform float uTime;
 uniform float uWindStrength;
 uniform float uWindSpeed;
+uniform vec4 uPushers[8];   // interactive grass: xyz = feet/bottom point, w = radius
+uniform int uPusherCount;
 
 out float vHeightFrac;
 out float vTint;
@@ -1434,6 +1449,25 @@ void main() {
     float phase = uTime * uWindSpeed + aInstancePos.x * 0.55 + aInstancePos.y * 0.42;
     vec2 sway = vec2(sin(phase), cos(phase * 0.73)) * (uWindStrength * 0.36 * tipW);
     vec3 worldPos = aInstancePos + rotP + vec3(sway.x, sway.y, 0.0);
+
+    // Interactive grass: characters, NPCs and moving bodies push the blades aside and flatten them
+    // (keep in sync with ComputeGrassPushOffset in env_systems.cpp)
+    vec2 bend = vec2(0.0);
+    for (int i = 0; i < uPusherCount && i < 8; ++i) {
+        vec4 p = uPushers[i];
+        if (p.z > aInstancePos.z + h || p.z < aInstancePos.z - 0.6) continue;
+        vec2 d = aInstancePos.xy - p.xy;
+        float dist = length(d);
+        float r = max(p.w, 0.05);
+        float f = 1.0 - smoothstep(r * 0.35, r, dist);
+        vec2 dir = dist > 0.001 ? d / dist : vec2(1.0, 0.0);
+        bend += dir * f;
+    }
+    float bl = length(bend);
+    if (bl > 1.0) bend /= bl;
+    float hf = clamp(aBladeLocal.z, 0.0, 1.0);
+    worldPos.xy += bend * (h * 0.75 * hf * hf);
+    worldPos.z -= length(bend) * h * 0.45 * hf;
 
     vHeightFrac = clamp(aBladeLocal.z, 0.0, 1.0);
     vTint = aInstanceParams.w;

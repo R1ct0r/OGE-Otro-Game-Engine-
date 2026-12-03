@@ -40,6 +40,7 @@ void PrintHelp() {
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
         "  --generate-pego-demos <carpeta>    Genera los archivos .oge de las demos PEGO\n"
         "  --verify-character-controls        Personaje PEGO: salto desde reposo y tras caer, pasos\n"
+        "  --verify-environment               Entorno: pasto que se aparta, pasto bajo objetos movidos, lluvia\n"
         "  --verify-pego-audio                Fisicas PEGO + audio\n"
         "  --verify-character                 Personaje ALS, NPC, BOGE, FEGO, entorno (usa Blender)\n"
         "  --verify-boge-calibration          Banco de 13 escenarios BOGE normal vs precalculado\n"
@@ -103,6 +104,7 @@ int RunAll() {
         {"Demos OGRE (guardado + render con sombras)", {{"--verify-ogre-demos"}}},
         {"Trigger boxes + demos PEGO", {{"--verify-triggers"}}},
         {"Controles del personaje (salto, suelo, escalones)", {{"--verify-character-controls"}}},
+        {"Entorno (pasto interactivo, lluvia)", {{"--verify-environment"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -174,6 +176,7 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-ogre-demos") return RunOgreDemosSelfTest();
     if (cmd == "--verify-triggers") return RunTriggerSystemSelfTest();
     if (cmd == "--verify-character-controls") return RunCharacterControlsSelfTest();
+    if (cmd == "--verify-environment") return RunEnvironmentSelfTest();
     if (hasArg && cmd == "--generate-ogre-demos") return RunOgreDemoFilesGenerator(arg);
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);

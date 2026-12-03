@@ -228,6 +228,62 @@ float SamplePaintMask(const GrassSystemData& g, const glm::vec2& localXY) {
     return glm::mix(glm::mix(v00, v10, tx), glm::mix(v01, v11, tx), ty);
 }
 
+/// Hash of the transforms of every non-dynamic object that can hide grass (and of the grass mesh itself).
+/// Dynamic bodies are left out on purpose: they move every frame in play and only push grass aside.
+uint64_t ComputeGrassOccluderSignature(const Scene& scene, const SceneObject& meshObj) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](int64_t v) {
+        h ^= static_cast<uint64_t>(v);
+        h *= 1099511628211ull;
+    };
+    auto mixVec = [&](const glm::vec3& v, float q) {
+        mix(static_cast<int64_t>(std::lround(v.x * q)));
+        mix(static_cast<int64_t>(std::lround(v.y * q)));
+        mix(static_cast<int64_t>(std::lround(v.z * q)));
+    };
+    for (const auto& o : scene.objects) {
+        const bool self = (o.id == meshObj.id);
+        if (!self) {
+            if (o.shape != ShapeType::Box && o.shape != ShapeType::Sphere && o.shape != ShapeType::Cylinder &&
+                o.shape != ShapeType::Capsule && o.shape != ShapeType::Mesh) continue;
+            if (o.pegoType == PegoPhysicsType::WaterVolume) continue;
+            if (o.physicsEnabled && o.motion == MotionType::Dynamic) continue;
+        }
+        mix(static_cast<int64_t>(o.id));
+        mix(static_cast<int64_t>(o.shape));
+        mixVec(o.position, 100.0f);
+        mixVec(o.scale, 1000.0f);
+        mixVec(o.halfExtents, 1000.0f);
+        mix(static_cast<int64_t>(std::lround(o.rotation.x * 1000.0f)));
+        mix(static_cast<int64_t>(std::lround(o.rotation.y * 1000.0f)));
+        mix(static_cast<int64_t>(std::lround(o.rotation.z * 1000.0f)));
+        mix(static_cast<int64_t>(std::lround(o.rotation.w * 1000.0f)));
+        mix(static_cast<int64_t>(o.meshAssetId));
+    }
+    return h;
+}
+
+/// Recomputes only the "inside a solid object" flags of existing tufts (no regeneration), testing each
+/// cluster only against the objects that overlap it.
+void RefreshGrassInteriorFlags(const Scene& scene, const SceneObject& meshObj) {
+    const GrassSystemData& g = meshObj.grass;
+    std::vector<SolidOccluderObb> occluders;
+    GatherSolidOccluders(scene, meshObj.id, 0.12f, occluders);
+    const glm::mat4 worldMat = ComputeObjectWorldMatrix(meshObj);
+    std::vector<SolidOccluderObb> nearOcc;
+    for (auto& cl : g.clusters) {
+        const glm::vec3 cWorld = glm::vec3(worldMat * glm::vec4(cl.localCenter, 1.0f));
+        nearOcc.clear();
+        for (const auto& occ : occluders) {
+            if (glm::length(occ.worldCenter - cWorld) <= occ.worldRadius + cl.boundsRadius) nearOcc.push_back(occ);
+        }
+        for (auto& t : cl.tufts) {
+            t.insideSolidVolume = !nearOcc.empty() &&
+                IsPointInsideSolidOccluders(glm::vec3(worldMat * glm::vec4(t.localPos, 1.0f)), nearOcc);
+        }
+    }
+}
+
 } // namespace
 
 void MeasureMeshForGrass(const Scene& scene, SceneObject& meshObj) {
@@ -461,8 +517,20 @@ void CollectVisibleGrassTufts(
 
     if (g.rebuildDirty || forceRebuildInterior) {
         RebuildGrassClusters(scene, meshObj);
+        g.hasOccluderSignature = false;
     }
     if (g.clusters.empty()) return;
+
+    // A rock / box / platform that hides grass was moved (editor G, keyframed animation, ...):
+    // refresh which tufts are inside solid objects so grass neither pokes through it nor leaves a bald patch.
+    if (g.objectCullingEnabled) {
+        const uint64_t sig = ComputeGrassOccluderSignature(scene, meshObj);
+        if (g.hasOccluderSignature && sig != g.occluderSignature) {
+            RefreshGrassInteriorFlags(scene, meshObj);
+        }
+        g.occluderSignature = sig;
+        g.hasOccluderSignature = true;
+    }
 
     const glm::mat4 worldMat = ComputeObjectWorldMatrix(meshObj);
     const float margin = std::max(g.cullingMarginMeters, 0.5f);
@@ -503,6 +571,56 @@ void CollectVisibleGrassTufts(
             outTufts.push_back(rt);
         }
     }
+}
+
+void CollectGrassPushers(const Scene& scene, const glm::vec3& cameraPos, std::vector<glm::vec4>& outPushers) {
+    struct Cand {
+        glm::vec4 p;
+        float d2;
+    };
+    std::vector<Cand> cands;
+    for (const auto& o : scene.objects) {
+        const glm::vec3 absScale = glm::max(glm::abs(o.scale), glm::vec3(0.01f));
+        if (o.shape == ShapeType::Character || o.shape == ShapeType::Npc) {
+            // Character origin is at the feet
+            const float r = std::clamp(std::max(o.halfExtents.x, o.halfExtents.y) * absScale.x * 1.5f, 0.45f, 1.2f);
+            cands.push_back({glm::vec4(o.position, r), glm::dot(o.position - cameraPos, o.position - cameraPos)});
+        } else if (o.physicsEnabled && o.motion == MotionType::Dynamic &&
+                   (o.shape == ShapeType::Box || o.shape == ShapeType::Sphere || o.shape == ShapeType::Cylinder ||
+                    o.shape == ShapeType::Capsule || o.shape == ShapeType::Mesh)) {
+            glm::vec3 half = glm::abs(o.halfExtents) * absScale;
+            if (o.shape == ShapeType::Mesh) {
+                if (const MeshAsset* a = scene.FindMeshAsset(o.meshAssetId)) half = (a->boundsMax - a->boundsMin) * 0.5f * absScale;
+            }
+            const float r = std::clamp(std::max(half.x, half.y) + 0.15f, 0.25f, 2.5f);
+            const glm::vec3 bottom(o.position.x, o.position.y, o.position.z - half.z);
+            cands.push_back({glm::vec4(bottom, r), glm::dot(o.position - cameraPos, o.position - cameraPos)});
+        }
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    outPushers.clear();
+    for (size_t i = 0; i < cands.size() && static_cast<int>(i) < kMaxGrassPushers; ++i) outPushers.push_back(cands[i].p);
+}
+
+glm::vec3 ComputeGrassPushOffset(const glm::vec3& tuftBase, float tuftHeight, float heightFrac,
+                                 const std::vector<glm::vec4>& pushers) {
+    // Keep in sync with kGrassVertexShader (uPushers block)
+    glm::vec2 bend(0.0f);
+    for (const glm::vec4& p : pushers) {
+        if (p.z > tuftBase.z + tuftHeight || p.z < tuftBase.z - 0.6f) continue; // above the tips / far below
+        const glm::vec2 d(tuftBase.x - p.x, tuftBase.y - p.y);
+        const float dist = glm::length(d);
+        const float r = std::max(p.w, 0.05f);
+        const float e0 = r * 0.35f;
+        const float t = std::clamp((dist - e0) / std::max(r - e0, 1e-4f), 0.0f, 1.0f);
+        const float f = 1.0f - t * t * (3.0f - 2.0f * t);
+        const glm::vec2 dir = (dist > 1e-3f) ? d / dist : glm::vec2(1.0f, 0.0f);
+        bend += dir * f;
+    }
+    const float bl = glm::length(bend);
+    if (bl > 1.0f) bend /= bl;
+    const float k = heightFrac * heightFrac;
+    return glm::vec3(bend * (tuftHeight * 0.75f * k), -glm::length(bend) * tuftHeight * 0.45f * heightFrac);
 }
 
 } // namespace oge

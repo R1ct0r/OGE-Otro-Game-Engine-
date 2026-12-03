@@ -116,6 +116,17 @@ void Renderer::RenderWorldContents(
         const bool rainEnvActive = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
         sh.SetFloat("uRainFog", rainEnvActive ? scene.rain.fogInfluence : 0.0f);
         sh.SetFloat("uRainWetness", rainEnvActive ? scene.rain.wetnessGloss : 0.0f);
+        {
+            const bool shelterMap = rainEnvActive && rainOcclusionReady_ && rainDepthTex_ != 0;
+            sh.SetInt("uHasRainOcclusion", shelterMap ? 1 : 0);
+            if (shelterMap) {
+                sh.SetMat4("uRainViewProj", rainViewProj_);
+                glActiveTexture(GL_TEXTURE0 + 6);
+                glBindTexture(GL_TEXTURE_2D, rainDepthTex_);
+                sh.SetInt("uRainDepthTex", 6);
+                glActiveTexture(GL_TEXTURE0);
+            }
+        }
 
         sh.SetFloat("uTexLodBias", og.textureMipLodBias);
         sh.SetFloat("uShadowContrast", og.shadowContrast);

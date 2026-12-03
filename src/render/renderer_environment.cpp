@@ -331,6 +331,16 @@ void Renderer::DrawGrassForObject(
     grassShader_.SetVec3("uBaseColor", obj.grass.baseColor);
     grassShader_.SetVec3("uTipColor", obj.grass.tipColor);
     grassShader_.SetFloat("uRainFog", scene.rain.enabled ? scene.rain.fogInfluence : 0.0f);
+    {
+        std::vector<glm::vec4> pushers;
+        CollectGrassPushers(scene, camPos, pushers);
+        grassShader_.SetInt("uPusherCount", static_cast<int>(pushers.size()));
+        char uname[24];
+        for (size_t i = 0; i < pushers.size(); ++i) {
+            std::snprintf(uname, sizeof(uname), "uPushers[%d]", static_cast<int>(i));
+            grassShader_.SetVec4(uname, pushers[i]);
+        }
+    }
 
     glDisable(GL_CULL_FACE);
     glBindVertexArray(grassVao_);

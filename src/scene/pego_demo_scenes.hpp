@@ -29,4 +29,13 @@ const char* CharacterDemoFileName(int demoIndex);
 /// Needs character_and_animations/ (ChICO + Mixamo clips); without it the course is built without characters.
 bool CreateCharacterDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
 
+// ---------------------------------------------------------------------------------------------
+// Environment showcase scenes (point 5: rain + grass), listed in the Entorno tab.
+// ---------------------------------------------------------------------------------------------
+inline constexpr int kEnvironmentDemoCount = 1;
+const char* EnvironmentDemoTitle(int demoIndex);
+const char* EnvironmentDemoDescription(int demoIndex);
+const char* EnvironmentDemoFileName(int demoIndex);
+bool CreateEnvironmentDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
+
 } // namespace oge

@@ -3,9 +3,11 @@
 
 #include "character/fbx_importer.hpp"
 #include "core/paths.hpp"
+#include "environment/env_systems.hpp"
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <glm/gtc/quaternion.hpp>
@@ -691,6 +693,134 @@ void BuildCharacterParkour(Scene& s) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Environment demo 1: rain + painted interactive grass on rolling terrain
+// ---------------------------------------------------------------------------------------------
+float EnvTerrainHeight(float x, float y) {
+    // Gentle hills, flat around the start (|x|,|y| < 4) so the characters spawn on level ground
+    const float flat = std::clamp((std::sqrt(x * x + y * y) - 4.0f) / 6.0f, 0.0f, 1.0f);
+    return flat * (0.55f * std::sin(x * 0.23f) * std::cos(y * 0.19f) + 0.25f * std::sin(x * 0.11f + y * 0.07f));
+}
+
+void BuildRainAndGrass(Scene& s) {
+    s.name = "ENTORNO 1 - Lluvia y Pasto";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.0f);
+    s.cameraDistance = 26.0f;
+    s.cameraYaw = -1.0f;
+    s.cameraPitch = 0.55f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 240;
+    s.rain.enabled = true;
+    s.rain.intensity = 0.7f;
+    s.rain.windXY = glm::vec2(2.0f, -0.8f);
+    s.rain.fogInfluence = 0.45f;
+    s.rain.splashIntensity = 0.8f;
+    SceneBuilder b(s);
+
+    // Terrain mesh (40 x 40 m, 1 m cells)
+    MeshAsset terrain;
+    terrain.id = 1;
+    constexpr int kN = 40;
+    constexpr float kHalf = 20.0f;
+    auto pt = [](float x, float y) { return glm::vec3(x, y, EnvTerrainHeight(x, y)); };
+    for (int j = 0; j < kN; ++j) {
+        for (int i = 0; i < kN; ++i) {
+            const float x0 = -kHalf + static_cast<float>(i), x1 = x0 + 1.0f;
+            const float y0 = -kHalf + static_cast<float>(j), y1 = y0 + 1.0f;
+            const glm::vec3 a = pt(x0, y0), bb = pt(x1, y0), c = pt(x1, y1), d = pt(x0, y1);
+            for (const auto& tri : {std::array<glm::vec3, 3>{a, bb, c}, std::array<glm::vec3, 3>{a, c, d}}) {
+                const glm::vec3 n = glm::normalize(glm::cross(tri[1] - tri[0], tri[2] - tri[0]));
+                for (const glm::vec3& p : tri) terrain.vertices.push_back({p, n});
+            }
+        }
+    }
+    terrain.boundsMin = glm::vec3(-kHalf, -kHalf, -1.0f);
+    terrain.boundsMax = glm::vec3(kHalf, kHalf, 1.0f);
+    for (const auto& v : terrain.vertices) {
+        terrain.boundsMin.z = std::min(terrain.boundsMin.z, v.position.z);
+        terrain.boundsMax.z = std::max(terrain.boundsMax.z, v.position.z);
+    }
+    s.meshAssets.push_back(std::move(terrain));
+
+    SceneObject ground;
+    ground.shape = ShapeType::Mesh;
+    ground.meshAssetId = 1;
+    ground.motion = MotionType::Static;
+    ground.pegoType = PegoPhysicsType::Static;
+    ground.physicsEnabled = true;
+    ground.color = ground.initialColor = glm::vec3(0.30f, 0.27f, 0.18f);
+    SceneObject& g = b.Push(std::move(ground), "Terreno con Pasto", glm::vec3(0.0f), glm::quat(1, 0, 0, 0));
+    MeasureMeshForGrass(s, g);
+    g.grass.windStrength = 0.45f;
+    // Paint grass everywhere except a dirt path along X (y in [-1.2, 1.2]) and the shelter floor
+    for (float y = -18.0f; y <= 18.0f; y += 1.5f) {
+        if (std::abs(y) < 2.2f) continue;
+        for (float x = -18.0f; x <= 18.0f; x += 1.5f) {
+            if (x > 4.0f && x < 9.0f && y > 4.5f && y < 9.5f) continue;
+            PaintGrassZone(s, g, glm::vec3(x, y, 0.0f), 1.3f, 1.0f);
+        }
+    }
+    g.grass.rebuildDirty = true;
+
+    AddSun(b);
+
+    // Shelter: no rain under the roof (rain occlusion), dry floor without grass
+    const glm::vec3 shelter(6.5f, 7.0f, EnvTerrainHeight(6.5f, 7.0f));
+    for (int k = 0; k < 4; ++k) {
+        const float sx = (k & 1) ? 2.0f : -2.0f;
+        const float sy = (k & 2) ? 2.0f : -2.0f;
+        b.Box("Poste Refugio " + std::to_string(k + 1), shelter + glm::vec3(sx, sy, 1.3f), {0.12f, 0.12f, 1.5f},
+              {0.40f, 0.30f, 0.20f}, MotionType::Static);
+    }
+    b.Box("Techo Refugio (aqui no llueve)", shelter + glm::vec3(0.0f, 0.0f, 2.9f), {2.5f, 2.5f, 0.12f}, {0.55f, 0.25f, 0.20f}, MotionType::Static);
+
+    // Rocks sitting in the grass: grass does not poke through them
+    const glm::vec3 rockPos[3] = {{-6.0f, 5.0f, 0.0f}, {-9.0f, -6.0f, 0.0f}, {9.0f, -7.0f, 0.0f}};
+    for (int k = 0; k < 3; ++k) {
+        const glm::vec3 p(rockPos[k].x, rockPos[k].y, EnvTerrainHeight(rockPos[k].x, rockPos[k].y) + 0.35f);
+        b.Box("Roca " + std::to_string(k + 1), p, glm::vec3(0.9f, 0.7f, 0.55f), {0.45f, 0.45f, 0.47f}, MotionType::Static,
+              glm::angleAxis(0.6f * static_cast<float>(k + 1), glm::vec3(0, 0, 1)));
+    }
+
+    // Crate pushed across the grass by keyframes (grass hidden under it follows it) - plays with Space or P
+    SceneObject& slider = b.Box("Caja Deslizante (animada)", {-8.0f, -12.0f, EnvTerrainHeight(-8.0f, -12.0f) + 0.5f}, glm::vec3(0.5f),
+                                {0.75f, 0.55f, 0.30f}, MotionType::Kinematic);
+    slider.pegoType = PegoPhysicsType::Kinematic;
+    AddKey(slider, AnimTargetProperty::Location, 0, 1.0f, -8.0f);
+    AddKey(slider, AnimTargetProperty::Location, 0, 120.0f, 8.0f);
+    AddKey(slider, AnimTargetProperty::Location, 0, 240.0f, -8.0f);
+
+    // Balls rolling through the grass (dynamic bodies bend the blades as they pass)
+    for (int k = 0; k < 3; ++k) {
+        SceneObject ball;
+        ball.shape = ShapeType::Sphere;
+        ball.motion = MotionType::Dynamic;
+        ball.physicsEnabled = true;
+        ball.halfExtents = glm::vec3(0.35f);
+        ball.color = ball.initialColor = glm::vec3(0.85f, 0.25f + 0.25f * static_cast<float>(k), 0.20f);
+        ball.InferPegoTypeFromLegacy();
+        const glm::vec3 p(-12.0f + 4.0f * static_cast<float>(k), 10.0f, EnvTerrainHeight(-12.0f + 4.0f * static_cast<float>(k), 10.0f) + 0.6f);
+        SceneObject& bl = b.Push(std::move(ball), "Pelota en el Pasto " + std::to_string(k + 1), p, glm::quat(1, 0, 0, 0));
+        ApplyPegoPreset(bl, PegoPreset::RubberBall);
+        bl.initialLinearVelocity = glm::vec3(2.5f, -1.5f, 0.0f);
+    }
+
+    if (AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 1.5708f)) {
+        AddCompanionNpc(s, b, {-2.0f, 0.0f, 0.0f});
+    }
+}
+
+constexpr const char* kEnvTitles[kEnvironmentDemoCount] = {
+    "ENTORNO 1 - Lluvia y Pasto",
+};
+constexpr const char* kEnvDescriptions[kEnvironmentDemoCount] = {
+    "Terreno con colinas y pasto pintado bajo la lluvia: el pasto se aparta al pasar el personaje, el companero "
+    "y las pelotas; una caja animada lo cruza; rocas sin pasto atravesandolas y un refugio donde no llueve.",
+};
+constexpr const char* kEnvFiles[kEnvironmentDemoCount] = {
+    "entorno_1_lluvia_pasto.oge",
+};
+
 constexpr const char* kCharTitles[kCharacterDemoCount] = {
     "PERSONAJE 1 - Parkour y Companero",
 };
@@ -716,6 +846,22 @@ bool CreateCharacterDemoScene(int demoIndex, Scene& outScene, std::string* outEr
         return true;
     default:
         if (outError) *outError = "Indice de demo de Personaje invalido";
+        return false;
+    }
+}
+
+const char* EnvironmentDemoTitle(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvTitles[i] : ""; }
+const char* EnvironmentDemoDescription(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvDescriptions[i] : ""; }
+const char* EnvironmentDemoFileName(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvFiles[i] : ""; }
+
+bool CreateEnvironmentDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
+    outScene = Scene{};
+    switch (demoIndex) {
+    case 0:
+        BuildRainAndGrass(outScene);
+        return true;
+    default:
+        if (outError) *outError = "Indice de demo de Entorno invalido";
         return false;
     }
 }
