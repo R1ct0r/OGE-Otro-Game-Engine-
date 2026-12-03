@@ -1299,9 +1299,15 @@ void PlayCharacterSession::Step(
             ai.modeDurationSec = NpcRandRange(ai.rngState, 5.5f, 11.5f);
             ai.initialized = true;
         }
-        std::string planSummary;
-        BuildNpcBehaviorSchedule(*npcChar, &planSummary);
-        npcObj.npc.runtimeScheduleSummary = planSummary;
+        // The behavior plan only depends on the NPC's clip list: rebuild it when that changes, not every frame
+        const size_t planKey = npcChar->animations.size() * 2654435761u ^ static_cast<size_t>(npcAid);
+        if (!ai.hasPlanSummary || ai.planSummaryKey != planKey || npcObj.npc.runtimeScheduleSummary.empty()) {
+            std::string planSummary;
+            BuildNpcBehaviorSchedule(*npcChar, &planSummary);
+            npcObj.npc.runtimeScheduleSummary = planSummary;
+            ai.planSummaryKey = planKey;
+            ai.hasPlanSummary = true;
+        }
 
         // Track playable character (or camera reference if standalone) velocity & heading for smooth side/ahead prediction
         const glm::vec3 playerRefPos = charObj ? charObj->position : camera.Target();

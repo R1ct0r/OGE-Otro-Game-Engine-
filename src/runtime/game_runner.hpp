@@ -173,6 +173,9 @@ public:
         float jumpCooldownSec = 0.0f;
         glm::vec2 jumpDirXY{0.0f};
         float jumpSpeedXY = 0.0f;
+        // Cached behavior plan summary (rebuilt only when the NPC clip list changes)
+        size_t planSummaryKey = 0;
+        bool hasPlanSummary = false;
     };
 
 private:
