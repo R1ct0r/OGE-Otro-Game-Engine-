@@ -10,6 +10,11 @@ namespace oge {
 
 namespace {
 
+bool IsLocomotionCycleRole(CharacterAnimRole r) {
+    return r == CharacterAnimRole::Walk || r == CharacterAnimRole::Run ||
+           r == CharacterAnimRole::WalkBack || r == CharacterAnimRole::CrouchWalk;
+}
+
 glm::mat4 ComposeRigMat(const glm::vec3& p, const glm::quat& q) {
     return glm::translate(glm::mat4(1.0f), p) * glm::mat4_cast(glm::normalize(q));
 }
@@ -695,12 +700,31 @@ AlsStepResult AlsAnimator::Update(
             (organicReverse ? (1ull << 40) : 0ull) |
             (overrideSrcRig != nullptr ? (1ull << 41) : 0ull);
         if (nextStateKey != currBaseStateKey_) {
+            // Locomotion phase matching: walk <-> run <-> walk back <-> crouch walk keep the step phase
+            // (same foot forward) instead of restarting the new cycle at frame 0 (double step / foot slide).
+            float carriedPhase01 = -1.0f;
+            if (!useOverride && currBaseClipId_ != 0 && IsLocomotionCycleRole(targetBase->role)) {
+                for (const auto& c : character.animations) {
+                    if (c.id == currBaseClipId_ && IsLocomotionCycleRole(c.role) && c.frameCount > 1) {
+                        const float prevDur = static_cast<float>(c.frameCount - 1) / std::max(c.fps, 1.0f);
+                        float ph = std::fmod(std::max(currBaseTime_, 0.0f), prevDur) / prevDur;
+                        // Walking backwards runs the cycle in mirrored phase relative to forward cycles
+                        if ((c.role == CharacterAnimRole::WalkBack) != (targetBase->role == CharacterAnimRole::WalkBack)) {
+                            ph = std::fmod(ph + 0.5f, 1.0f);
+                        }
+                        carriedPhase01 = ph;
+                        break;
+                    }
+                }
+            }
             prevPoseSnapshot_ = currentPose_;
             prevBaseClipId_ = currBaseClipId_;
             prevBaseTime_ = currBaseTime_;
             currBaseClipId_ = targetBase->id;
             currBaseStateKey_ = nextStateKey;
-            currBaseTime_ = 0.0f;
+            currBaseTime_ = (carriedPhase01 >= 0.0f && targetBase->frameCount > 1)
+                ? carriedPhase01 * static_cast<float>(targetBase->frameCount - 1) / std::max(targetBase->fps, 1.0f)
+                : 0.0f;
             baseBlendAlpha_ = (prevBaseClipId_ == 0 && prevPoseSnapshot_.empty()) ? 1.0f : 0.0f;
         } else {
             currBaseTime_ += clampedDt * basePlaybackRate * targetBase->speedScale;

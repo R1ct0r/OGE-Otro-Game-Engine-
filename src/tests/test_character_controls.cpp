@@ -3,9 +3,11 @@
 
 #include "tests/self_tests.hpp"
 
+#include "character/als_animator.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/scene.hpp"
 #include <iostream>
+#include <string>
 
 namespace oge_editor {
 
@@ -69,6 +71,54 @@ bool JumpFromRestTest(const glm::vec3& start, const char* label) {
     return ok;
 }
 
+oge::CharacterAnimClip MakePhaseClip(uint32_t id, oge::CharacterAnimRole role, int frames) {
+    oge::CharacterAnimClip c;
+    c.id = id;
+    c.role = role;
+    c.name = "clip" + std::to_string(id);
+    c.fps = 24.0f;
+    c.frameCount = frames;
+    c.boneCount = 1;
+    for (int f = 0; f < frames; ++f) {
+        oge::AnimBonePoseSample smp;
+        smp.hasTrack = true;
+        smp.localPos = glm::vec3(static_cast<float>(f) / static_cast<float>(frames - 1), 0.0f, 0.0f); // x = phase
+        c.samples.push_back(smp);
+    }
+    return c;
+}
+
+/// Walk -> Run must keep the step phase (the bone's x stores the cycle phase 0..1).
+bool LocomotionPhaseMatchTest() {
+    oge::CharacterAsset ch;
+    ch.id = 1;
+    ch.bones.resize(1);
+    ch.bones[0].name = "mixamorig:Hips";
+    ch.bindVertices.resize(3);
+    ch.walkSpeed = 1.5f;
+    ch.runSpeed = 4.0f;
+    ch.animations.push_back(MakePhaseClip(10, oge::CharacterAnimRole::Idle, 25));
+    ch.animations.push_back(MakePhaseClip(11, oge::CharacterAnimRole::Walk, 25)); // 1.0 s cycle
+    ch.animations.push_back(MakePhaseClip(12, oge::CharacterAnimRole::Run, 13));  // 0.5 s cycle
+    oge::AlsAnimator anim;
+    anim.Reset(ch);
+    oge::CharacterInputState in;
+    in.moveForward = true;
+    oge::CharacterPhysicsState ph;
+    ph.isGrounded = true;
+    ph.horizontalVelocity = glm::vec3(0.0f, -ch.walkSpeed, 0.0f);
+    const float dt = 1.0f / 100.0f;
+    for (int i = 0; i < 30; ++i) anim.Update(ch, in, ph, nullptr, dt); // walk phase ~0.29
+    in.runHeld = true;
+    ph.horizontalVelocity = glm::vec3(0.0f, -ch.runSpeed, 0.0f);
+    for (int i = 0; i < 25; ++i) anim.Update(ch, in, ph, nullptr, dt); // +0.25 s of run = +0.5 phase
+    const float phase = anim.CurrentBoneLocalPos(0).x;
+    // Kept phase: ~0.29 + 0.5 = ~0.79. Restarted at frame 0 it would be ~0.5.
+    const bool ok = phase > 0.68f && phase < 0.9f;
+    std::cout << "[OGE] Fase de pasos caminar->correr: fase=" << phase << " (esperado ~0.79) -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 } // namespace
 
 int RunCharacterControlsSelfTest() {
@@ -78,6 +128,7 @@ int RunCharacterControlsSelfTest() {
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 0.02f), "2 cm sobre el suelo") && ok;
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 1.0f), "cayendo desde 1 m") && ok;
     oge::PhysicsWorld::ShutdownEngineGlobals();
+    ok = LocomotionPhaseMatchTest() && ok;
     std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");
     return ok ? 0 : 1;
 }

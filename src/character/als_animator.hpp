@@ -115,6 +115,10 @@ public:
     );
 
     const std::string& CurrentStateLabel() const { return stateLabel_; }
+    /// Local position of a bone in the last evaluated pose (read-only; used by self-tests).
+    glm::vec3 CurrentBoneLocalPos(size_t boneIndex) const {
+        return boneIndex < currentPose_.size() ? currentPose_[boneIndex].pos : glm::vec3(0.0f);
+    }
 
 private:
     struct BoneLocalPose {
