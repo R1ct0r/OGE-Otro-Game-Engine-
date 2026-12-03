@@ -41,7 +41,7 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
     };
 
     activeInspectorTabIdx_ = 3;
-    ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.98f, 1.0f), "Clima y Vegetacion PS2");
+    ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.98f, 1.0f), "Clima y Vegetación PS2");
 
     // 1. PS2 Rain System
     if (scene.rain.enabled) {
@@ -55,7 +55,7 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
         ImGui::SetNextItemWidth(140.0f);
         ImGui::SliderFloat("Intensidad", &scene.rain.intensity, 0.05f, 1.0f, "%.2f");
         ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Vel. Caida", &scene.rain.fallSpeed, 6.0f, 38.0f, "%.1f m/s");
+        ImGui::SliderFloat("Vel. Caída", &scene.rain.fallSpeed, 6.0f, 38.0f, "%.1f m/s");
         ImGui::SetNextItemWidth(140.0f);
         ImGui::DragFloat2("Viento X/Y", &scene.rain.windXY.x, 0.1f, -15.0f, 15.0f, "%.1f");
         ImGui::SetNextItemWidth(140.0f);
@@ -65,11 +65,11 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
         ImGui::SetNextItemWidth(140.0f);
         ImGui::SliderFloat("Niebla / Clima PS2", &scene.rain.fogInfluence, 0.0f, 1.0f, "%.2f");
         ImGui::SetNextItemWidth(140.0f);
-        ImGui::SliderFloat("Brillo Humedo", &scene.rain.wetnessGloss, 0.0f, 1.0f, "%.2f");
+        ImGui::SliderFloat("Brillo Húmedo", &scene.rain.wetnessGloss, 0.0f, 1.0f, "%.2f");
         ImGui::SetNextItemWidth(140.0f);
         ImGui::SliderFloat("Opacidad Lluvia", &scene.rain.alpha, 0.10f, 0.95f, "%.2f");
         ImGui::ColorEdit3("Tinte Lluvia", &scene.rain.color.x, ImGuiColorEditFlags_NoInputs);
-        hint("Efecto PS2 con estelas envolventes a camara, impactos en suelo y niebla atmosferica.");
+        hint("Efecto PS2 con estelas envolventes a cámara, impactos en suelo y niebla atmosférica.");
     } else {
         hint("Activa el sistema de lluvia retro estilo PlayStation 2 en la escena 3D.");
     }
@@ -95,7 +95,7 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
     } else {
         GrassSystemData& gr = grassTarget->grass;
         ImGui::Text("Malla: %s", grassTarget->name.c_str());
-        ImGui::TextDisabled("Tamano: %.1fx%.1fx%.1f m | Sup: %.1f m2",
+        ImGui::TextDisabled("Tamaño: %.1fx%.1fx%.1f m | Sup: %.1f m2",
             gr.measuredDimensionsMeters.x,
             gr.measuredDimensionsMeters.y,
             gr.measuredDimensionsMeters.z,
@@ -146,7 +146,7 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
         if (ImGui::Checkbox("Object Culling", &gr.objectCullingEnabled)) {
             gr.rebuildDirty = true;
         }
-        hint("No dibuja pasto dentro ni detras de objetos solidos (con margen de seguridad anti-popping).");
+        hint("No dibuja pasto dentro ni detrás de objetos sólidos (con margen de seguridad anti-popping).");
         if (gr.objectCullingEnabled) {
             ImGui::SetNextItemWidth(135.0f);
             ImGui::SliderFloat("Margen Culling", &gr.cullingMarginMeters, 0.4f, 4.0f, "%.2f m");

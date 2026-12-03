@@ -41,7 +41,7 @@ void EditorUI::DrawInspectorTabNpcs(InspectorTabContext& ctx) {
     };
 
     activeInspectorTabIdx_ = 7;
-    ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.65f, 1.0f), "NPCs - Companero IA (Mixamo)");
+    ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.65f, 1.0f), "NPCs - Compañero IA (Mixamo)");
     hint("Importa un personaje riggeado (Mixamo .fbx) y su carpeta de animaciones.");
 
     if (fbxImportBusy_) {
@@ -52,34 +52,34 @@ void EditorUI::DrawInspectorTabNpcs(InspectorTabContext& ctx) {
     CharacterAsset* npcChar = scene.FindNpcCharacterAsset();
 
     if (fbxImportBusy_) ImGui::BeginDisabled();
-    if (ImGui::Button("Importar Companero (.fbx)", ImVec2(-1.0f, 28.0f))) {
+    if (ImGui::Button("Importar Compañero (.fbx)", ImVec2(-1.0f, 28.0f))) {
         actions.importNpcFbxRequested = true;
     }
     if (fbxImportBusy_) ImGui::EndDisabled();
 
     const bool disableNpcAnim = (npcChar == nullptr) || fbxImportBusy_;
     if (disableNpcAnim) ImGui::BeginDisabled();
-    if (ImGui::Button("Importar Animaciones Companero (.fbx)", ImVec2(-1.0f, 26.0f))) {
+    if (ImGui::Button("Importar Animaciones Compañero (.fbx)", ImVec2(-1.0f, 26.0f))) {
         actions.importNpcAnimationsFolderRequested = true;
     }
     if (disableNpcAnim) ImGui::EndDisabled();
 
     if (!npcObj || !npcChar) ImGui::BeginDisabled();
-    if (ImGui::Button("Aplicar Fisicas de Companero", ImVec2(-1.0f, 26.0f))) {
+    if (ImGui::Button("Aplicar Físicas de Compañero", ImVec2(-1.0f, 26.0f))) {
         actions.applyNpcPhysicsRequested = true;
     }
     if (!npcObj || !npcChar) ImGui::EndDisabled();
 
     if (npcObj && npcChar) {
         ImGui::Separator();
-        ImGui::Checkbox("Companero Activo", &npcObj->npc.enabled);
+        ImGui::Checkbox("Compañero Activo", &npcObj->npc.enabled);
         ImGui::TextColored(ImVec4(0.55f, 0.94f, 0.72f, 1.0f), "%s", npcChar->name.c_str());
-        ImGui::TextDisabled("Huesos: %d | Clips: %d | Fisica: %s",
+        ImGui::TextDisabled("Huesos: %d | Clips: %d | Física: %s",
             static_cast<int>(npcChar->bones.size()),
             static_cast<int>(npcChar->animations.size()),
             npcChar->characterPhysicsApplied ? "Activa" : "Pendiente");
         ImGui::SetNextItemWidth(135.0f);
-        ImGui::SliderFloat("Dist. Companero", &npcObj->npc.followDistanceMeters, 1.2f, 6.0f, "%.1f m");
+        ImGui::SliderFloat("Dist. Compañero", &npcObj->npc.followDistanceMeters, 1.2f, 6.0f, "%.1f m");
         ImGui::SetNextItemWidth(135.0f);
         ImGui::SliderFloat("Vel. Caminar##NPC", &npcObj->npc.walkSpeed, 1.0f, 5.0f, "%.1f m/s");
         ImGui::SetNextItemWidth(135.0f);
@@ -103,7 +103,7 @@ void EditorUI::DrawInspectorTabNpcs(InspectorTabContext& ctx) {
             }
         }
     } else {
-        hint("Importa X Bot.fbx u otra malla Mixamo para crear tu Companero.");
+        hint("Importa X Bot.fbx u otra malla Mixamo para crear tu Compañero.");
     }
     ImGui::EndTabItem();
 }

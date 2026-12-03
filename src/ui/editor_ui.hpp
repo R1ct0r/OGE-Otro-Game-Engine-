@@ -212,6 +212,8 @@ private:
     void DrawInspectorTabBoge(InspectorTabContext& ctx);
     void DrawInspectorTabOgre(InspectorTabContext& ctx);
     void DrawInspectorTabNpcs(InspectorTabContext& ctx);
+    // Fade/slide-in of the inspector tab contents when switching tabs (pair with ImGui::PopStyleVar()).
+    void PushInspectorTabFade(int tabIdx);
 
     void DrawMaterialNodeEditor(
         const Scene& scene,
@@ -243,6 +245,7 @@ private:
     glm::vec2 nodeMenuScreenPos{160.0f, 160.0f};
 
     float toastTimer_ = 0.0f;
+    float toastAge_ = 0.0f;      // seconds since the current notification appeared (entry animation)
     bool toastIsError_ = false;
     std::string toastText_;
 
@@ -270,6 +273,11 @@ private:
     int activeInspectorTabIdx_ = 0;
     int pendingInspectorTabSelectIdx_ = -1;
     static constexpr int kInspectorTabCount = 8;
+
+    // UI animation state
+    float postFxPanelBottomY_ = 0.0f; // bottom edge of the OGRE effects panel (relative to the work area)
+    int tabFadeIdx_ = -1;
+    float tabFadeT_ = 0.0f;
 };
 
 } // namespace oge

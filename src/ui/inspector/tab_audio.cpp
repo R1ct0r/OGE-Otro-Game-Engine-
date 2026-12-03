@@ -18,6 +18,7 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
+#include "ui/ui_theme.hpp"
 
 namespace oge {
 
@@ -42,7 +43,7 @@ void EditorUI::DrawInspectorTabAudio(InspectorTabContext& ctx) {
 
     activeInspectorTabIdx_ = 1;
     ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "Sistema de Audio 3D");
-    hint("Crea objetos de sonido en el viewport (muevelos con G + X/Y/Z).");
+    hint("Crea objetos de sonido en el viewport (muévelos con G + X/Y/Z).");
 
     if (ImGui::Button("Sonido General", ImVec2(128.0f, 28.0f))) {
         actions.addGeneralAudioRequested = true;
@@ -51,7 +52,7 @@ void EditorUI::DrawInspectorTabAudio(InspectorTabContext& ctx) {
     if (ImGui::Button("Sonido Localizado", ImVec2(134.0f, 28.0f))) {
         actions.addLocalizedAudioRequested = true;
     }
-    hint("General: mismo nivel siempre. Localizado: se atenua por distancia y mallas que lo tapan.");
+    hint("General: mismo nivel siempre. Localizado: se atenúa por distancia y mallas que lo tapan.");
 
     ImGui::Separator();
 
@@ -62,6 +63,7 @@ void EditorUI::DrawInspectorTabAudio(InspectorTabContext& ctx) {
     }
     ImGui::TextDisabled("Fuentes de Audio (%d):", audioCount);
     if (ImGui::BeginChild("##OGE_AudioSourceList", ImVec2(-1.0f, 88.0f), true)) {
+        ui::SmoothScrollCurrentWindow();
         for (const auto& ao : scene.objects) {
             if (ao.shape != ShapeType::Audio) continue;
             const bool isSel = (selectedObject && selectedObject->id == ao.id);
@@ -168,13 +170,13 @@ void EditorUI::DrawInspectorTabAudio(InspectorTabContext& ctx) {
             ImGui::SetNextItemWidth(135.0f);
             ImGui::DragFloat("Dist. Max", &selectedObject->audio.maxDistanceMeters, 0.5f, 1.0f, 150.0f, "%.1f m");
             ImGui::SetNextItemWidth(135.0f);
-            ImGui::SliderFloat("Oclusion", &selectedObject->audio.occlusionDamping, 0.0f, 1.0f, "%.2f");
-            hint("Cuanto atenua cada malla u obstaculo que bloquea el sonido.");
-            ImGui::Text("Nivel: %.0f%% | Obstaculos: %d",
+            ImGui::SliderFloat("Oclusión", &selectedObject->audio.occlusionDamping, 0.0f, 1.0f, "%.2f");
+            hint("Cuánto atenúa cada malla u obstáculo que bloquea el sonido.");
+            ImGui::Text("Nivel: %.0f%% | Obstáculos: %d",
                 selectedObject->audio.effectiveGain * 100.0f,
                 selectedObject->audio.occludingHits);
         } else {
-            hint("Emite siempre a volumen constante sin atenuacion ni oclusion.");
+            hint("Emite siempre a volumen constante sin atenuación ni oclusión.");
             ImGui::Text("Nivel: %.0f%%", selectedObject->audio.effectiveGain * 100.0f);
         }
     } else if (audioCount > 0) {

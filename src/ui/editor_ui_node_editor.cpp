@@ -18,6 +18,7 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
+#include "ui/ui_theme.hpp"
 
 namespace oge {
 
@@ -202,6 +203,7 @@ void EditorUI::DrawMaterialNodeEditor(
             }
 
             if (ImGui::BeginPopup("##OGE_MaterialManagerPopup")) {
+                ui::DrawWindowShadow();
                 static char matFilter[64] = {};
                 ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "Gestor de Materiales OGRE");
                 ImGui::SetNextItemWidth(260.0f);
@@ -500,25 +502,21 @@ void EditorUI::DrawMaterialNodeEditor(
 
         ImGui::SetWindowFontScale(std::clamp(graph.zoom, 0.72f, 1.25f));
 
+        // Each card is drawn in two layers: contents first (channel 1), then the card background
+        // (channel 0) sized to the real height of those contents, so controls never spill out.
+        ImDrawListSplitter cardSplitter;
+
         for (size_t ni = 0; ni < graph.nodes.size(); ++ni) {
             OgreNode& node = graph.nodes[ni];
             const glm::vec2 sz = ComputeNodeBodySize(node) * graph.zoom;
             const ImVec2 np0 = worldToScreen(node.canvasPos);
-            const ImVec2 np1(np0.x + sz.x, np0.y + sz.y);
+            ImVec2 np1(np0.x + sz.x, np0.y + sz.y);
 
             const bool selected = (graph.selectedNodeId == node.id);
 
-            // Node background & header
-            draw->AddRectFilled(np0, np1, IM_COL32(32, 35, 43, 245), 6.0f * graph.zoom);
-            draw->AddRectFilled(
-                np0, ImVec2(np1.x, np0.y + headerH),
-                HeaderColorForNode(node.type), 6.0f * graph.zoom, ImDrawFlags_RoundCornersTop
-            );
-            draw->AddRect(
-                np0, np1,
-                selected ? IM_COL32(255, 165, 62, 255) : IM_COL32(255, 255, 255, 34),
-                6.0f * graph.zoom, 0, selected ? 2.2f : 1.0f
-            );
+            cardSplitter.Split(draw, 2);
+            cardSplitter.SetCurrentChannel(draw, 1);
+
             draw->AddText(
                 ImVec2(np0.x + 8.0f * graph.zoom, np0.y + 4.0f * graph.zoom),
                 IM_COL32(245, 247, 250, 255),
@@ -559,13 +557,16 @@ void EditorUI::DrawMaterialNodeEditor(
                 ImGui::SetCursorScreenPos(ImVec2(np0.x + 10.0f * graph.zoom, np0.y + socketsMaxY));
                 ImGui::BeginGroup();
                 const float itemW = std::max(sz.x - 22.0f * graph.zoom, 60.0f);
-                ImGui::PushItemWidth(itemW);
+                // Sliders leave room for their label (longest: "Micro Grano") so it stays inside the card.
+                const float labelReserve = ImGui::CalcTextSize("Micro Grano").x + ImGui::GetStyle().ItemInnerSpacing.x;
+                ImGui::PushItemWidth(std::max(itemW - labelReserve, 50.0f));
 
                 switch (node.type) {
                 case OgreNodeType::Base: {
                     ImGui::ColorEdit3("Color", &node.baseColor.x, ImGuiColorEditFlags_NoInputs);
                     const char* aModes[] = {"Opaco", "Alpha Test", "Alpha Blend"};
                     int am = static_cast<int>(node.gsAlphaMode);
+                    ImGui::SetNextItemWidth(itemW);
                     if (ImGui::Combo("##AlphaM", &am, aModes, 3)) node.gsAlphaMode = static_cast<GsAlphaMode>(am);
                     ImGui::SliderFloat("Alpha", &node.alpha, 0.0f, 1.0f, "%.2f");
                     ImGui::SliderFloat("Rugos.", &node.roughness, 0.05f, 1.0f, "%.2f");
@@ -608,7 +609,7 @@ void EditorUI::DrawMaterialNodeEditor(
                     ImGui::SliderFloat("Brillo", &node.gsSpecular, 0.0f, 1.5f, "%.2f");
                     break;
                 case OgreNodeType::Emissive:
-                    ImGui::ColorEdit3("Emision", &node.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
+                    ImGui::ColorEdit3("Emisión", &node.emissiveColor.x, ImGuiColorEditFlags_NoInputs);
                     ImGui::SliderFloat("Intens.", &node.emissiveIntensity, 0.2f, 5.0f, "%.2f");
                     ImGui::SliderFloat("Pulso Hz", &node.emissivePulseHz, 0.0f, 4.0f, "%.2f");
                     if (ImGui::Button("Cargar Video / Img", ImVec2(itemW, 20.0f * graph.zoom))) {
@@ -617,13 +618,13 @@ void EditorUI::DrawMaterialNodeEditor(
                     }
                     break;
                 case OgreNodeType::Fur:
-                    ImGui::ColorEdit3("Raiz", &node.furRootColor.x, ImGuiColorEditFlags_NoInputs);
+                    ImGui::ColorEdit3("Raíz", &node.furRootColor.x, ImGuiColorEditFlags_NoInputs);
                     ImGui::SameLine();
                     ImGui::ColorEdit3("Punta", &node.furTipColor.x, ImGuiColorEditFlags_NoInputs);
                     ImGui::SliderFloat("Largo", &node.furLengthMeters, 0.02f, 0.35f, "%.2fm");
                     ImGui::SliderFloat("Dens.", &node.furDensity, 8.0f, 64.0f, "%.0f");
                     ImGui::SliderInt("Capas", &node.furShellCount, 4, 16);
-                    ImGui::SliderFloat("Caida", &node.furGravityDroop, 0.0f, 1.0f, "%.2f");
+                    ImGui::SliderFloat("Caída", &node.furGravityDroop, 0.0f, 1.0f, "%.2f");
                     break;
                 case OgreNodeType::Volume:
                     ImGui::ColorEdit3("Color", &node.volumeColor.x, ImGuiColorEditFlags_NoInputs);
@@ -682,8 +683,25 @@ void EditorUI::DrawMaterialNodeEditor(
 
                 ImGui::PopItemWidth();
                 ImGui::EndGroup();
+                np1.y = std::max(np1.y, ImGui::GetItemRectMax().y + 8.0f * graph.zoom);
                 ImGui::PopID();
             }
+
+            // Node background & header (under the contents drawn above)
+            cardSplitter.SetCurrentChannel(draw, 0);
+            draw->AddRectFilled(ImVec2(np0.x + 2.0f, np0.y + 4.0f), ImVec2(np1.x + 2.0f, np1.y + 5.0f),
+                                IM_COL32(0, 0, 0, 70), 7.0f * graph.zoom);
+            draw->AddRectFilled(np0, np1, IM_COL32(32, 35, 43, 245), 6.0f * graph.zoom);
+            draw->AddRectFilled(
+                np0, ImVec2(np1.x, np0.y + headerH),
+                HeaderColorForNode(node.type), 6.0f * graph.zoom, ImDrawFlags_RoundCornersTop
+            );
+            draw->AddRect(
+                np0, np1,
+                selected ? IM_COL32(255, 165, 62, 255) : IM_COL32(255, 255, 255, 34),
+                6.0f * graph.zoom, 0, selected ? 2.2f : 1.0f
+            );
+            cardSplitter.Merge(draw);
 
             // Hit test sockets & node selection on left mouse click
             if (inCanvas && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !nodeGrabActive_) {
@@ -766,6 +784,7 @@ void EditorUI::DrawMaterialNodeEditor(
         }
 
         if (ImGui::BeginPopup("OGRE_AddNodeMenu")) {
+            ui::DrawWindowShadow();
             const glm::vec2 spawnPos = screenToWorld(ImVec2(nodeMenuScreenPos.x, nodeMenuScreenPos.y));
 
             if (editingEnvironment_) {

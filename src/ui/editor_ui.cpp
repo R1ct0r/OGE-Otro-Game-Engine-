@@ -1,5 +1,6 @@
 #include "ui/editor_ui.hpp"
 #include "ui/editor_ui_internal.hpp"
+#include "ui/ui_theme.hpp"
 
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
@@ -27,6 +28,7 @@ bool EditorUI::Initialize(GLFWwindow* window) {
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
 
+    ui::LoadEditorFonts();
     ApplyMinimalistStyle();
 
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
@@ -45,30 +47,7 @@ void EditorUI::Shutdown() {
 }
 
 void EditorUI::ApplyMinimalistStyle() {
-    ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 8.0f;
-    style.PopupRounding = 8.0f;
-    style.FrameRounding = 5.0f;
-    style.WindowBorderSize = 1.0f;
-    style.PopupBorderSize = 1.0f;
-    style.WindowPadding = ImVec2(12.0f, 8.0f);
-    style.ItemSpacing = ImVec2(8.0f, 6.0f);
-
-    ImVec4* colors = style.Colors;
-    colors[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.10f, 0.12f, 0.90f);
-    colors[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.12f, 0.15f, 0.97f);
-    colors[ImGuiCol_Border] = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
-    colors[ImGuiCol_Text] = ImVec4(0.92f, 0.93f, 0.95f, 1.0f);
-    colors[ImGuiCol_TextDisabled] = ImVec4(0.56f, 0.59f, 0.65f, 1.0f);
-    colors[ImGuiCol_Separator] = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.16f, 0.18f, 0.22f, 0.95f);
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.22f, 0.25f, 0.31f, 1.0f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.34f, 0.48f, 1.0f);
-    colors[ImGuiCol_Button] = ImVec4(0.18f, 0.20f, 0.25f, 0.92f);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.25f, 0.31f, 0.42f, 1.0f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.30f, 0.44f, 0.68f, 1.0f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.24f, 0.38f, 0.62f, 0.55f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.28f, 0.46f, 0.75f, 0.75f);
+    ui::ApplyEditorTheme();
 }
 
 bool EditorUI::WantCaptureMouse() const {
@@ -76,6 +55,9 @@ bool EditorUI::WantCaptureMouse() const {
 }
 
 void EditorUI::ShowStatus(const std::string& message, bool isError) {
+    if (message != toastText_ || toastTimer_ <= 0.0f) {
+        toastAge_ = 0.0f; // new message: play the slide/fade-in again
+    }
     toastText_ = message;
     toastIsError_ = isError;
     toastTimer_ = isError ? 6.0f : 3.2f;
@@ -97,6 +79,7 @@ void EditorUI::TriggerNodeGrab(OgreMaterialLibrary& materials, uint32_t activeMa
 void EditorUI::BeginFrame() {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
+    ui::CaptureWheelForSmoothScroll();
     ImGui::NewFrame();
 }
 
@@ -120,8 +103,14 @@ void EditorUI::DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions) {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
     if (ImGui::Begin("##OGE_RenderSwitch", nullptr, kOverlayFlags)) {
-        if (isOgre) ImGui::TextDisabled("Normal");
-        else ImGui::TextUnformatted("Normal");
+        ui::DrawWindowShadow();
+        const float onT = ui::Animate(ImGui::GetID("##OGRE_ToggleAnim"), isOgre ? 1.0f : 0.0f, 16.0f);
+        const ImVec4 textOn = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+        const ImVec4 textOff = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        auto lerpVec = [](const ImVec4& a, const ImVec4& b, float t) {
+            return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
+        };
+        ImGui::TextColored(lerpVec(textOn, textOff, onT), "Normal");
         ImGui::SameLine(0.0f, 8.0f);
 
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -131,21 +120,25 @@ void EditorUI::DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions) {
             actions.toggleRenderModeRequested = true;
         }
         const bool hovered = ImGui::IsItemHovered();
+        const float hoverT = ui::Animate(ImGui::GetID("##OGRE_ToggleHover"), hovered ? 1.0f : 0.0f, 20.0f);
+        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
-        const ImU32 trackCol = isOgre
-            ? (hovered ? IM_COL32(82, 134, 245, 255) : IM_COL32(64, 114, 224, 255))
-            : (hovered ? IM_COL32(78, 84, 98, 255) : IM_COL32(58, 62, 74, 255));
+        const ImU32 offCol = ui::LerpColor(IM_COL32(58, 62, 74, 255), IM_COL32(78, 84, 98, 255), hoverT);
+        const ImU32 onCol = ui::LerpColor(IM_COL32(64, 114, 224, 255), IM_COL32(82, 134, 245, 255), hoverT);
+        const ImU32 trackCol = ui::LerpColor(offCol, onCol, onT);
         draw->AddRectFilled(p, ImVec2(p.x + kSwitchW, p.y + kSwitchH), trackCol, kSwitchH * 0.5f);
         draw->AddRect(p, ImVec2(p.x + kSwitchW, p.y + kSwitchH), IM_COL32(255, 255, 255, 35), kSwitchH * 0.5f);
 
         const float knobR = (kSwitchH - 5.0f) * 0.5f;
-        const float knobX = isOgre ? (p.x + kSwitchW - knobR - 3.0f) : (p.x + knobR + 3.0f);
+        const float knobOffX = p.x + knobR + 3.0f;
+        const float knobOnX = p.x + kSwitchW - knobR - 3.0f;
+        const float knobX = knobOffX + (knobOnX - knobOffX) * onT;
+        draw->AddCircleFilled(ImVec2(knobX, p.y + kSwitchH * 0.5f + 1.0f), knobR, IM_COL32(0, 0, 0, 60));
         draw->AddCircleFilled(ImVec2(knobX, p.y + kSwitchH * 0.5f), knobR, IM_COL32(242, 245, 250, 255));
 
         ImGui::SameLine(0.0f, 8.0f);
-        if (isOgre) ImGui::TextColored(ImVec4(0.45f, 0.72f, 1.0f, 1.0f), "OGRE");
-        else ImGui::TextDisabled("OGRE");
+        ImGui::TextColored(lerpVec(textOff, ImVec4(0.45f, 0.72f, 1.0f, 1.0f), onT), "OGRE");
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -167,7 +160,10 @@ void EditorUI::DrawOgrePostFxPanel(float& bloomIntensity, float& blurIntensity) 
         ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoMove;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ui::AppearFade("##OGE_OgrePostFx"));
     if (ImGui::Begin("##OGE_OgrePostFx", nullptr, kPanelFlags)) {
+        ui::DrawWindowShadow();
+        postFxPanelBottomY_ = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y - viewport->WorkPos.y;
         ImGui::TextColored(ImVec4(0.45f, 0.72f, 1.0f, 1.0f), "Efectos OGRE (PS2)");
         ImGui::Separator();
         ImGui::SetNextItemWidth(155.0f);
@@ -176,6 +172,7 @@ void EditorUI::DrawOgrePostFxPanel(float& bloomIntensity, float& blurIntensity) 
         ImGui::SliderFloat("Blur", &blurIntensity, 0.0f, 1.0f, "%.2f");
     }
     ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void EditorUI::DrawOutlinerPanel(
@@ -203,6 +200,7 @@ void EditorUI::DrawOutlinerPanel(
         ImGuiWindowFlags_NoSavedSettings;
 
     if (ImGui::Begin("##OGE_OutlinerPanel", nullptr, kOutlinerFlags)) {
+        ui::DrawWindowShadow();
         ImGui::TextColored(ImVec4(0.75f, 0.86f, 1.0f, 1.0f), "Outliner");
         ImGui::SameLine();
         ImGui::TextDisabled("(%d)", static_cast<int>(scene.objects.size()));
@@ -212,7 +210,7 @@ void EditorUI::DrawOutlinerPanel(
                 actions.syncLinkedBlendRequested = true;
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Sincronizacion automatica activa con:\n%s\n(Click para resincronizar ahora)", scene.linkedBlendPath.c_str());
+                ImGui::SetTooltip("Sincronización automática activa con:\n%s\n(Click para resincronizar ahora)", scene.linkedBlendPath.c_str());
             }
         } else {
             ImGui::SameLine(panelW - 142.0f);
@@ -220,7 +218,7 @@ void EditorUI::DrawOutlinerPanel(
                 actions.linkBlendFileRequested = true;
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Selecciona el .blend original de Blender para sincronizar cambios automaticamente");
+                ImGui::SetTooltip("Selecciona el .blend original de Blender para sincronizar cambios automáticamente");
             }
         }
         ImGui::SameLine(panelW - 34.0f);
@@ -303,6 +301,7 @@ void EditorUI::DrawOutlinerPanel(
 
             const float childH = std::max(maxH - 68.0f, 70.0f);
             if (ImGui::BeginChild("##OGE_OutlinerTree", ImVec2(-1.0f, childH), false)) {
+                ui::SmoothScrollCurrentWindow();
                 std::unordered_set<uint32_t> presentIds;
                 presentIds.reserve(scene.objects.size());
                 for (const auto& o : scene.objects) {
@@ -393,11 +392,13 @@ void EditorUI::DrawLightPropertiesPanel(SceneObject& lightObj, float topY) {
         ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoMove;
 
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ui::AppearFade("##OGE_LightPanel"));
     if (ImGui::Begin("##OGE_LightPanel", nullptr, kPanelFlags)) {
+        ui::DrawWindowShadow();
         ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.28f, 1.0f), "Luz: %s", lightObj.name.c_str());
         ImGui::Separator();
 
-        const char* types[] = {"Punto (Point)", "Sol (Sun)", "Foco (Spot)", "Area"};
+        const char* types[] = {"Punto (Point)", "Sol (Sun)", "Foco (Spot)", "Área"};
         int typeIdx = static_cast<int>(lightObj.light.type);
         ImGui::SetNextItemWidth(155.0f);
         if (ImGui::Combo("Tipo", &typeIdx, types, 4)) {
@@ -414,7 +415,7 @@ void EditorUI::DrawLightPropertiesPanel(SceneObject& lightObj, float topY) {
         }
         if (lightObj.light.type == LightType::Spot) {
             ImGui::SetNextItemWidth(155.0f);
-            ImGui::SliderFloat("Angulo", &lightObj.light.spotAngleDeg, 10.0f, 135.0f, "%.0f deg");
+            ImGui::SliderFloat("Ángulo", &lightObj.light.spotAngleDeg, 10.0f, 135.0f, "%.0f deg");
             ImGui::SetNextItemWidth(155.0f);
             ImGui::SliderFloat("Suavizado", &lightObj.light.spotBlend, 0.0f, 1.0f, "%.2f");
         }
@@ -424,6 +425,7 @@ void EditorUI::DrawLightPropertiesPanel(SceneObject& lightObj, float topY) {
         ImGui::TextDisabled("G: Mover | R: Rotar | I: Keyframe");
     }
     ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 void EditorUI::Draw3DNavGizmo(const Camera& camera, float rightEdgeX, float topY, UIActions& actions) {
@@ -584,6 +586,8 @@ void EditorUI::DrawPegoAndAudioPanel(
         ImGuiWindowFlags_NoSavedSettings;
 
     if (ImGui::Begin("##OGE_PegoAudioPanel", nullptr, kPanelFlags)) {
+        ui::DrawWindowShadow();
+        ui::SmoothScrollCurrentWindow();
         const ImVec2 winPos = ImGui::GetWindowPos();
         const ImVec2 winSz = ImGui::GetWindowSize();
         inspectorPanelMin_ = glm::vec2(winPos.x, winPos.y);
@@ -598,35 +602,51 @@ void EditorUI::DrawPegoAndAudioPanel(
                                    ogreBloomIntensity, ogreBlurIntensity, topY, actions};
         if (ImGui::BeginTabBar("##OGE_InspectorTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
             if (ImGui::BeginTabItem("PEGO", nullptr, tabFlagsFor(0))) {
+                PushInspectorTabFade(0);
                 DrawInspectorTabPego(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("Audio", nullptr, tabFlagsFor(1))) {
+                PushInspectorTabFade(1);
                 DrawInspectorTabAudio(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("Personaje", nullptr, tabFlagsFor(2))) {
+                PushInspectorTabFade(2);
                 DrawInspectorTabCharacter(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("Entorno", nullptr, tabFlagsFor(3))) {
+                PushInspectorTabFade(3);
                 DrawInspectorTabEnvironment(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("FEGO", nullptr, tabFlagsFor(4))) {
+                PushInspectorTabFade(4);
                 DrawInspectorTabFego(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("BOGE", nullptr, tabFlagsFor(5))) {
+                PushInspectorTabFade(5);
                 DrawInspectorTabBoge(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("OGRE", nullptr, tabFlagsFor(6))) {
+                PushInspectorTabFade(6);
                 DrawInspectorTabOgre(tabCtx);
+                ImGui::PopStyleVar();
             }
 
             if (ImGui::BeginTabItem("NPCs", nullptr, tabFlagsFor(7))) {
+                PushInspectorTabFade(7);
                 DrawInspectorTabNpcs(tabCtx);
+                ImGui::PopStyleVar();
             }
             pendingInspectorTabSelectIdx_ = -1;
             ImGui::EndTabBar();
@@ -656,6 +676,7 @@ bool EditorUI::DrawTimelineBar(Scene& scene, const SceneObject* selectedObject, 
         ImGuiWindowFlags_NoFocusOnAppearing;
 
     if (ImGui::Begin("##OGE_Timeline", nullptr, kTimelineFlags)) {
+        ui::DrawWindowShadow();
         auto& tl = scene.timeline;
         if (tl.frameEnd <= tl.frameStart) {
             tl.frameEnd = tl.frameStart + 100.0f;
@@ -689,7 +710,7 @@ bool EditorUI::DrawTimelineBar(Scene& scene, const SceneObject* selectedObject, 
         if (width > 680.0f) {
             ImGui::SameLine(0.0f, 16.0f);
             ImGui::TextDisabled(
-                "Espacio: Play  |  P: Modo Prueba  |  Shift+A / Click Der: Menu  |  Ctrl+S: Guardar"
+                "Espacio: Play  |  P: Modo Prueba  |  Shift+A / Click Der: Menú  |  Ctrl+S: Guardar"
             );
         }
 
@@ -777,7 +798,7 @@ bool EditorUI::DrawTimelineBar(Scene& scene, const SceneObject* selectedObject, 
         const float badgeW = std::max(txtSize.x + 8.0f, 20.0f);
         draw->AddRectFilled(
             ImVec2(playX - badgeW * 0.5f, p0.y),
-            ImVec2(playX + badgeW * 0.5f, p0.y + 15.0f),
+            ImVec2(playX + badgeW * 0.5f, p0.y + ImGui::GetFontSize() + 2.0f),
             IM_COL32(62, 134, 235, 255),
             3.0f
         );
@@ -857,9 +878,7 @@ UIActions EditorUI::Draw(
             : ((displayedFps_ >= 25.0f)
                 ? ImVec4(0.98f, 0.78f, 0.30f, 1.0f)
                 : ImVec4(1.0f, 0.42f, 0.38f, 1.0f));
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        ui::InlineDivider();
         ImGui::TextColored(col, "%.0f FPS (%.1f ms)", displayedFps_, displayedFrameMs_);
     };
 
@@ -878,10 +897,13 @@ UIActions EditorUI::Draw(
 
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 14.0f, viewport->WorkPos.y + 14.0f), ImGuiCond_Always);
         if (ImGui::Begin("##OGE_PlayModeBadge", nullptr, kOverlayFlags)) {
+            ui::DrawWindowShadow();
             ImGui::TextColored(ImVec4(0.45f, 0.88f, 0.56f, 1.0f), "MODO PRUEBA");
             drawFpsStat();
-            ImGui::SameLine();
-            ImGui::TextDisabled("|  ESC: Salir  |  WASD / Raton: Camara");
+            ui::InlineDivider();
+            ImGui::TextDisabled("ESC: Salir");
+            ui::InlineDivider();
+            ImGui::TextDisabled("WASD / Ratón: Cámara");
         }
         ImGui::End();
         return actions;
@@ -903,32 +925,25 @@ UIActions EditorUI::Draw(
 
     ImGui::SetNextWindowPos(ImVec2(vpLeftX + 14.0f, viewport->WorkPos.y + 14.0f), ImGuiCond_Always);
     if (ImGui::Begin("##OGE_Header", nullptr, kOverlayFlags)) {
-        ImGui::TextUnformatted("OGE");
-        ImGui::SameLine();
-        ImGui::TextDisabled("|");
-        ImGui::SameLine();
+        ui::DrawWindowShadow();
+        ImGui::TextColored(ui::kAccentText, "OGE");
+        ui::InlineDivider();
         ImGui::Text("%s", scene.name.c_str());
 
         if (!materialEditorOpen) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
-            ImGui::TextDisabled("Sistema Metrico (1u = 1m)");
+            ui::InlineDivider();
+            ImGui::TextDisabled("Sistema Métrico (1u = 1m)");
         }
 
         if (!scene.objects.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             ImGui::TextDisabled("t = %.1fs", simulationTimeSec);
         }
 
         drawFpsStat();
 
         if (selectedObject != nullptr) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             if (selectedObject->physicsEnabled && selectedObject->motion == MotionType::Dynamic) {
                 ImGui::TextColored(
                     ImVec4(1.0f, 0.62f, 0.22f, 1.0f),
@@ -944,9 +959,7 @@ UIActions EditorUI::Draw(
                 );
             }
             if (uvEditMode) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("|");
-                ImGui::SameLine();
+                ui::InlineDivider();
                 ImGui::TextColored(
                     ImVec4(0.32f, 0.88f, 1.0f, 1.0f),
                     "AJUSTE UV [G:Mover R:Rotar S:Escalar Tab:Salir] Off(%.2f,%.2f) Esc(%.2f,%.2f)",
@@ -958,27 +971,21 @@ UIActions EditorUI::Draw(
             }
         }
         if (grassPaintObjectId_ != 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             ImGui::TextColored(
                 ImVec4(0.42f, 0.96f, 0.48f, 1.0f),
                 "PINTAR PASTO [Click Izq: Pintar | Click Der/Shift: Borrar | ENTER: Salir]"
             );
         }
         if (wireframeMode) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             ImGui::TextColored(
                 ImVec4(1.0f, 0.72f, 0.28f, 1.0f),
                 "WIREFRAME [H]"
             );
         }
         if (materialAssignObjectId != 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             ImGui::TextColored(
                 ImVec4(1.0f, 0.62f, 0.22f, 1.0f),
                 "ASIGNADOR MATERIALES [Q] (%d caras | Click/Caja: Selec | A: Todo | Shift: + | Ctrl: - | 1-9: Slot | Q: Salir)",
@@ -986,9 +993,7 @@ UIActions EditorUI::Draw(
             );
         }
         if (audioEyedropperSourceId_ != 0) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
+            ui::InlineDivider();
             ImGui::TextColored(
                 ImVec4(0.32f, 0.88f, 1.0f, 1.0f),
                 "CUENTAGOTAS AUDIO [Click Izq sobre Box Trigger en 3D | ESC: Cancelar]"
@@ -999,11 +1004,14 @@ UIActions EditorUI::Draw(
 
     DrawRenderModeSwitch(renderMode, actions);
 
-    float sidePanelTopY = 56.0f;
+    float sidePanelTopTarget = 56.0f;
     if (renderMode == RenderMode::OGRE) {
         DrawOgrePostFxPanel(ogreBloomIntensity, ogreBlurIntensity);
-        sidePanelTopY = 148.0f;
+        // Below the effects panel, whatever its real height is (font / theme changes can't overlap them).
+        sidePanelTopTarget = std::max(148.0f, postFxPanelBottomY_ + 8.0f);
     }
+    // Glide instead of jumping when the OGRE panel appears or disappears.
+    const float sidePanelTopY = ui::Animate(ImGui::GetID("##OGE_SidePanelTop"), sidePanelTopTarget, 18.0f);
 
     if (selectedObject != nullptr && selectedObject->shape == ShapeType::Light) {
         DrawLightPropertiesPanel(*selectedObject, 56.0f);
@@ -1034,18 +1042,31 @@ UIActions EditorUI::Draw(
     }
 
     if (!toastText_.empty() && toastTimer_ > 0.0f) {
+        toastAge_ += deltaTime;
+        const float inT = ui::EaseOutCubic(toastAge_ / 0.22f);
+        const float outT = std::clamp(toastTimer_ / 0.35f, 0.0f, 1.0f);
         ImGui::SetNextWindowPos(
-            ImVec2(vpLeftX + vpWidth * 0.5f, viewport->WorkPos.y + 58.0f),
+            ImVec2(vpLeftX + vpWidth * 0.5f, viewport->WorkPos.y + 58.0f - (1.0f - inT) * 10.0f),
             ImGuiCond_Always,
             ImVec2(0.5f, 0.0f)
         );
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, inT * outT);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 8.0f));
         if (ImGui::Begin("##OGE_StatusToast", nullptr, kOverlayFlags)) {
+            ui::DrawWindowShadow();
             const ImVec4 col = toastIsError_
                 ? ImVec4(1.0f, 0.42f, 0.38f, 1.0f)
                 : ImVec4(0.45f, 0.88f, 0.56f, 1.0f);
+            // Coloured accent bar on the left edge of the notification.
+            const ImVec2 wp = ImGui::GetWindowPos();
+            const ImVec2 ws = ImGui::GetWindowSize();
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(wp.x + 7.0f, wp.y + 7.0f), ImVec2(wp.x + 10.0f, wp.y + ws.y - 7.0f),
+                ImGui::GetColorU32(col), 2.0f);
             ImGui::TextColored(col, "%s", toastText_.c_str());
         }
         ImGui::End();
+        ImGui::PopStyleVar(2);
     }
 
     actions.timelineChanged = DrawTimelineBar(scene, selectedObject, vpLeftX, vpWidth);
@@ -1065,8 +1086,11 @@ UIActions EditorUI::Draw(
         }
     }
 
+    const bool contextMenuVisible = ImGui::IsPopupOpen("OGE_ContextMenu");
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, contextMenuVisible ? ui::AppearFade("OGE_ContextMenu", 0.12f) : 1.0f);
     ImGui::SetNextWindowSize(ImVec2(225.0f, 0.0f), ImGuiCond_Always);
     if (ImGui::BeginPopup("OGE_ContextMenu")) {
+        ui::DrawWindowShadow();
         contextMenuOpen_ = true;
         const bool hasMeshSelection = (selectedObject && selectedObject->shape == ShapeType::Mesh);
         if (contextMenuForObject_) {
@@ -1092,7 +1116,7 @@ UIActions EditorUI::Draw(
                 selectedObject->shape == ShapeType::Capsule
             );
             if (isFluidInteractableObj) {
-                if (ImGui::MenuItem("Interactua con Fluidos", nullptr, selectedObject->interactsWithFluid, hasFluidBox)) {
+                if (ImGui::MenuItem("Interactúa con Fluidos", nullptr, selectedObject->interactsWithFluid, hasFluidBox)) {
                     actions.toggleInteractsWithFluidRequested = true;
                     actions.targetFluidInteractObjId = selectedObject->id;
                 }
@@ -1125,13 +1149,13 @@ UIActions EditorUI::Draw(
                     actions.linkBlendFileRequested = true;
                 }
             }
-            if (ImGui::MenuItem("Anadir Luz")) {
+            if (ImGui::MenuItem("Añadir Luz")) {
                 actions.addLightRequested = true;
             }
-            if (ImGui::MenuItem("Anadir Trigger (Zona)")) {
+            if (ImGui::MenuItem("Añadir Trigger (Zona)")) {
                 actions.addTriggerRequested = true;
             }
-            if (ImGui::MenuItem("Anadir Trigger de Interaccion (F)")) {
+            if (ImGui::MenuItem("Añadir Trigger de Interacción (F)")) {
                 actions.addInteractTriggerRequested = true;
             }
             if (ImGui::MenuItem("Asignar Trigger de Pared", nullptr, false, hasMeshSelection)) {
@@ -1140,7 +1164,7 @@ UIActions EditorUI::Draw(
                     actions.targetWallTriggerObjId = selectedObject->id;
                 }
             }
-            if (ImGui::MenuItem("Anadir Volumen de Agua")) {
+            if (ImGui::MenuItem("Añadir Volumen de Agua")) {
                 actions.addWaterVolumeRequested = true;
             }
             if (isOgre) {
@@ -1158,8 +1182,24 @@ UIActions EditorUI::Draw(
     } else {
         contextMenuOpen_ = false;
     }
+    ImGui::PopStyleVar();
 
     return actions;
+}
+
+void EditorUI::PushInspectorTabFade(int tabIdx) {
+    // Short fade + slide when the visible inspector tab changes. Paired with ImGui::PopStyleVar().
+    if (tabIdx != tabFadeIdx_) {
+        tabFadeIdx_ = tabIdx;
+        tabFadeT_ = 0.0f;
+    } else {
+        tabFadeT_ += ImGui::GetIO().DeltaTime;
+    }
+    const float t = ui::EaseOutCubic(tabFadeT_ / 0.18f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (0.2f + 0.8f * t));
+    if (t < 1.0f) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (1.0f - t) * 6.0f);
+    }
 }
 
 void EditorUI::EndFrame() {

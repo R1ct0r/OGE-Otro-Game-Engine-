@@ -57,7 +57,7 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
     ImGui::Separator();
     const char* presetLabels[] = {
         "Personalizado",
-        "PS2 Clasico (Base)",
+        "PS2 Clásico (Base)",
         "Shadow of the Colossus (Bloom/Niebla)",
         "God of War II (Contraste/Rim)",
         "Gran Turismo 4 (480p/ClearCoat)",
@@ -86,13 +86,13 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
     if (ImGui::CollapsingHeader("1. Graphics Synthesizer & CRT", ImGuiTreeNodeFlags_DefaultOpen)) {
         const char* resModes[] = {
             "512x448i (SotC / MGS3)",
-            "640x448i (NTSC Estandar)",
+            "640x448i (NTSC Estándar)",
             "640x448p (Progresivo GT4/T5)",
             "800x448 (Widescreen)"
         };
         int rIdx = static_cast<int>(og.gsResolution);
         ImGui::SetNextItemWidth(165.0f);
-        if (ImGui::Combo("Resolucion GS", &rIdx, resModes, 4)) {
+        if (ImGui::Combo("Resolución GS", &rIdx, resModes, 4)) {
             og.gsResolution = static_cast<OgreGsResolutionMode>(rIdx);
             markCustom();
         }
@@ -106,7 +106,7 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         if (ImGui::SliderFloat("Dither Bayer", &og.gsDitherStrength, 0.0f, 1.0f, "%.2f")) markCustom();
         if (ImGui::Checkbox("16-bit RGB555 GS", &og.gs16BitQuantize)) markCustom();
         ImGui::SetNextItemWidth(145.0f);
-        if (ImGui::SliderFloat("Snap Vertices", &og.vertexSnapJitter, 0.0f, 1.0f, "%.2f")) markCustom();
+        if (ImGui::SliderFloat("Snap Vértices", &og.vertexSnapJitter, 0.0f, 1.0f, "%.2f")) markCustom();
     }
 
     if (ImGui::CollapsingHeader("2. Bloom & Motion Blur (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -141,7 +141,7 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
             ImGui::PopStyleColor();
         }
 
-        const char* filtModes[] = {"Bilineal Mipmap", "Anisotropico (GT4/Black)", "Nearest Retro"};
+        const char* filtModes[] = {"Bilineal Mipmap", "Anisotrópico (GT4/Black)", "Nearest Retro"};
         int fIdx = static_cast<int>(og.textureFilter);
         ImGui::SetNextItemWidth(165.0f);
         if (ImGui::Combo("Filtrado", &fIdx, filtModes, 3)) {
@@ -166,9 +166,9 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         }
     }
 
-    if (ImGui::CollapsingHeader("4. Iluminacion, Niebla & Baking", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader("4. Iluminación, Niebla & Baking", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::SetNextItemWidth(145.0f);
-        if (ImGui::SliderFloat("Exposicion", &og.exposure, 0.50f, 2.20f, "%.2f")) markCustom();
+        if (ImGui::SliderFloat("Exposición", &og.exposure, 0.50f, 2.20f, "%.2f")) markCustom();
         ImGui::SetNextItemWidth(145.0f);
         if (ImGui::SliderFloat("Contraste EE", &og.shadowContrast, 0.70f, 1.80f, "%.2f")) markCustom();
         ImGui::SetNextItemWidth(145.0f);
@@ -189,7 +189,7 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         ImGui::Separator();
         ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.40f, 1.0f), "LightBaker PS2 (AO + Rebote)");
         ImGui::SetNextItemWidth(145.0f);
-        ImGui::SliderFloat("AO Hemisferica", &og.bakeAoStrength, 0.0f, 1.0f, "%.2f");
+        ImGui::SliderFloat("AO Hemisférica", &og.bakeAoStrength, 0.0f, 1.0f, "%.2f");
         ImGui::SetNextItemWidth(145.0f);
         ImGui::SliderFloat("Rebote Indirecto", &og.bakeBounceIntensity, 0.0f, 1.0f, "%.2f");
         ImGui::SetNextItemWidth(145.0f);
@@ -199,16 +199,16 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
             actions.ogreBakeAllSceneRequested = true;
         }
         ImGui::PopStyleColor();
-        hint("Precalcula AO hemisferica, penumbra 5-tap y radiosity bounce en las mallas.");
+        hint("Precalcula AO hemisférica, penumbra 5-tap y radiosity bounce en las mallas.");
     }
 
-    if (ImGui::CollapsingHeader("5. GodRays Volumetricos (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader("5. GodRays Volumétricos (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.66f, 0.50f, 0.16f, 1.0f));
-        if (ImGui::Button("Anadir Box Volumetrico GodRay", ImVec2(-1.0f, 25.0f))) {
+        if (ImGui::Button("Añadir Box Volumétrico GodRay", ImVec2(-1.0f, 25.0f))) {
             actions.addGodRayBoxRequested = true;
         }
         ImGui::PopStyleColor();
-        hint("Crea un volumen de haces volumetricos estilo PS2. Manipula con G / R / S y Suprimir.");
+        hint("Crea un volumen de haces volumétricos estilo PS2. Manipula con G / R / S y Suprimir.");
         if (selectedObject && selectedObject->shape == ShapeType::GodRay) {
             ImGui::Separator();
             ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.36f, 1.0f), "Activo: %s", selectedObject->name.c_str());

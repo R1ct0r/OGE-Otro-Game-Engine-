@@ -18,6 +18,7 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
+#include "ui/ui_theme.hpp"
 
 namespace oge {
 
@@ -41,8 +42,8 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
     };
 
     activeInspectorTabIdx_ = 5;
-    ImGui::TextColored(ImVec4(1.0f, 0.56f, 0.24f, 1.0f), "BOGE - Destruccion (NVIDIA Blast)");
-    hint("Fractura Voronoi real integrada con colisiones dinamicas de PEGO y acciones del personaje.");
+    ImGui::TextColored(ImVec4(1.0f, 0.56f, 0.24f, 1.0f), "BOGE - Destrucción (NVIDIA Blast)");
+    hint("Fractura Voronoi real integrada con colisiones dinámicas de PEGO y acciones del personaje.");
 
     const bool eligibleForBoge = selectedObject && (
         selectedObject->shape == ShapeType::Box ||
@@ -75,7 +76,7 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
         const char* compLevels[] = {
             "Alta (Voronoi Preciso - Defecto)",
             "Media (Equilibrada)",
-            "Rapida (Ligera)",
+            "Rápida (Ligera)",
             "Personalizada"
         };
         int compIdx = static_cast<int>(selectedObject->boge.complexity);
@@ -104,11 +105,11 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
         }
         ImGui::SetNextItemWidth(135.0f);
         ImGui::SliderFloat("Umbral PEGO", &selectedObject->boge.impactThreshold, 1.0f, 150.0f, "%.1f Ns");
-        hint("Impulso minimo de un objeto dinamico de PEGO para fracturar este objeto.");
+        hint("Impulso mínimo de un objeto dinámico de PEGO para fracturar este objeto.");
         ImGui::SetNextItemWidth(135.0f);
-        ImGui::SliderFloat("Radio Dano", &selectedObject->boge.damageRadiusMeters, 0.3f, 8.0f, "%.2f m");
+        ImGui::SliderFloat("Radio Daño", &selectedObject->boge.damageRadiusMeters, 0.3f, 8.0f, "%.2f m");
         ImGui::SetNextItemWidth(135.0f);
-        ImGui::SliderFloat("Dispersion", &selectedObject->boge.scatterImpulse, 0.0f, 20.0f, "%.1f");
+        ImGui::SliderFloat("Dispersión", &selectedObject->boge.scatterImpulse, 0.0f, 20.0f, "%.1f");
         ImGui::SetNextItemWidth(135.0f);
         ImGui::SliderFloat("Masa Trozos", &selectedObject->boge.fragmentMassScale, 0.1f, 5.0f, "%.2fx");
         if (ImGui::Checkbox("Anclar Base (Estructura)", &selectedObject->boge.supportAnchoredBase)) {
@@ -116,7 +117,7 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
             actions.targetBogeObjId = selectedObject->id;
         }
         ImGui::Checkbox("Precalcular y Desvanecer Trozos", &selectedObject->boge.prebakedDebrisFadeOut);
-        hint("Si esta activo, calcula la trayectoria fisica exacta al romperse, desactiva las colisiones en vivo de las piezas y las desvanece suavemente al quedar quietas. Si esta desactivado, conservan colisiones fisicas normales.");
+        hint("Si está activo, calcula la trayectoria física exacta al romperse, desactiva las colisiones en vivo de las piezas y las desvanece suavemente al quedar quietas. Si está desactivado, conservan colisiones físicas normales.");
         ImGui::ColorEdit3("Color Interior", &selectedObject->boge.interiorColor.x, ImGuiColorEditFlags_NoInputs);
         ImGui::SetNextItemWidth(120.0f);
         if (ImGui::InputInt("Semilla", &selectedObject->boge.randomSeed)) {
@@ -131,10 +132,11 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
             ImGui::OpenPopup("##OGE_BogeAddActionPopup");
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Anadir accion del personaje que rompe este destructible.");
+            ImGui::SetTooltip("Añadir acción del personaje que rompe este destructible.");
         }
 
         if (ImGui::BeginPopup("##OGE_BogeAddActionPopup")) {
+            ui::DrawWindowShadow();
             auto addBogeAction = [&](CharacterAnimRole role, uint32_t clipId, const std::string& label) {
                 for (const auto& ex : selectedObject->boge.destroyActions) {
                     if (ex.role == role && ex.clipId == clipId) return;
@@ -173,6 +175,7 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
         }
 
         if (ImGui::BeginChild("##OGE_BogeActionsList", ImVec2(-1.0f, 84.0f), true)) {
+            ui::SmoothScrollCurrentWindow();
             int removeIdx = -1;
             for (size_t i = 0; i < selectedObject->boge.destroyActions.size(); ++i) {
                 const auto& act = selectedObject->boge.destroyActions[i];
@@ -190,18 +193,18 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
                 );
             }
             if (selectedObject->boge.destroyActions.empty()) {
-                ImGui::TextDisabled("Lista vacia. Pulsa + para anadir acciones.");
+                ImGui::TextDisabled("Lista vacía. Pulsa + para añadir acciones.");
             }
         }
         ImGui::EndChild();
     } else {
-        hint("Pulsa 'Convertir en Destructible' para aplicar fractura Voronoi Blast (tambien interactua con objetos dinamicos de PEGO).");
+        hint("Pulsa 'Convertir en Destructible' para aplicar fractura Voronoi Blast (también interactúa con objetos dinámicos de PEGO).");
     }
     ImGui::Separator();
-    if (ImGui::Button("Cargar Escena Demo Destruccion", ImVec2(-1.0f, 24.0f))) {
+    if (ImGui::Button("Cargar Escena Demo Destrucción", ImVec2(-1.0f, 24.0f))) {
         actions.loadBogeDemoRequested = true;
     }
-    hint("Abre una arena lista con muro rompible, esfera PEGO, ariete kinematico y choque mutuo (pulsa P).");
+    hint("Abre una arena lista con muro rompible, esfera PEGO, ariete cinemático y choque mutuo (pulsa P).");
     ImGui::EndTabItem();
 }
 

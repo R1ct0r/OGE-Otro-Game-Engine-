@@ -41,7 +41,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
     };
 
     activeInspectorTabIdx_ = 0;
-    ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "PEGO - Fisicas Globales");
+    ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "PEGO - Físicas Globales");
     ImGui::SetNextItemWidth(135.0f);
     if (ImGui::DragFloat("Gravedad Z", &scene.pegoGlobal.gravityZ, 0.1f, -40.0f, 20.0f, "%.2f m/s2")) {
         actions.globalGravityChanged = true;
@@ -51,17 +51,17 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
     if (ImGui::Button("Luna")) { scene.pegoGlobal.gravityZ = -1.62f; actions.globalGravityChanged = true; }
     ImGui::SameLine();
     if (ImGui::Button("Cero")) { scene.pegoGlobal.gravityZ = 0.0f; actions.globalGravityChanged = true; }
-    hint("Aceleracion vertical que atrae los cuerpos hacia el suelo.");
+    hint("Aceleración vertical que atrae los cuerpos hacia el suelo.");
 
-    const char* substepsLabels[] = {"60 Hz (Estandar)", "120 Hz (Alta)", "240 Hz (Maxima)"};
+    const char* substepsLabels[] = {"60 Hz (Estándar)", "120 Hz (Alta)", "240 Hz (Máxima)"};
     int subIdx = (scene.pegoGlobal.solverSubsteps >= 4) ? 2 : (scene.pegoGlobal.solverSubsteps >= 2 ? 1 : 0);
     ImGui::SetNextItemWidth(150.0f);
-    if (ImGui::Combo("Precision", &subIdx, substepsLabels, 3)) {
+    if (ImGui::Combo("Precisión", &subIdx, substepsLabels, 3)) {
         scene.pegoGlobal.solverSubsteps = (subIdx == 2) ? 4 : (subIdx == 1 ? 2 : 1);
     }
-    hint("Sub-pasos de calculo; subelo si objetos rapidos atraviesan paredes.");
+    hint("Sub-pasos de cálculo; súbelo si objetos rápidos atraviesan paredes.");
 
-    ImGui::Checkbox("Simulacion Activa", &scene.pegoGlobal.simulationActive);
+    ImGui::Checkbox("Simulación Activa", &scene.pegoGlobal.simulationActive);
     ImGui::SameLine();
     if (ImGui::Button("Reiniciar")) {
         actions.physicsRebuildRequested = true;
@@ -70,16 +70,16 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
     ImGui::Separator();
 
     if (!selectedObject) {
-        hint("Selecciona un objeto en el espacio 3D para asignarle fisicas Jolt, o usa Shift+A para agregar un Trigger.");
+        hint("Selecciona un objeto en el espacio 3D para asignarle físicas Jolt, o usa Shift+A para agregar un Trigger.");
     } else if (selectedObject->shape == ShapeType::Light ||
                selectedObject->shape == ShapeType::Audio ||
                selectedObject->shape == ShapeType::Curve ||
                selectedObject->shape == ShapeType::Empty) {
         ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.22f, 1.0f), "%s", selectedObject->name.c_str());
-        hint("Este tipo de objeto no usa cuerpo fisico PEGO.");
+        hint("Este tipo de objeto no usa cuerpo físico PEGO.");
     } else if (selectedObject->shape == ShapeType::Trigger) {
         ImGui::TextColored(ImVec4(0.32f, 0.92f, 0.56f, 1.0f), "Trigger: %s", selectedObject->name.c_str());
-        hint("Sensor sin colision solida: detecta cuando objetos o el personaje entran a su volumen.");
+        hint("Sensor sin colisión sólida: detecta cuando objetos o el personaje entran a su volumen.");
 
         const char* trigActions[] = {
             "Solo Detectar",
@@ -89,12 +89,12 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
             "Activar Sonido (Audio)",
             "Box de Nado (Agua)",
             "Trigger Pared (Manos)",
-            "Trigger de Interaccion (F)",
-            "Iniciador de Animacion"
+            "Trigger de Interacción (F)",
+            "Iniciador de Animación"
         };
         int actIdx = static_cast<int>(selectedObject->trigger.action);
         ImGui::SetNextItemWidth(188.0f);
-        if (ImGui::Combo("Accion", &actIdx, trigActions, 9)) {
+        if (ImGui::Combo("Acción", &actIdx, trigActions, 9)) {
             selectedObject->trigger.action = static_cast<TriggerActionType>(actIdx);
         }
         if (selectedObject->trigger.action == TriggerActionType::ImpulseUp) {
@@ -153,7 +153,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 "Reproducir y Reversa"
             };
             ImGui::SetNextItemWidth(175.0f);
-            if (ImGui::Combo("Modo Animacion", &modeIdx, interactModes, 2)) {
+            if (ImGui::Combo("Modo Animación", &modeIdx, interactModes, 2)) {
                 selectedObject->trigger.interactPlayMode = (modeIdx == 1)
                     ? TriggerInteractPlayMode::PlayAndReverse
                     : TriggerInteractPlayMode::PlayOnce;
@@ -181,7 +181,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 }
                 ImGui::EndDisabled();
             }
-            hint("El objeto inicia pausado en Modo Prueba/Juego y reproduce su animacion al interactuar (F). 'Reproducir y Reversa' espera 1s tras salir y revierte al estado original. 'Fijar a Objeto' vincula para siempre este trigger al objeto y evita que Shift+S futuros lo muevan.");
+            hint("El objeto inicia pausado en Modo Prueba/Juego y reproduce su animación al interactuar (F). 'Reproducir y Reversa' espera 1s tras salir y revierte al estado original. 'Fijar a Objeto' vincula para siempre este trigger al objeto y evita que Shift+S futuros lo muevan.");
         } else if (selectedObject->trigger.action == TriggerActionType::AnimationTrigger) {
             std::string previewAnim = "(Ninguna malla animada)";
             for (const auto& cand : scene.objects) {
@@ -209,12 +209,12 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 ImGui::EndCombo();
             }
             if (animatedCount == 0 && selectedObject->trigger.targetObjectId == 0) {
-                hint("No hay mallas con animacion en la escena (importa o anade keyframes primero).");
+                hint("No hay mallas con animación en la escena (importa o añade keyframes primero).");
             }
             ImGui::Checkbox("Reproducir en Bucle (Loop)", &selectedObject->trigger.animTriggerLoop);
-            hint("Iniciador automatico: entra al Box Trigger y reproduce la animacion sin pulsar ninguna tecla. Desmarca Bucle para reproducir una vez (inicio a fin).");
+            hint("Iniciador automático: entra al Box Trigger y reproduce la animación sin pulsar ninguna tecla. Desmarca Bucle para reproducir una vez (inicio a fin).");
         } else if (selectedObject->trigger.action == TriggerActionType::WaterSwimVolume) {
-            hint("Superficie superior = nivel del agua. El personaje flotara y nadara al sumergirse.");
+            hint("Superficie superior = nivel del agua. El personaje flotará y nadará al sumergirse.");
         } else if (selectedObject->trigger.action == TriggerActionType::WallTouchIK) {
             if (selectedObject->trigger.lockedToObject && selectedObject->trigger.targetObjectId != 0) {
                 const SceneObject* tgt = scene.FindById(selectedObject->trigger.targetObjectId);
@@ -230,11 +230,11 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
 
         ImGui::Text("Objetos dentro: %d", selectedObject->trigger.activeOverlapCount);
         if (!selectedObject->trigger.lastEnteredName.empty()) {
-            ImGui::TextDisabled("Ultimo: %s", selectedObject->trigger.lastEnteredName.c_str());
+            ImGui::TextDisabled("Último: %s", selectedObject->trigger.lastEnteredName.c_str());
         }
         hint("G: Mover | R: Rotar | S: Escalar | Shift+S sobre una malla mueve el Trigger a su centro de masa.");
     } else if (selectedObject->shape == ShapeType::GodRay) {
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.36f, 1.0f), "GodRay Volumetrico: %s", selectedObject->name.c_str());
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.36f, 1.0f), "GodRay Volumétrico: %s", selectedObject->name.c_str());
         ImGui::ColorEdit3("Color Rayos", &selectedObject->godRay.color.x, ImGuiColorEditFlags_NoInputs);
         ImGui::SetNextItemWidth(145.0f);
         ImGui::SliderFloat("Intensidad", &selectedObject->godRay.intensity, 0.05f, 2.5f, "%.2f");
@@ -247,26 +247,26 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
         ImGui::Checkbox("Alinear con Sol/Luz", &selectedObject->godRay.alignToSunLight);
         if (!selectedObject->godRay.alignToSunLight) {
             ImGui::SetNextItemWidth(145.0f);
-            ImGui::SliderFloat("Inclinacion", &selectedObject->godRay.beamPitchDeg, 5.0f, 89.0f, "%.0f deg");
+            ImGui::SliderFloat("Inclinación", &selectedObject->godRay.beamPitchDeg, 5.0f, 89.0f, "%.0f deg");
             ImGui::SetNextItemWidth(145.0f);
             ImGui::SliderFloat("Azimut", &selectedObject->godRay.beamYawDeg, -180.0f, 180.0f, "%.0f deg");
         }
-        hint("Box Volumetrico PS2: usa G (mover), R (rotar), S (escalar) y Suprimir para eliminar.");
+        hint("Box Volumétrico PS2: usa G (mover), R (rotar), S (escalar) y Suprimir para eliminar.");
     } else {
         ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.22f, 1.0f), "Objeto: %s", selectedObject->name.c_str());
 
         const char* physTypes[] = {
-            "Sin Fisicas",
-            "Rigido Estatico (Static)",
-            "Rigido Dinamico (Dynamic)",
-            "Rigido Cinematico (Kinematic)",
+            "Sin Físicas",
+            "Rígido Estático (Static)",
+            "Rígido Dinámico (Dynamic)",
+            "Rígido Cinemático (Kinematic)",
             "Cuerpo Blando (Soft Body)",
             "Articulado / Motor (Constraint)",
-            "Volumen de Agua (Flotacion)"
+            "Volumen de Agua (Flotación)"
         };
         int pIdx = static_cast<int>(selectedObject->pegoType);
         ImGui::SetNextItemWidth(190.0f);
-        if (ImGui::Combo("Fisica", &pIdx, physTypes, 7)) {
+        if (ImGui::Combo("Física", &pIdx, physTypes, 7)) {
             const PegoPhysicsType prevType = selectedObject->pegoType;
             selectedObject->pegoType = static_cast<PegoPhysicsType>(pIdx);
             selectedObject->pegoPreset = PegoPreset::Custom;
@@ -280,12 +280,12 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
 
         const char* typeDesc = "El objeto no participa en colisiones ni gravedad.";
         switch (selectedObject->pegoType) {
-        case PegoPhysicsType::None:            typeDesc = "Sin simulacion fisica (solo visual/animacion)."; break;
-        case PegoPhysicsType::Static:          typeDesc = "Inmovil; ideal para suelos, muros y escenarios."; break;
+        case PegoPhysicsType::None:            typeDesc = "Sin simulación física (solo visual/animación)."; break;
+        case PegoPhysicsType::Static:          typeDesc = "Inmóvil; ideal para suelos, muros y escenarios."; break;
         case PegoPhysicsType::Dynamic:         typeDesc = "Reacciona a gravedad, masa, empujes y choques."; break;
-        case PegoPhysicsType::Kinematic:       typeDesc = "Se mueve por trayectoria/codigo empujando dinamicos."; break;
+        case PegoPhysicsType::Kinematic:       typeDesc = "Se mueve por trayectoria/código empujando dinámicos."; break;
         case PegoPhysicsType::SoftBody:        typeDesc = "Malla deformable XPBD (telas, gelatina, inflables)."; break;
-        case PegoPhysicsType::ConstraintMotor: typeDesc = "Cuerpo unido mediante bisagra, piston o motor Jolt."; break;
+        case PegoPhysicsType::ConstraintMotor: typeDesc = "Cuerpo unido mediante bisagra, pistón o motor Jolt."; break;
         case PegoPhysicsType::WaterVolume:     typeDesc = "Fluido Jolt: aplica flotabilidad, arrastre y nado a objetos y personaje."; break;
         }
         hint(typeDesc);
@@ -293,10 +293,10 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
         if (selectedObject->pegoType != PegoPhysicsType::None) {
             const char* presetNames[] = {
                 "Personalizado", "Madera / Caja", "Metal Pesado", "Goma / Pelota",
-                "Hielo Resbaladizo", "Piedra / Concreto", "Plataforma Movil",
+                "Hielo Resbaladizo", "Piedra / Concreto", "Plataforma Móvil",
                 "Tela / Bandera", "Gelatina / Esponja", "Pelota Inflable",
-                "Cojin / Goma Blanda", "Puerta con Bisagra", "Molino Motorizado",
-                "Piston / Ascensor", "Pendulo / Cadena", "Union Fija / Soldada",
+                "Cojín / Goma Blanda", "Puerta con Bisagra", "Molino Motorizado",
+                "Pistón / Ascensor", "Péndulo / Cadena", "Unión Fija / Soldada",
                 "Madera Flotante", "Agua Tranquila"
             };
             int preIdx = static_cast<int>(selectedObject->pegoPreset);
@@ -319,22 +319,22 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
             if (selectedObject->pegoType != PegoPhysicsType::SoftBody &&
                 selectedObject->pegoType != PegoPhysicsType::WaterVolume) {
                 const char* colNames[] = {
-                    "Automatico (Mas Preciso)",
+                    "Automático (Más Preciso)",
                     "Caja (BoxShape)",
                     "Esfera (SphereShape)",
-                    "Capsula (CapsuleShape)",
+                    "Cápsula (CapsuleShape)",
                     "Cilindro (CylinderShape)",
-                    "Capsula Afilada (Tapered)",
+                    "Cápsula Afilada (Tapered)",
                     "Envolvente Convexa (Hull)",
-                    "Malla Exacta (Triangulos)"
+                    "Malla Exacta (Triángulos)"
                 };
                 int colIdx = static_cast<int>(selectedObject->collisionShape);
                 ImGui::SetNextItemWidth(190.0f);
-                if (ImGui::Combo("Colision", &colIdx, colNames, 8)) {
+                if (ImGui::Combo("Colisión", &colIdx, colNames, 8)) {
                     selectedObject->collisionShape = static_cast<PegoCollisionShape>(colIdx);
                     actions.physicsRebuildRequested = true;
                 }
-                hint("Automatico elige la forma Jolt mas fiel (Mesh exacta si es estatico o ConvexHull si es dinamico).");
+                hint("Automático elige la forma Jolt más fiel (Mesh exacta si es estático o ConvexHull si es dinámico).");
             }
 
             ImGui::Separator();
@@ -359,26 +359,26 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 if (ImGui::SliderFloat("Flotabilidad", &selectedObject->material.waterBuoyancyScale, 0.1f, 3.5f, "%.2f")) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                 }
-                hint(">1.0 hace que este objeto flote en volumenes de agua PEGO.");
+                hint(">1.0 hace que este objeto flote en volúmenes de agua PEGO.");
             }
 
             if (selectedObject->pegoType == PegoPhysicsType::WaterVolume) {
-                ImGui::TextColored(ImVec4(0.32f, 0.82f, 1.0f, 1.0f), "Parametros de Agua (PEGO)");
+                ImGui::TextColored(ImVec4(0.32f, 0.82f, 1.0f, 1.0f), "Parámetros de Agua (PEGO)");
                 ImGui::SetNextItemWidth(145.0f);
-                ImGui::SliderFloat("Flotacion Agua", &selectedObject->water.buoyancy, 0.2f, 4.0f, "%.2f");
+                ImGui::SliderFloat("Flotación Agua", &selectedObject->water.buoyancy, 0.2f, 4.0f, "%.2f");
                 ImGui::SetNextItemWidth(145.0f);
                 ImGui::SliderFloat("Arrastre Lineal", &selectedObject->water.linearDrag, 0.0f, 3.0f, "%.2f");
                 ImGui::SetNextItemWidth(145.0f);
                 ImGui::SliderFloat("Arrastre Angular", &selectedObject->water.angularDrag, 0.0f, 3.0f, "%.2f");
                 ImGui::SetNextItemWidth(165.0f);
                 ImGui::DragFloat3("Corriente (m/s)", &selectedObject->water.fluidVelocity.x, 0.1f, -15.0f, 15.0f, "%.1f");
-                hint("Cualquier cuerpo dinamico que caiga aqui flotara segun su densidad y la corriente.");
+                hint("Cualquier cuerpo dinámico que caiga aquí flotará según su densidad y la corriente.");
             }
 
             if (selectedObject->pegoType != PegoPhysicsType::SoftBody &&
                 selectedObject->pegoType != PegoPhysicsType::WaterVolume) {
                 ImGui::SetNextItemWidth(135.0f);
-                if (ImGui::SliderFloat("Friccion", &selectedObject->material.friction, 0.0f, 1.5f, "%.2f")) {
+                if (ImGui::SliderFloat("Fricción", &selectedObject->material.friction, 0.0f, 1.5f, "%.2f")) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
                 }
@@ -389,7 +389,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
                 }
-                hint("Restitucion elastica tras un choque (0 = seco, 1 = rebote total).");
+                hint("Restitución elástica tras un choque (0 = seco, 1 = rebote total).");
             }
 
             if (selectedObject->pegoType == PegoPhysicsType::Dynamic ||
@@ -416,24 +416,24 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                     ImGui::SetNextItemWidth(135.0f);
                     ImGui::DragFloat("Amplitud (m)", &selectedObject->kinematicAmplitude, 0.1f, 0.0f, 30.0f, "%.2f m");
                 }
-                hint("Define desplazamiento o giro continuo de plataformas cinematicas.");
+                hint("Define desplazamiento o giro continuo de plataformas cinemáticas.");
             }
 
             if (selectedObject->pegoType == PegoPhysicsType::SoftBody) {
                 ImGui::TextColored(ImVec4(0.55f, 0.88f, 1.0f, 1.0f), "Cuerpo Blando (Soft Body)");
                 ImGui::SetNextItemWidth(135.0f);
-                if (ImGui::DragFloat("Presion", &selectedObject->softBody.pressure, 2.0f, 0.0f, 300.0f, "%.1f")) {
+                if (ImGui::DragFloat("Presión", &selectedObject->softBody.pressure, 2.0f, 0.0f, 300.0f, "%.1f")) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
                 }
-                hint("Presion de aire interno (>0 mantiene el volumen como un globo).");
+                hint("Presión de aire interno (>0 mantiene el volumen como un globo).");
 
                 ImGui::SetNextItemWidth(135.0f);
                 if (ImGui::SliderFloat("Flexibilidad", &selectedObject->softBody.stiffness, 0.0001f, 0.05f, "%.4f")) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
                 }
-                hint("Compliance XPBD: mas bajo = mas rigido; mas alto = mas elastico.");
+                hint("Compliance XPBD: más bajo = más rígido; más alto = más elástico.");
 
                 ImGui::SetNextItemWidth(135.0f);
                 if (ImGui::SliderFloat("Amort. Blando", &selectedObject->softBody.damping, 0.0f, 0.8f, "%.2f")) {
@@ -444,15 +444,15 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
                 }
-                hint("Inmoviliza los vertices superiores (ideal para telas y banderas).");
+                hint("Inmoviliza los vértices superiores (ideal para telas y banderas).");
             }
 
             if (selectedObject->pegoType == PegoPhysicsType::ConstraintMotor) {
                 ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.35f, 1.0f), "Constraint & Motor Jolt");
-                const char* jTypes[] = {"Fija (Fixed)", "Punto (Point)", "Bisagra (Hinge)", "Piston (Slider)", "Distancia", "Cono"};
+                const char* jTypes[] = {"Fija (Fixed)", "Punto (Point)", "Bisagra (Hinge)", "Pistón (Slider)", "Distancia", "Cono"};
                 int jt = static_cast<int>(selectedObject->physicsJoint.type);
                 ImGui::SetNextItemWidth(160.0f);
-                if (ImGui::Combo("Tipo Union", &jt, jTypes, 6)) {
+                if (ImGui::Combo("Tipo Unión", &jt, jTypes, 6)) {
                     selectedObject->physicsJoint.type = static_cast<PhysicsJointType>(jt);
                     selectedObject->pegoPreset = PegoPreset::Custom;
                     actions.physicsRebuildRequested = true;
@@ -486,7 +486,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 if (ImGui::Combo("Eje", &selectedObject->physicsJoint.axisIndex, axes, 3)) {
                     actions.physicsRebuildRequested = true;
                 }
-                if (ImGui::Checkbox("Limites", &selectedObject->physicsJoint.useLimits)) {
+                if (ImGui::Checkbox("Límites", &selectedObject->physicsJoint.useLimits)) {
                     actions.physicsRebuildRequested = true;
                 }
                 if (selectedObject->physicsJoint.useLimits) {
@@ -502,7 +502,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
 
                 if (selectedObject->physicsJoint.type == PhysicsJointType::Hinge ||
                     selectedObject->physicsJoint.type == PhysicsJointType::Slider) {
-                    const char* mModes[] = {"Apagado", "Velocidad", "Posicion"};
+                    const char* mModes[] = {"Apagado", "Velocidad", "Posición"};
                     int mm = static_cast<int>(selectedObject->physicsJoint.motorMode);
                     ImGui::SetNextItemWidth(140.0f);
                     if (ImGui::Combo("Motor", &mm, mModes, 3)) {
@@ -519,7 +519,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                         if (ImGui::DragFloat("Fuerza Max", &selectedObject->physicsJoint.motorMaxForce, 5.0f, 1.0f, 5000.0f, "%.0f N")) {
                             actions.physicsRebuildRequested = true;
                         }
-                        hint("Impulsa la union hasta la velocidad o angulo/posicion objetivo.");
+                        hint("Impulsa la unión hasta la velocidad o ángulo/posición objetivo.");
                     }
                 }
             }

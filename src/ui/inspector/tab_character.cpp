@@ -18,6 +18,7 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
+#include "ui/ui_theme.hpp"
 
 namespace oge {
 
@@ -41,8 +42,8 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
     };
 
     activeInspectorTabIdx_ = 2;
-    ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.34f, 1.0f), "ALS - Personaje y Animacion");
-    hint("Importa tu .fbx con rig de Mixamo y manipulalo en 3D con G / R / S.");
+    ImGui::TextColored(ImVec4(0.98f, 0.72f, 0.34f, 1.0f), "ALS - Personaje y Animación");
+    hint("Importa tu .fbx con rig de Mixamo y manipúlalo en 3D con G / R / S.");
 
     if (fbxImportBusy_) {
         ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.28f, 1.0f), "Importando FBX en segundo plano...");
@@ -64,10 +65,10 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
     if (disableAnimImport) ImGui::EndDisabled();
 
     if (!hasChar) ImGui::BeginDisabled();
-    if (ImGui::Button("Aplicar Fisicas de Personaje", ImVec2(-1.0f, 26.0f))) {
+    if (ImGui::Button("Aplicar Físicas de Personaje", ImVec2(-1.0f, 26.0f))) {
         actions.applyCharacterPhysicsRequested = true;
     }
-    if (ImGui::Button("Crear Camara 3ra Persona", ImVec2(-1.0f, 26.0f))) {
+    if (ImGui::Button("Crear Cámara 3ra Persona", ImVec2(-1.0f, 26.0f))) {
         actions.createThirdPersonCameraRequested = true;
     }
     if (!hasChar) ImGui::EndDisabled();
@@ -81,7 +82,7 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
 
     ImGui::Separator();
     ImGui::Checkbox("Camera Culling (3ra Persona)", &scene.thirdPersonCamera.cameraCullingEnabled);
-    hint("Activa el culling con margen anti-popping en Prueba (P) y Juego Exportado cuando la camara 3ra Persona esta activa.");
+    hint("Activa el culling con margen anti-popping en Prueba (P) y Juego Exportado cuando la cámara 3ra Persona está activa.");
     if (scene.thirdPersonCamera.enabled && scene.thirdPersonCamera.cameraCullingEnabled) {
         ImGui::SetNextItemWidth(130.0f);
         ImGui::SliderFloat("Margen Popping", &scene.thirdPersonCamera.cullingMarginMeters, 1.5f, 10.0f, "%.1f m");
@@ -91,11 +92,11 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
         CharacterAsset& ch = *playableChar;
         ImGui::Separator();
         ImGui::TextColored(ImVec4(0.55f, 0.90f, 0.62f, 1.0f), "%s", ch.name.c_str());
-        ImGui::TextDisabled("Huesos: %d | Vertices: %d | Clips: %d",
+        ImGui::TextDisabled("Huesos: %d | Vértices: %d | Clips: %d",
             static_cast<int>(ch.bones.size()),
             static_cast<int>(ch.bindVertices.size()),
             static_cast<int>(ch.animations.size()));
-        ImGui::TextDisabled("Fisica Jolt: %s | 3ra Persona: %s",
+        ImGui::TextDisabled("Física Jolt: %s | 3ra Persona: %s",
             ch.characterPhysicsApplied ? "Activa" : "Pendiente",
             scene.thirdPersonCamera.enabled ? "Activa" : "Inactiva");
 
@@ -113,9 +114,9 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
 
             if (scene.thirdPersonCamera.enabled) {
                 ImGui::SetNextItemWidth(130.0f);
-                ImGui::SliderFloat("Dist. Camara", &scene.thirdPersonCamera.distanceMeters, 1.8f, 10.0f, "%.1f m");
+                ImGui::SliderFloat("Dist. Cámara", &scene.thirdPersonCamera.distanceMeters, 1.8f, 10.0f, "%.1f m");
                 ImGui::SetNextItemWidth(130.0f);
-                ImGui::SliderFloat("Altura Camara", &scene.thirdPersonCamera.heightOffsetMeters, 0.8f, 2.5f, "%.2f m");
+                ImGui::SliderFloat("Altura Cámara", &scene.thirdPersonCamera.heightOffsetMeters, 0.8f, 2.5f, "%.2f m");
                 ImGui::SetNextItemWidth(130.0f);
                 ImGui::SliderFloat("Desvio Hombro", &scene.thirdPersonCamera.shoulderOffsetMeters, -1.0f, 1.0f, "%.2f m");
             }
@@ -124,7 +125,7 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
         ImGui::Separator();
         ImGui::Text("Animaciones (%d):", static_cast<int>(ch.animations.size()));
         if (capturingClipId_ != 0) {
-            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f), "Pulsa una tecla o combinacion (Esc cancela)...");
+            ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f), "Pulsa una tecla o combinación (Esc cancela)...");
             struct CapKey { ImGuiKey ik; int gk; const char* lbl; };
             static constexpr CapKey kTable[] = {
                 {ImGuiKey_W, GLFW_KEY_W, "W"}, {ImGuiKey_A, GLFW_KEY_A, "A"},
@@ -171,6 +172,7 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
         }
 
         if (ImGui::BeginChild("##AnimList", ImVec2(0.0f, 165.0f), true)) {
+            ui::SmoothScrollCurrentWindow();
             for (auto& clip : ch.animations) {
                 ImGui::PushID(static_cast<int>(clip.id));
                 ImGui::Text("%s", clip.name.c_str());

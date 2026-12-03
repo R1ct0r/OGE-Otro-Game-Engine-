@@ -44,13 +44,13 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
     ImGui::TextColored(ImVec4(0.28f, 0.85f, 1.0f, 1.0f), "FEGO - Fluidos en Tiempo Real (PS2)");
     hint("Inspirado en Cell Fluids: dominio celular 2.5D + emisores, drenajes, fluido inicial y efectores.");
 
-    ImGui::Checkbox("Simulacion FEGO Activa", &scene.fegoSimulationActive);
+    ImGui::Checkbox("Simulación FEGO Activa", &scene.fegoSimulationActive);
     if (ImGui::Button("Reiniciar / Recalcular Fluido", ImVec2(-1.0f, 24.0f))) {
         actions.fegoRebuildRequested = true;
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled("Organizacion en Espacio 3D (G / R / S / Supr):");
+    ImGui::TextDisabled("Organización en Espacio 3D (G / R / S / Supr):");
     if (ImGui::Button("Agregar Contenedor FEGO", ImVec2(-1.0f, 25.0f))) {
         actions.fegoAddContainerRequested = true;
     }
@@ -65,7 +65,7 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
         actions.fegoAddInitialRequested = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Efector / Obstaculo", ImVec2(142.0f, 23.0f))) {
+    if (ImGui::Button("Efector / Obstáculo", ImVec2(142.0f, 23.0f))) {
         actions.fegoAddEffectorRequested = true;
     }
 
@@ -92,7 +92,7 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
         if (obj.interactsWithFluid) ++fluidInteractCount;
     }
     ImGui::TextDisabled("Terrenos/Mallas activas con fluido: %d", fluidInteractCount);
-    hint("Clic derecho en una malla/objeto 3D -> 'Interactua con Fluidos' para que su porcion dentro del box afecte al agua.");
+    hint("Clic derecho en una malla/objeto 3D -> 'Interactúa con Fluidos' para que su porción dentro del box afecte al agua.");
 
     // Sub-volume parameters when an Inflow / Outflow / Initial / Effector is selected
     if (selectedObject && selectedObject->shape == ShapeType::Fluid &&
@@ -155,10 +155,10 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
                 actions.fegoTargetContainerId = activeCont->id;
             }
         }
-        hint("Hornea la simulacion actual como Flowmap continuo (cascadas, fuentes, rios infinitos) con soporte interactivo.");
+        hint("Hornea la simulación actual como Flowmap continuo (cascadas, fuentes, ríos infinitos) con soporte interactivo.");
 
         const char* fegoPresets[] = {
-            "Agua PS2 (Rio / Olas)", "Lava PS2 (Emisiva)", "Petroleo / Lodo Viscoso", "Acido Retro", "Personalizado"
+            "Agua PS2 (Río / Olas)", "Lava PS2 (Emisiva)", "Petróleo / Lodo Viscoso", "Ácido Retro", "Personalizado"
         };
         int fpIdx = static_cast<int>(fd.preset);
         ImGui::SetNextItemWidth(195.0f);
@@ -181,9 +181,9 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
         }
 
         ImGui::SetNextItemWidth(135.0f);
-        if (ImGui::SliderFloat("Tamano X", &fd.sizeX, 2.0f, 40.0f, "%.1f m")) fd.resetRequested = true;
+        if (ImGui::SliderFloat("Tamaño X", &fd.sizeX, 2.0f, 40.0f, "%.1f m")) fd.resetRequested = true;
         ImGui::SetNextItemWidth(135.0f);
-        if (ImGui::SliderFloat("Tamano Y", &fd.sizeY, 2.0f, 40.0f, "%.1f m")) fd.resetRequested = true;
+        if (ImGui::SliderFloat("Tamaño Y", &fd.sizeY, 2.0f, 40.0f, "%.1f m")) fd.resetRequested = true;
         ImGui::SetNextItemWidth(135.0f);
         if (ImGui::SliderFloat("Prof. Max", &fd.maxDepth, 1.0f, 12.0f, "%.1f m")) fd.resetRequested = true;
 
@@ -192,14 +192,14 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
         ImGui::SetNextItemWidth(135.0f);
         if (ImGui::SliderFloat("Vel. Flujo", &fd.flowSpeed, 0.5f, 16.0f, "%.1f")) fd.preset = FegoPs2Preset::Custom;
         ImGui::SetNextItemWidth(135.0f);
-        if (ImGui::SliderFloat("Amortiguacion", &fd.damping, 0.0f, 0.6f, "%.2f")) fd.preset = FegoPs2Preset::Custom;
+        if (ImGui::SliderFloat("Amortiguación", &fd.damping, 0.0f, 0.6f, "%.2f")) fd.preset = FegoPs2Preset::Custom;
         ImGui::SetNextItemWidth(135.0f);
         if (ImGui::SliderFloat("Viscosidad", &fd.velocitySmooth, 0.0f, 0.85f, "%.2f")) fd.preset = FegoPs2Preset::Custom;
         ImGui::Checkbox("Rellenar Bordes (Fill Sides)", &fd.fillSides);
 
         if (ImGui::CollapsingHeader("Apariencia, Espuma y Salpicaduras PS2")) {
             ImGui::SliderFloat("Espuma Rate", &fd.foamRate, 0.0f, 2.0f, "%.2f");
-            ImGui::SliderFloat("Disolucion Espuma", &fd.foamDissolveSpeed, 0.1f, 2.5f, "%.2f");
+            ImGui::SliderFloat("Disolución Espuma", &fd.foamDissolveSpeed, 0.1f, 2.5f, "%.2f");
             ImGui::SliderFloat("Ondas Noise PS2", &fd.waveNoiseAmp, 0.0f, 0.15f, "%.3f");
             ImGui::SliderFloat("Transparencia", &fd.alpha, 0.2f, 1.0f, "%.2f");
             ImGui::SliderFloat("Emisivo (Lava)", &fd.emissiveBoost, 0.0f, 2.0f, "%.2f");
@@ -209,12 +209,12 @@ void EditorUI::DrawInspectorTabFego(InspectorTabContext& ctx) {
             ImGui::Checkbox("Salpicaduras PS2", &fd.enableSplashes);
             if (fd.enableSplashes) {
                 ImGui::SliderFloat("Cant. Salpicaduras", &fd.splashRate, 0.05f, 1.5f, "%.2f");
-                ImGui::SliderFloat("Tamano Gota", &fd.splashScale, 0.04f, 0.35f, "%.2f m");
+                ImGui::SliderFloat("Tamaño Gota", &fd.splashScale, 0.04f, 0.35f, "%.2f m");
                 ImGui::SliderFloat("Impulso Salp.", &fd.splashVelocityScale, 0.2f, 2.5f, "%.2f");
             }
         }
     } else {
-        hint("Agrega un Contenedor FEGO para iniciar la simulacion de fluidos.");
+        hint("Agrega un Contenedor FEGO para iniciar la simulación de fluidos.");
     }
     ImGui::EndTabItem();
 }

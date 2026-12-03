@@ -260,6 +260,10 @@ add_library(OGE_EditorLib STATIC
     src/ui/editor_ui.cpp
     src/ui/editor_ui_internal.hpp
     src/ui/editor_ui_node_editor.cpp
+    src/ui/ui_theme.hpp
+    src/ui/ui_theme.cpp
+    src/ui/fonts/embedded_fonts.hpp
+    src/ui/fonts/roboto_medium_ttf.cpp
     src/ui/inspector/tab_pego.cpp
     src/ui/inspector/tab_audio.cpp
     src/ui/inspector/tab_character.cpp
