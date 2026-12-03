@@ -167,6 +167,9 @@ void AlsAnimator::Reset(const CharacterAsset& character) {
     visualStepOffsetZ_ = 0.0f;
     interactSuppressTimer_ = 0.0f;
     smoothedHipOffsetZ_ = 0.0f;
+    footNormalL_ = glm::vec3(0.0f, 0.0f, 1.0f);
+    footNormalR_ = glm::vec3(0.0f, 0.0f, 1.0f);
+    lastFootTiltDeg_ = 0.0f;
     swimHipSinkZ_ = 0.0f;
     wallLeftBlend_ = 0.0f;
     wallRightBlend_ = 0.0f;
@@ -462,6 +465,7 @@ void AlsAnimator::SolveProceduralFootIK(
         glm::translate(glm::mat4(1.0f), phys.worldPosition) *
         glm::rotate(glm::mat4(1.0f), phys.facingYaw, glm::vec3(0.0f, 0.0f, 1.0f));
 
+    glm::vec3 probedNormal(0.0f, 0.0f, 1.0f);
     auto probeFootDelta = [&](int32_t footIdx, float& outFootTargetZ, float& outDeltaZ) {
         const glm::vec3 footLocal(worldMats[footIdx][3]);
         const glm::vec3 heelWorld = glm::vec3(charToWorld * glm::vec4(footLocal, 1.0f));
@@ -473,10 +477,12 @@ void AlsAnimator::SolveProceduralFootIK(
             const glm::vec3 rayOrigin(probePt.x, probePt.y, phys.worldPosition.z + 0.72f);
             const RaycastHitResult hit = raycast(rayOrigin, glm::vec3(0.0f, 0.0f, -1.0f), 1.45f);
             if (hit.hit) {
+                if (hit.point.z > maxGroundZ) probedNormal = hit.normal;
                 maxGroundZ = std::max(maxGroundZ, hit.point.z);
                 anyHit = true;
             }
         }
+        if (!anyHit) probedNormal = glm::vec3(0.0f, 0.0f, 1.0f);
         if (anyHit) {
             const float relGroundZ = maxGroundZ - phys.worldPosition.z;
             outDeltaZ = std::clamp(relGroundZ, -0.38f, 0.42f);
@@ -492,7 +498,9 @@ void AlsAnimator::SolveProceduralFootIK(
     const float lFootBeforeHipZ = worldMats[sb.leftFoot][3].z;
     const float rFootBeforeHipZ = worldMats[sb.rightFoot][3].z;
     probeFootDelta(sb.leftFoot, lTargetZ, lDelta);
+    const glm::vec3 lGroundN = probedNormal;
     probeFootDelta(sb.rightFoot, rTargetZ, rDelta);
+    const glm::vec3 rGroundN = probedNormal;
 
     // While climbing stairs or standing over a step edge (large left-right foot height delta),
     // cap pelvis drop so a trailing/overhanging foot never drags the character down into the step.
@@ -523,6 +531,49 @@ void AlsAnimator::SolveProceduralFootIK(
         const int32_t p = ch.bones[legBone].parentIndex;
         const glm::mat4 localM = (p >= 0) ? (glm::inverse(worldMats[p]) * worldMats[legBone]) : worldMats[legBone];
         pose[legBone].rot = glm::normalize(glm::quat_cast(glm::mat3(localM)));
+    }
+
+    // Foot-to-slope alignment: planted feet tilt with the ground (ramps, sloped terrain) instead of staying
+    // flat and sinking heel/toes into the slope. Smoothed, limited to 35 deg, fades out while the foot swings.
+    for (size_t i = 0; i < ch.bones.size(); ++i) localMats[i] = ComposeRigMat(pose[i].pos, pose[i].rot);
+    ComputeWorldBoneMatrices(ch, localMats, worldMats);
+    const float cy = std::cos(-phys.facingYaw);
+    const float sy = std::sin(-phys.facingYaw);
+    auto rotOf = [](const glm::mat4& m) {
+        glm::mat3 r(m);
+        for (int c = 0; c < 3; ++c) {
+            const float len = glm::length(r[c]);
+            if (len > 1e-8f) r[c] /= len;
+        }
+        return glm::normalize(glm::quat_cast(r));
+    };
+    lastFootTiltDeg_ = 0.0f;
+    const float nk = std::clamp(dt * 12.0f, 0.0f, 1.0f);
+    struct FootSide { int32_t foot; glm::vec3 groundN; float relGroundZ; glm::vec3* smoothN; };
+    FootSide sides[2] = {
+        {sb.leftFoot, lGroundN, lDelta, &footNormalL_},
+        {sb.rightFoot, rGroundN, rDelta, &footNormalR_},
+    };
+    for (FootSide& side : sides) {
+        // Ground normal into character-local space (inverse facing yaw); ignore walls / steep faces
+        glm::vec3 nLocal(cy * side.groundN.x - sy * side.groundN.y, sy * side.groundN.x + cy * side.groundN.y, side.groundN.z);
+        if (nLocal.z < 0.5f) nLocal = glm::vec3(0.0f, 0.0f, 1.0f);
+        *side.smoothN = glm::normalize(glm::mix(*side.smoothN, glm::normalize(nLocal), nk));
+        const glm::vec3 n = *side.smoothN;
+        const float angle = std::acos(std::clamp(n.z, -1.0f, 1.0f));
+        if (angle < glm::radians(1.0f)) continue;
+        // Planted weight: full when the ankle is within 12 cm of the ground under it, none above 27 cm
+        const float ankleAbove = worldMats[side.foot][3].z - side.relGroundZ;
+        const float planted = 1.0f - std::clamp((ankleAbove - 0.12f) / 0.15f, 0.0f, 1.0f);
+        if (planted <= 0.0f) continue;
+        const float tilt = std::min(angle, glm::radians(35.0f)) * planted;
+        const glm::vec3 axis = glm::normalize(glm::cross(glm::vec3(0.0f, 0.0f, 1.0f), n));
+        const glm::quat q = glm::angleAxis(tilt, axis);
+        const int32_t p = ch.bones[side.foot].parentIndex;
+        const glm::quat footWorld = rotOf(worldMats[side.foot]);
+        const glm::quat parentWorld = (p >= 0) ? rotOf(worldMats[p]) : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        pose[side.foot].rot = glm::normalize(glm::inverse(parentWorld) * (q * footWorld));
+        lastFootTiltDeg_ = std::max(lastFootTiltDeg_, glm::degrees(tilt));
     }
 }
 

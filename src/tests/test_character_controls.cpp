@@ -8,6 +8,7 @@
 #include "runtime/game_runner.hpp"
 #include "runtime/npc_navigation.hpp"
 #include "scene/camera.hpp"
+#include "character/fbx_importer.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/pego_demo_scenes.hpp"
 #include "core/paths.hpp"
@@ -432,6 +433,61 @@ bool SkinningWeightsTest() {
     return ok;
 }
 
+/// Feet follow the slope: ChICO standing on a 20 deg ramp tilts its feet ~20 deg; on flat ground ~0.
+bool FootSlopeAlignTest(bool& skipped) {
+    const std::filesystem::path chico = oge::ProjectPath("character_and_animations/ChICO.fbx");
+    skipped = !std::filesystem::exists(chico);
+    if (skipped) return true;
+    oge::CharacterAsset ch;
+    std::string err;
+    if (!oge::ImportRiggedCharacterFbx(chico.string(), ch, &err)) return false;
+    int animCount = 0;
+    oge::ImportMixamoAnimationsFolder(oge::ProjectPath("character_and_animations").string(), ch, animCount, &err);
+    ch.enableFootIK = true;
+    auto tiltOn = [&](float slopeDeg, float& outPen) {
+        oge::Scene scene;
+        oge::SceneObject ground = MakeCtrlFloor();
+        ground.halfExtents = glm::vec3(5.0f, 3.0f, 0.25f);
+        ground.initialRotation = ground.rotation = glm::angleAxis(glm::radians(-slopeDeg), glm::vec3(0, 1, 0));
+        ground.initialPosition = ground.position = glm::vec3(0.0f);
+        scene.objects.push_back(ground);
+        oge::PhysicsWorld physics;
+        outPen = 0.0f;
+        if (!physics.BuildFromScene(scene)) return -1.0f;
+        const oge::RaycastHit top = physics.RaycastScene(scene, glm::vec3(0, 0, 3), glm::vec3(0, 0, -1), 6.0f);
+        oge::SceneRaycastCallback ray = [&](const glm::vec3& o, const glm::vec3& d, float m) {
+            const oge::RaycastHit h = physics.RaycastScene(scene, o, d, m);
+            oge::RaycastHitResult r;
+            r.hit = h.hit;
+            r.point = h.position;
+            r.normal = h.normal;
+            r.distance = h.distance;
+            return r;
+        };
+        oge::AlsAnimator anim;
+        anim.Reset(ch);
+        oge::CharacterInputState in;
+        oge::CharacterPhysicsState ph;
+        ph.isGrounded = true;
+        ph.worldPosition = top.position;
+        oge::AlsStepResult r;
+        for (int i = 0; i < 90; ++i) r = anim.Update(ch, in, ph, ray, 1.0f / 60.0f);
+        // Deepest sole vertex below the ground plane (character space: origin at the feet, no yaw)
+        float pen = 0.0f;
+        for (const auto& v : r.vertices) pen = std::max(pen, -glm::dot(v.position, top.normal));
+        outPen = pen;
+        return anim.LastFootTiltDeg();
+    };
+    float penFlat = 0.0f, penRamp = 0.0f;
+    const float flat = tiltOn(0.0f, penFlat);
+    const float ramp = tiltOn(20.0f, penRamp);
+    const bool ok = flat >= 0.0f && flat < 2.0f && ramp > 15.0f && ramp < 22.0f && penRamp < penFlat + 0.03f;
+    std::cout << "[OGE] Pies siguen la pendiente: plano=" << flat << " grados, rampa 20 grados=" << ramp
+              << " (hundimiento de la suela: plano=" << penFlat << " m, rampa=" << penRamp << " m) -> "
+              << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 } // namespace
 
 int RunCharacterControlsSelfTest() {
@@ -444,6 +500,8 @@ int RunCharacterControlsSelfTest() {
     ok = CoyoteJumpTest() && ok;
     ok = NpcLedgeJumpTest() && ok;
     ok = CharacterDemoTest() && ok;
+    bool footSkipped = false;
+    ok = FootSlopeAlignTest(footSkipped) && ok;
     bool climbSkipped = false;
     ok = CompanionClimbsLedgeInDemoTest(climbSkipped) && ok;
     if (climbSkipped) std::cout << "[OGE] (omitida: faltan character_and_animations/ChICO.fbx)\n";

@@ -115,6 +115,8 @@ public:
     );
 
     const std::string& CurrentStateLabel() const { return stateLabel_; }
+    /// Largest foot tilt applied by the slope alignment in the last update (degrees; for tests / debug).
+    float LastFootTiltDeg() const { return lastFootTiltDeg_; }
     /// Local position of a bone in the last evaluated pose (read-only; used by self-tests).
     glm::vec3 CurrentBoneLocalPos(size_t boneIndex) const {
         return boneIndex < currentPose_.size() ? currentPose_[boneIndex].pos : glm::vec3(0.0f);
@@ -172,6 +174,9 @@ private:
     float interactSuppressTimer_ = 0.0f;
 
     float smoothedHipOffsetZ_ = 0.0f;
+    glm::vec3 footNormalL_{0.0f, 0.0f, 1.0f}; // smoothed ground normal under each foot (character space)
+    glm::vec3 footNormalR_{0.0f, 0.0f, 1.0f};
+    float lastFootTiltDeg_ = 0.0f;
     float swimHipSinkZ_ = 0.0f;
     float smoothedLeftFootTargetZ_ = 0.0f;
     float smoothedRightFootTargetZ_ = 0.0f;
