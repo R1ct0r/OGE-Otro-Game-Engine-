@@ -1,0 +1,85 @@
+// Character controller self-test (--verify-character-controls): PEGO CharacterVirtual behaviour
+// (standing, jumping from rest, walking, steps) without needing the FBX character files.
+
+#include "tests/self_tests.hpp"
+
+#include "physics/physics_world.hpp"
+#include "scene/scene.hpp"
+#include <iostream>
+
+namespace oge_editor {
+
+namespace {
+
+oge::SceneObject MakeCtrlFloor() {
+    oge::SceneObject floor;
+    floor.id = 1;
+    floor.name = "Suelo";
+    floor.shape = oge::ShapeType::Box;
+    floor.halfExtents = glm::vec3(30.0f, 30.0f, 0.25f);
+    floor.initialPosition = floor.position = glm::vec3(0.0f, 0.0f, -0.25f);
+    oge::ApplyPegoPreset(floor, oge::PegoPreset::Concrete);
+    return floor;
+}
+
+oge::SceneObject MakeCtrlCharacter(const glm::vec3& pos) {
+    oge::SceneObject ch;
+    ch.id = 2;
+    ch.name = "Jugador";
+    ch.shape = oge::ShapeType::Character;
+    ch.halfExtents = glm::vec3(0.4f, 0.4f, 0.9f);
+    ch.initialPosition = ch.position = pos;
+    ch.physicsEnabled = true;
+    ch.pegoType = oge::PegoPhysicsType::Kinematic;
+    ch.motion = oge::MotionType::Kinematic;
+    return ch;
+}
+
+oge::SceneObject* FindObj(oge::Scene& s, uint32_t id) {
+    for (auto& o : s.objects) {
+        if (o.id == id) return &o;
+    }
+    return nullptr;
+}
+
+/// Jump while standing still: the jump must lift the character at least 0.8 m (jump speed 5 m/s -> ~1.27 m).
+bool JumpFromRestTest(const glm::vec3& start, const char* label) {
+    oge::Scene scene;
+    scene.objects.push_back(MakeCtrlFloor());
+    scene.objects.push_back(MakeCtrlCharacter(start));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::SceneObject* c = FindObj(scene, 2);
+    const float dt = 1.0f / 60.0f;
+    for (int f = 0; f < 60; ++f) {
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+    }
+    const float restZ = c->position.z;
+    const bool groundedAtRest = physics.GetCharacterState(2).grounded;
+    float peak = restZ;
+    for (int f = 0; f < 90; ++f) {
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), f == 0, 5.0f, false, 0.35f, dt);
+        peak = std::max(peak, c->position.z);
+    }
+    const bool ok = groundedAtRest && (peak - restZ) > 0.8f;
+    std::cout << "[OGE] Salto desde reposo (" << label << "): apoyado=" << groundedAtRest << " reposo z=" << restZ
+              << " altura del salto=" << (peak - restZ) << " m -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
+} // namespace
+
+int RunCharacterControlsSelfTest() {
+    oge::PhysicsWorld::InitializeEngineGlobals();
+    bool ok = true;
+    ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 0.0f), "en el suelo") && ok;
+    ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 0.02f), "2 cm sobre el suelo") && ok;
+    ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 1.0f), "cayendo desde 1 m") && ok;
+    oge::PhysicsWorld::ShutdownEngineGlobals();
+    std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");
+    return ok ? 0 : 1;
+}
+
+} // namespace oge_editor

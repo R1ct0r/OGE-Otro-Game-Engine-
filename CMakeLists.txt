@@ -313,6 +313,7 @@ add_executable(OGE_Tests
     src/tests/test_ogre.cpp
     src/tests/test_ogre_demos.cpp
     src/tests/test_triggers.cpp
+    src/tests/test_character_controls.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

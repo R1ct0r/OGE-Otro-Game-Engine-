@@ -2053,10 +2053,13 @@ void PhysicsWorld::StepCharacter(
             0.55f,
             charObj.id
         );
+        // Snap onto the floor when the feet sank into it (tunneling) or hover a hair above it.
+        // The snap lands EXACTLY on the surface: lifting to +2 cm used to keep the capsule hovering forever
+        // after any fall (never touching -> never OnGround -> jumping was impossible).
         if (meshFloor.hit && meshFloor.normal.z >= 0.56f &&
             meshFloor.position.z >= charObj.position.z - 0.06f &&
             meshFloor.position.z <= charObj.position.z + 0.42f) {
-            const glm::vec3 rescued(charObj.position.x, charObj.position.y, meshFloor.position.z + 0.02f);
+            const glm::vec3 rescued(charObj.position.x, charObj.position.y, meshFloor.position.z + 0.0005f);
             rt.controller->SetPosition(JPH::RVec3(rescued.x, rescued.y, rescued.z));
             JPH::Vec3 v = rt.controller->GetLinearVelocity();
             if (v.GetZ() < 0.0f) v.SetZ(0.0f);
