@@ -160,6 +160,8 @@ void AlsAnimator::Reset(const CharacterAsset& character) {
     wasAirborne_ = false;
     airborneElapsed_ = 0.0f;
     jumpPeakVz_ = std::max(character.jumpSpeed, 1.0f);
+    lastAirVz_ = 0.0f;
+    landingRecoverySec_ = 0.0f;
     prevPhysZ_ = 0.0f;
     hasPrevPhysZ_ = false;
     visualStepOffsetZ_ = 0.0f;
@@ -627,6 +629,7 @@ AlsStepResult AlsAnimator::Update(
 
     if (useOverride) {
         wasAirborne_ = false;
+        landingRecoverySec_ = 0.0f;
         targetBase = externalOverride->clip;
         overrideSrcRig = externalOverride->sourceRig;
         baseLoop = externalOverride->loop;
@@ -636,6 +639,7 @@ AlsStepResult AlsAnimator::Update(
         stateLabel_ = externalOverride->stateLabel.empty() ? targetBase->name : externalOverride->stateLabel;
     } else if (physics.inWater) {
         wasAirborne_ = false;
+        landingRecoverySec_ = 0.0f;
         targetBase = FindClipByRole(character, CharacterAnimRole::Swim);
         stateLabel_ = "Nadando (Superficie)";
         baseLoop = true;
@@ -652,9 +656,28 @@ AlsStepResult AlsAnimator::Update(
         }
         airborneElapsed_ += clampedDt;
         jumpPeakVz_ = std::max(jumpPeakVz_, std::abs(physics.verticalVelocity));
+        lastAirVz_ = physics.verticalVelocity;
+        landingRecoverySec_ = 0.0f;
     } else {
+        const CharacterAnimClip* landClip = FindClipByRole(character, CharacterAnimRole::Jump);
+        if (wasAirborne_) {
+            // Just touched down: after a real fall, finish the jump clip's own landing (knees absorb the impact)
+            // instead of snapping straight into idle/walk. Longer for harder falls, short when already moving.
+            const float fallSpeed = -lastAirVz_;
+            if (landClip && fallSpeed > 3.0f && airborneElapsed_ > 0.25f) {
+                landingRecoverySec_ = moveInput ? 0.12f : std::clamp(0.18f + (fallSpeed - 3.0f) * 0.04f, 0.18f, 0.42f);
+            }
+        }
         wasAirborne_ = false;
-        if (input.crouchHeld) {
+        if (landingRecoverySec_ > 0.0f && moveInput) {
+            landingRecoverySec_ = std::min(landingRecoverySec_, 0.12f);
+        }
+        if (landingRecoverySec_ > 0.0f && landClip && !input.crouchHeld) {
+            landingRecoverySec_ -= clampedDt;
+            targetBase = landClip;
+            stateLabel_ = "Aterrizando";
+            baseLoop = false;
+        } else if (input.crouchHeld) {
             if (isMoving) {
                 targetBase = FindClipByRole(character, CharacterAnimRole::CrouchWalk);
                 if (!targetBase) targetBase = FindClipByRole(character, CharacterAnimRole::CrouchIdle);

@@ -332,6 +332,48 @@ bool LocomotionPhaseMatchTest() {
     return ok;
 }
 
+/// Landing: a hard fall plays a short landing (jump clip end) before idle; a tiny drop goes straight to idle.
+bool LandingRecoveryTest() {
+    oge::CharacterAsset ch;
+    ch.id = 1;
+    ch.bones.resize(1);
+    ch.bones[0].name = "mixamorig:Hips";
+    ch.bindVertices.resize(3);
+    ch.animations.push_back(MakePhaseClip(10, oge::CharacterAnimRole::Idle, 25));
+    ch.animations.push_back(MakePhaseClip(13, oge::CharacterAnimRole::Jump, 30));
+    auto run = [&](float fallVz, float airSec, bool moving, float& outLandingSec) {
+        oge::AlsAnimator anim;
+        anim.Reset(ch);
+        oge::CharacterInputState in;
+        in.moveForward = moving;
+        oge::CharacterPhysicsState ph;
+        const float dt = 1.0f / 100.0f;
+        ph.isGrounded = true;
+        for (int i = 0; i < 20; ++i) anim.Update(ch, in, ph, nullptr, dt);
+        ph.isGrounded = false;
+        ph.verticalVelocity = fallVz;
+        for (int i = 0; i < static_cast<int>(airSec / dt); ++i) anim.Update(ch, in, ph, nullptr, dt);
+        ph.isGrounded = true;
+        ph.verticalVelocity = 0.0f;
+        outLandingSec = 0.0f;
+        bool backToNormal = false;
+        for (int i = 0; i < 100; ++i) {
+            anim.Update(ch, in, ph, nullptr, dt);
+            if (anim.CurrentStateLabel() == "Aterrizando") outLandingSec += dt;
+            else backToNormal = true;
+        }
+        return backToNormal;
+    };
+    float hard = 0.0f, soft = 0.0f, moving = 0.0f;
+    const bool a = run(-8.0f, 0.8f, false, hard);
+    const bool b = run(-1.0f, 0.15f, false, soft);
+    const bool c = run(-8.0f, 0.8f, true, moving);
+    const bool ok = a && b && c && hard > 0.25f && hard < 0.45f && soft == 0.0f && moving > 0.0f && moving <= 0.13f;
+    std::cout << "[OGE] Aterrizaje: caida fuerte=" << hard << " s, en movimiento=" << moving << " s, pequeno escalon=" << soft
+              << " s -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 } // namespace
 
 int RunCharacterControlsSelfTest() {
@@ -349,6 +391,7 @@ int RunCharacterControlsSelfTest() {
     if (climbSkipped) std::cout << "[OGE] (omitida: faltan character_and_animations/ChICO.fbx)\n";
     oge::PhysicsWorld::ShutdownEngineGlobals();
     ok = LocomotionPhaseMatchTest() && ok;
+    ok = LandingRecoveryTest() && ok;
     std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");
     return ok ? 0 : 1;
 }

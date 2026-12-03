@@ -163,6 +163,8 @@ private:
     float airborneElapsed_ = 0.0f;
     float estimatedAirDuration_ = 0.75f;
     float jumpPeakVz_ = 5.8f;
+    float lastAirVz_ = 0.0f;          // vertical speed on the last airborne frame
+    float landingRecoverySec_ = 0.0f; // > 0 while the jump clip's landing part plays after touchdown
 
     float prevPhysZ_ = 0.0f;
     bool hasPrevPhysZ_ = false;
