@@ -992,7 +992,8 @@ void PlayCharacterSession::Step(
     float targetSpeed = ca->walkSpeed;
     if (inWaterPre) {
         targetSpeed = ca->swimSpeed;
-    } else if (input.crouchHeld) {
+    } else if (input.crouchHeld || physics.IsCharacterCrouched(charObj->id)) {
+        // Still crouched under a low ceiling after releasing Ctrl: keep the crouch speed until there is room
         targetSpeed = ca->crouchSpeed;
     } else if (input.runHeld) {
         targetSpeed = ca->runSpeed;
@@ -1135,7 +1136,10 @@ void PlayCharacterSession::Step(
     };
 
     AlsAnimator& animator = animators_[charObj->id];
-    const AlsStepResult animOut = animator.Update(*ca, input, alsPhys, rayCb, clampedDt);
+    // The pose follows the physics capsule: under a low ceiling the character stays crouched (no head through it)
+    CharacterInputState animInput = input;
+    if (!postPhys.inWater && physics.IsCharacterCrouched(charObj->id)) animInput.crouchHeld = true;
+    const AlsStepResult animOut = animator.Update(*ca, animInput, alsPhys, rayCb, clampedDt);
     lastDebugState_ = animOut.stateDebugLabel;
     if (animOut.vertices.size() == ca->bindVertices.size()) {
         charObj->skinnedCharacterVertices.resize(animOut.vertices.size());

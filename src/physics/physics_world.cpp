@@ -2109,6 +2109,12 @@ void PhysicsWorld::StepCharacter(
     rt.state.horizontalSpeed = glm::length(glm::vec2(rt.state.linearVelocity.x, rt.state.linearVelocity.y));
 }
 
+bool PhysicsWorld::IsCharacterCrouched(uint32_t objectId) const {
+    if (!impl_) return false;
+    auto it = impl_->characters.find(objectId);
+    return it != impl_->characters.end() && it->second.isCrouched;
+}
+
 PegoCharacterState PhysicsWorld::GetCharacterState(uint32_t objectId) const {
     if (!impl_) return {};
     auto it = impl_->characters.find(objectId);

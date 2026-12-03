@@ -298,6 +298,41 @@ bool CompanionClimbsLedgeInDemoTest(bool& skipped) {
     return ok;
 }
 
+/// Crouch under a low ceiling: releasing Ctrl inside the tunnel keeps the character crouched (no standing
+/// through the ceiling); once out of the tunnel it stands up by itself.
+bool CrouchUnderCeilingTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeCtrlFloor());
+    oge::SceneObject roof = MakeCtrlFloor();
+    roof.id = 3;
+    roof.name = "Techo";
+    roof.halfExtents = glm::vec3(1.5f, 2.0f, 0.1f);
+    roof.initialPosition = roof.position = glm::vec3(0.0f, 0.0f, 1.45f); // underside at 1.35 m
+    scene.objects.push_back(roof);
+    scene.objects.push_back(MakeCtrlCharacter(glm::vec3(-3.0f, 0.0f, 0.0f)));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::SceneObject* c = FindObj(scene, 2);
+    const float dt = 1.0f / 60.0f;
+    auto step = [&](const glm::vec3& v, bool crouch, int frames) {
+        for (int f = 0; f < frames; ++f) {
+            physics.Step(scene, dt);
+            physics.StepCharacter(scene, *c, v, false, 5.0f, crouch, 0.35f, dt);
+        }
+    };
+    step(glm::vec3(0.0f), false, 20);
+    step(glm::vec3(1.5f, 0.0f, 0.0f), true, 120);       // crouch-walk to x ~0 (under the roof)
+    const float underX = c->position.x;
+    step(glm::vec3(0.0f), false, 30);                   // release Ctrl under the roof
+    const bool stayedCrouched = physics.IsCharacterCrouched(2);
+    step(glm::vec3(1.5f, 0.0f, 0.0f), false, 150);      // walk out (no Ctrl)
+    const bool stoodUp = !physics.IsCharacterCrouched(2);
+    const bool ok = std::abs(underX) < 1.2f && stayedCrouched && stoodUp && c->position.x > 2.0f;
+    std::cout << "[OGE] Agachado bajo techo bajo: x bajo techo=" << underX << " sigue agachado=" << stayedCrouched
+              << " se levanta al salir=" << stoodUp << " -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 oge::CharacterAnimClip MakePhaseClip(uint32_t id, oge::CharacterAnimRole role, int frames) {
     oge::CharacterAnimClip c;
     c.id = id;
@@ -499,6 +534,7 @@ int RunCharacterControlsSelfTest() {
     ok = JumpBufferTest() && ok;
     ok = CoyoteJumpTest() && ok;
     ok = NpcLedgeJumpTest() && ok;
+    ok = CrouchUnderCeilingTest() && ok;
     ok = CharacterDemoTest() && ok;
     bool footSkipped = false;
     ok = FootSlopeAlignTest(footSkipped) && ok;

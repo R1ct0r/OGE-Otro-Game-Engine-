@@ -70,6 +70,9 @@ public:
     );
 
     PegoCharacterState GetCharacterState(uint32_t objectId) const;
+    /// True while the character uses its crouched capsule (it stays crouched under a low ceiling even
+    /// after the crouch key is released, until there is room to stand up).
+    bool IsCharacterCrouched(uint32_t objectId) const;
 
     /// Snaps a simulated Character/NPC controller cleanly onto solid terrain below/under-penetration,
     /// preventing thin TriangleMesh floor pass-through on spawn or manual placement.
