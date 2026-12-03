@@ -4,6 +4,7 @@
 #include "character/fbx_importer.hpp"
 #include "core/paths.hpp"
 #include "physics/boge_world.hpp"
+#include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
 #include <cmath>
 #include <filesystem>
@@ -18,6 +19,7 @@ constexpr const char* kTitles[kPegoDemoCount] = {
     "PEGO 1 - Parque de Triggers",
     "PEGO 2 - Destruccion BOGE y Precalculo",
     "PEGO 3 - Mecanismos y Cuerpos Blandos",
+    "PEGO 4 - Fluidos FEGO",
 };
 constexpr const char* kDescriptions[kPegoDemoCount] = {
     "Todos los tipos de Trigger Box: salto, rampa de lanzamiento inclinada, gravedad cero, reinicio, "
@@ -26,11 +28,14 @@ constexpr const char* kDescriptions[kPegoDemoCount] = {
     "precalculadas que se desvanecen (derecha); ariete animado por keyframes, domino y personaje.",
     "Uniones PEGO (bisagra, motor, piston, pendulos), plataforma movil, empujador animado por keyframes "
     "y cuerpos blandos (gelatina, inflable, cojin).",
+    "Estanque FEGO con fuente (emisor), desague, olas que sigue al personaje y escalones sumergidos; "
+    "al lado, una poza de lava con brillo propio.",
 };
 constexpr const char* kFiles[kPegoDemoCount] = {
     "pego_1_parque_triggers.oge",
     "pego_2_destruccion_precalculo.oge",
     "pego_3_mecanismos.oge",
+    "pego_4_fluidos.oge",
 };
 
 /// Small helper that assigns ids and fills the transform fields consistently.
@@ -457,6 +462,88 @@ void BuildMechanisms(Scene& s) {
     AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 1.5708f);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Demo 4: FEGO fluid grid (container + initial fill + inflow + outflow + character effector)
+// ---------------------------------------------------------------------------------------------
+SceneObject& AddFluid(SceneBuilder& b, const std::string& name, FegoFluidRole role, const glm::vec3& pos, const glm::vec3& half,
+                      FegoPs2Preset preset = FegoPs2Preset::WaterPS2) {
+    SceneObject f;
+    f.shape = ShapeType::Fluid;
+    f.motion = MotionType::Static;
+    f.physicsEnabled = false;
+    f.pegoType = PegoPhysicsType::None;
+    f.halfExtents = half;
+    f.fluid.role = role;
+    if (role == FegoFluidRole::Container) {
+        f.fluid.sizeX = half.x * 2.0f;
+        f.fluid.sizeY = half.y * 2.0f;
+        f.fluid.maxDepth = half.z * 2.0f;
+        ApplyFegoPreset(f.fluid, preset);
+        f.fluid.resetRequested = true;
+    }
+    return b.Push(std::move(f), name, pos, glm::quat(1, 0, 0, 0));
+}
+
+void BuildFluids(Scene& s) {
+    s.name = kTitles[3];
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 0.5f);
+    s.cameraDistance = 20.0f;
+    s.cameraYaw = -1.2f;
+    s.cameraPitch = 0.6f;
+    SceneBuilder b(s);
+
+    b.Box("Suelo", {0, 0, -0.25f}, {20.0f, 16.0f, 0.25f}, {0.40f, 0.38f, 0.33f}, MotionType::Static);
+    AddSun(b);
+
+    // Water pond: walls around a 12 x 10 m container, submerged steps and rocks that shape the waves
+    b.Box("Muro Estanque N", {0.0f, 5.3f, 0.6f}, {6.5f, 0.3f, 0.6f}, {0.55f, 0.53f, 0.50f}, MotionType::Static);
+    b.Box("Muro Estanque S", {0.0f, -5.3f, 0.6f}, {6.5f, 0.3f, 0.6f}, {0.55f, 0.53f, 0.50f}, MotionType::Static);
+    b.Box("Muro Estanque O", {-6.3f, 0.0f, 0.6f}, {0.3f, 5.0f, 0.6f}, {0.55f, 0.53f, 0.50f}, MotionType::Static);
+    b.Box("Muro Estanque E", {6.3f, 0.0f, 0.6f}, {0.3f, 5.0f, 0.6f}, {0.55f, 0.53f, 0.50f}, MotionType::Static);
+    for (int i = 0; i < 3; ++i) {
+        b.Box("Escalon Sumergido " + std::to_string(i + 1), {4.6f - 0.8f * static_cast<float>(i), -2.5f, 0.15f + 0.15f * static_cast<float>(2 - i)},
+              {0.4f, 1.5f, 0.15f + 0.15f * static_cast<float>(2 - i)}, {0.50f, 0.48f, 0.42f}, MotionType::Static);
+    }
+    b.Box("Roca 1", {-2.0f, 1.5f, 0.35f}, {0.7f, 0.6f, 0.35f}, {0.42f, 0.40f, 0.38f}, MotionType::Static,
+          glm::angleAxis(0.5f, glm::vec3(0, 0, 1)));
+    b.Box("Roca 2", {1.5f, 2.6f, 0.25f}, {0.5f, 0.5f, 0.25f}, {0.42f, 0.40f, 0.38f}, MotionType::Static);
+
+    AddFluid(b, "Estanque FEGO (Contenedor)", FegoFluidRole::Container, {0.0f, 0.0f, 1.0f}, {6.0f, 5.0f, 1.0f});
+    AddFluid(b, "Agua Inicial", FegoFluidRole::Initial, {0.0f, 0.0f, 0.35f}, {6.0f, 5.0f, 0.35f});
+    SceneObject& fountain = AddFluid(b, "Fuente (Emisor)", FegoFluidRole::Inflow, {-4.5f, 3.5f, 1.2f}, {0.6f, 0.6f, 0.6f});
+    fountain.fluid.emitRateMetersPerSec = 0.9f;
+    fountain.fluid.inflowVelocity = glm::vec3(2.5f, -2.0f, 0.0f);
+    SceneObject& drain = AddFluid(b, "Desague", FegoFluidRole::Outflow, {4.5f, 3.5f, 0.5f}, {0.7f, 0.7f, 0.5f});
+    drain.fluid.emitRateMetersPerSec = 0.5f;
+    SceneObject& wake = AddFluid(b, "Olas del Personaje (Efector)", FegoFluidRole::Effector, {0.0f, -8.0f, 1.0f}, {0.6f, 0.6f, 1.0f});
+    wake.fluid.followCharacter = true;
+    wake.fluid.effectorStrength = 1.6f;
+    SceneObject& paddle = AddFluid(b, "Pala de Olas (Efector Animado)", FegoFluidRole::Effector, {-3.0f, -3.5f, 0.6f}, {0.3f, 1.2f, 0.6f});
+    AddKey(paddle, AnimTargetProperty::Location, 0, 1.0f, -3.0f);
+    AddKey(paddle, AnimTargetProperty::Location, 0, 36.0f, 0.5f);
+    AddKey(paddle, AnimTargetProperty::Location, 0, 72.0f, -3.0f);
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 72;
+
+    // Lava pool next to the pond
+    b.Box("Borde Lava N", {0.0f, 11.4f, 0.4f}, {3.4f, 0.25f, 0.4f}, {0.20f, 0.18f, 0.17f}, MotionType::Static);
+    b.Box("Borde Lava S", {0.0f, 7.6f, 0.4f}, {3.4f, 0.25f, 0.4f}, {0.20f, 0.18f, 0.17f}, MotionType::Static);
+    b.Box("Borde Lava O", {-3.2f, 9.5f, 0.4f}, {0.25f, 1.7f, 0.4f}, {0.20f, 0.18f, 0.17f}, MotionType::Static);
+    b.Box("Borde Lava E", {3.2f, 9.5f, 0.4f}, {0.25f, 1.7f, 0.4f}, {0.20f, 0.18f, 0.17f}, MotionType::Static);
+    AddFluid(b, "Poza de Lava (Contenedor)", FegoFluidRole::Container, {0.0f, 9.5f, 0.6f}, {3.0f, 1.7f, 0.6f}, FegoPs2Preset::LavaPS2);
+    AddFluid(b, "Lava Inicial", FegoFluidRole::Initial, {0.0f, 9.5f, 0.25f}, {3.0f, 1.7f, 0.25f});
+    SceneObject lavaLight;
+    lavaLight.shape = ShapeType::Light;
+    lavaLight.physicsEnabled = false;
+    lavaLight.light.type = LightType::Point;
+    lavaLight.light.color = glm::vec3(1.0f, 0.45f, 0.12f);
+    lavaLight.light.intensity = 3.0f;
+    lavaLight.light.rangeMeters = 8.0f;
+    b.Push(std::move(lavaLight), "Brillo de la Lava", {0.0f, 9.5f, 1.4f}, glm::quat(1, 0, 0, 0));
+
+    AddPlayableCharacter(s, b, {0.0f, -8.0f, 0.0f}, -1.5708f);
+}
+
 } // namespace
 
 const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
@@ -474,6 +561,9 @@ bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) 
         return true;
     case 2:
         BuildMechanisms(outScene);
+        return true;
+    case 3:
+        BuildFluids(outScene);
         return true;
     default:
         if (outError) *outError = "Indice de demo PEGO invalido";
