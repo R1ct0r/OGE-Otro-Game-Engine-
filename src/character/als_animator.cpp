@@ -1041,12 +1041,16 @@ AlsStepResult AlsAnimator::Update(
     std::vector<glm::mat3> normalMats(character.bones.size());
     for (size_t i = 0; i < character.bones.size(); ++i) {
         skinMats[i] = worldMats[i] * character.bones[i].invBindMatrix;
-        normalMats[i] = glm::mat3(skinMats[i]);
+        // Normals need the inverse-transpose (keeps shading right on bones with non-uniform scale)
+        const glm::mat3 m3(skinMats[i]);
+        const float det = glm::determinant(m3);
+        normalMats[i] = (std::abs(det) > 1e-8f) ? glm::transpose(glm::inverse(m3)) : m3;
     }
 
     auto skinSingleVertex = [&](const SkinnedVertex& sv) -> SkinnedRenderVertex {
         glm::vec3 pos(0.0f);
         glm::vec3 norm(0.0f);
+        float wSum = 0.0f;
         for (int k = 0; k < 4; ++k) {
             const float w = sv.boneWeights[k];
             if (w <= 1e-5f) continue;
@@ -1054,7 +1058,14 @@ AlsStepResult AlsAnimator::Update(
             if (bid < 0 || static_cast<size_t>(bid) >= skinMats.size()) continue;
             pos += w * glm::vec3(skinMats[bid] * glm::vec4(sv.position, 1.0f));
             norm += w * (normalMats[bid] * sv.normal);
+            wSum += w;
         }
+        if (wSum < 1e-4f) {
+            // No usable influence: keep the rest position instead of collapsing the vertex onto the origin
+            return {sv.position, sv.normal, sv.color, sv.uv};
+        }
+        // Weights that do not add up to 1 (e.g. >4 influences truncated) would shrink the vertex toward the origin
+        pos /= wSum;
         const float nLen = glm::length(norm);
         return {pos, (nLen > 1e-5f) ? (norm / nLen) : glm::vec3(0.0f, 0.0f, 1.0f), sv.color, sv.uv};
     };

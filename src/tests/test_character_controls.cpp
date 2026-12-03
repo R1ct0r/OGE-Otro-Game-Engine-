@@ -208,6 +208,19 @@ bool CharacterDemoTest() {
             if (na->animations.empty()) npcClipsOk = false;
         }
         const bool charsOk = !hasChico || (player && npc && npcClipsOk);
+        if (const oge::CharacterAsset* pa = demo.FindPlayableCharacterAsset()) {
+            size_t offSum = 0, noBone = 0;
+            for (const auto& v : pa->bindVertices) {
+                float sum = 0.0f;
+                for (int k = 0; k < 4; ++k) {
+                    if (v.boneWeights[k] > 1e-5f && v.boneIds[k] >= 0 && static_cast<size_t>(v.boneIds[k]) < pa->bones.size()) sum += v.boneWeights[k];
+                }
+                if (sum < 1e-4f) ++noBone;
+                else if (std::abs(sum - 1.0f) > 0.01f) ++offSum;
+            }
+            std::cout << "[OGE] (info) " << pa->name << ": vertices=" << pa->bindVertices.size() << " con pesos que no suman 1=" << offSum
+                      << " sin hueso valido=" << noBone << "\n";
+        }
 
         // Ledge reachability, using the same rule the NPC uses
         bool ledgesOk = true;
@@ -374,6 +387,51 @@ bool LandingRecoveryTest() {
     return ok;
 }
 
+/// Skinning robustness: weights summing to 0.5 must still follow the bone fully, and a vertex whose only
+/// bone index is invalid must stay at its rest position (not collapse onto the origin).
+bool SkinningWeightsTest() {
+    oge::CharacterAsset ch;
+    ch.id = 1;
+    ch.bones.resize(1);
+    ch.bones[0].name = "Root";
+    oge::CharacterAnimClip idle;
+    idle.id = 10;
+    idle.role = oge::CharacterAnimRole::Idle;
+    idle.fps = 24.0f;
+    idle.frameCount = 2;
+    idle.boneCount = 1;
+    for (int f = 0; f < 2; ++f) {
+        oge::AnimBonePoseSample smp;
+        smp.hasTrack = true;
+        smp.localPos = glm::vec3(1.0f, 0.0f, 0.0f); // bone moved +1 m in X
+        idle.samples.push_back(smp);
+    }
+    ch.animations.push_back(idle);
+    ch.bindVertices.resize(3);
+    for (auto& v : ch.bindVertices) v.position = glm::vec3(0.0f, 0.0f, 1.0f);
+    ch.bindVertices[0].boneIds = glm::ivec4(0, 0, 0, 0);
+    ch.bindVertices[0].boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    ch.bindVertices[1].boneIds = glm::ivec4(0, 0, 0, 0);
+    ch.bindVertices[1].boneWeights = glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+    ch.bindVertices[2].boneIds = glm::ivec4(99, 0, 0, 0);
+    ch.bindVertices[2].boneWeights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+    oge::AlsAnimator anim;
+    anim.Reset(ch);
+    oge::CharacterInputState in;
+    oge::CharacterPhysicsState ph;
+    oge::AlsStepResult r;
+    for (int i = 0; i < 60; ++i) r = anim.Update(ch, in, ph, nullptr, 1.0f / 60.0f);
+    if (r.vertices.size() != 3) return false;
+    const glm::vec3 want(1.0f, 0.0f, 1.0f);
+    const bool full = glm::length(r.vertices[0].position - want) < 1e-3f;
+    const bool half = glm::length(r.vertices[1].position - want) < 1e-3f;
+    const bool bad = glm::length(r.vertices[2].position - glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-3f;
+    const bool ok = full && half && bad;
+    std::cout << "[OGE] Deformacion: peso completo=" << full << " pesos que no suman 1=" << half << " hueso invalido=" << bad
+              << " -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 } // namespace
 
 int RunCharacterControlsSelfTest() {
@@ -392,6 +450,7 @@ int RunCharacterControlsSelfTest() {
     oge::PhysicsWorld::ShutdownEngineGlobals();
     ok = LocomotionPhaseMatchTest() && ok;
     ok = LandingRecoveryTest() && ok;
+    ok = SkinningWeightsTest() && ok;
     std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");
     return ok ? 0 : 1;
 }
