@@ -17,16 +17,20 @@ namespace {
 constexpr const char* kTitles[kPegoDemoCount] = {
     "PEGO 1 - Parque de Triggers",
     "PEGO 2 - Destruccion BOGE y Precalculo",
+    "PEGO 3 - Mecanismos y Cuerpos Blandos",
 };
 constexpr const char* kDescriptions[kPegoDemoCount] = {
     "Todos los tipos de Trigger Box: salto, rampa de lanzamiento inclinada, gravedad cero, reinicio, "
     "nado, mano en la pared, puerta con tecla F y ascensor automatico.",
     "Muros BOGE rotos por PEGO: misma escena con trozos en tiempo real (izquierda) y con trayectorias "
     "precalculadas que se desvanecen (derecha); ariete animado por keyframes, domino y personaje.",
+    "Uniones PEGO (bisagra, motor, piston, pendulos), plataforma movil, empujador animado por keyframes "
+    "y cuerpos blandos (gelatina, inflable, cojin).",
 };
 constexpr const char* kFiles[kPegoDemoCount] = {
     "pego_1_parque_triggers.oge",
     "pego_2_destruccion_precalculo.oge",
+    "pego_3_mecanismos.oge",
 };
 
 /// Small helper that assigns ids and fills the transform fields consistently.
@@ -339,6 +343,120 @@ void BuildDestructionPrebake(Scene& s) {
     AddPlayableCharacter(s, b, {9.0f, 3.0f, 0.0f}, -1.5708f);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Demo 3: joints, moving platforms, animation pushing physics, and soft bodies
+// ---------------------------------------------------------------------------------------------
+void BuildMechanisms(Scene& s) {
+    s.name = kTitles[2];
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.0f);
+    s.cameraDistance = 22.0f;
+    s.cameraYaw = -1.1f;
+    s.cameraPitch = 0.55f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 96;
+    SceneBuilder b(s);
+
+    b.Box("Suelo", {0, 0, -0.25f}, {20.0f, 16.0f, 0.25f}, {0.34f, 0.36f, 0.38f}, MotionType::Static);
+    AddSun(b);
+
+    // 1. Puerta con bisagra (limites 0..95 grados) empujada por una bola
+    SceneObject& door = b.Box("Puerta con Bisagra", {-8.0f, -4.0f, 1.1f}, {0.08f, 1.0f, 1.05f}, {0.55f, 0.38f, 0.22f}, MotionType::Dynamic);
+    ApplyPegoPreset(door, PegoPreset::HingeDoor);
+    door.physicsJoint.anchorOffset = glm::vec3(0.0f, -1.0f, 0.0f); // hinge on the door edge
+    SceneObject ball;
+    ball.shape = ShapeType::Sphere;
+    ball.motion = MotionType::Dynamic;
+    ball.physicsEnabled = true;
+    ball.halfExtents = glm::vec3(0.4f);
+    ball.color = glm::vec3(0.9f, 0.3f, 0.25f);
+    ball.initialColor = ball.color;
+    ApplyPegoPreset(ball, PegoPreset::RubberBall);
+    ball.initialLinearVelocity = glm::vec3(-6.0f, 0.0f, 0.0f);
+    b.Push(std::move(ball), "Bola contra la Puerta", {-3.0f, -3.6f, 0.4f}, glm::quat(1, 0, 0, 0));
+
+    // 2. Molino con motor (bisagra con motor de velocidad) que barre cajas
+    SceneObject& fan = b.Box("Molino con Motor", {0.0f, -5.0f, 0.45f}, {2.0f, 0.15f, 0.15f}, {0.25f, 0.70f, 0.85f}, MotionType::Dynamic);
+    ApplyPegoPreset(fan, PegoPreset::MotorFan);
+    fan.physicsJoint.motorTarget = 2.5f;
+    for (int i = 0; i < 4; ++i) {
+        const float a = static_cast<float>(i) * 1.5708f + 0.6f;
+        SceneObject& c = b.Box("Caja Barrida " + std::to_string(i + 1), {1.4f * std::cos(a), -5.0f + 1.4f * std::sin(a), 0.3f},
+                               glm::vec3(0.3f), {0.80f, 0.60f, 0.30f}, MotionType::Dynamic);
+        ApplyPegoPreset(c, PegoPreset::Wood);
+        c.material.massKg = 4.0f;
+    }
+
+    // 3. Piston vertical (union deslizante con motor) que levanta una caja
+    SceneObject& piston = b.Box("Piston", {6.0f, -4.0f, 0.3f}, {0.8f, 0.8f, 0.3f}, {0.70f, 0.70f, 0.75f}, MotionType::Dynamic);
+    ApplyPegoPreset(piston, PegoPreset::SliderPiston);
+    piston.physicsJoint.limitMin = 0.0f;
+    piston.physicsJoint.limitMax = 2.5f;
+    piston.physicsJoint.motorTarget = 0.8f;
+    SceneObject& lifted = b.Box("Caja sobre el Piston", {6.0f, -4.0f, 0.95f}, glm::vec3(0.35f), {0.85f, 0.75f, 0.30f}, MotionType::Dynamic);
+    ApplyPegoPreset(lifted, PegoPreset::Wood);
+
+    // 4. Pendulos en fila: el primero sale empujado y transmite el golpe
+    b.Box("Viga de Pendulos", {-6.0f, 5.0f, 3.6f}, {2.2f, 0.15f, 0.15f}, {0.4f, 0.4f, 0.42f}, MotionType::Static);
+    for (int i = 0; i < 4; ++i) {
+        SceneObject pend;
+        pend.shape = ShapeType::Sphere;
+        pend.motion = MotionType::Dynamic;
+        pend.physicsEnabled = true;
+        pend.halfExtents = glm::vec3(0.35f);
+        pend.color = glm::vec3(0.75f, 0.78f, 0.82f);
+        pend.initialColor = pend.color;
+        ApplyPegoPreset(pend, PegoPreset::Pendulum);
+        pend.physicsJoint.anchorOffset = glm::vec3(0.0f, 0.0f, 1.9f);
+        pend.material.restitution = 0.9f;
+        pend.material.massKg = 6.0f;
+        if (i == 0) pend.initialLinearVelocity = glm::vec3(-5.0f, 0.0f, 0.0f);
+        b.Push(std::move(pend), "Pendulo " + std::to_string(i + 1), {-7.05f + 0.7f * static_cast<float>(i), 5.0f, 1.7f}, glm::quat(1, 0, 0, 0));
+    }
+
+    // 5. Plataforma movil (cinematica, sube y baja) con una caja encima
+    SceneObject& plat = b.Box("Plataforma Movil", {0.0f, 5.0f, 0.6f}, {1.3f, 1.3f, 0.15f}, {0.85f, 0.85f, 0.30f}, MotionType::Kinematic);
+    ApplyPegoPreset(plat, PegoPreset::MovingPlatform);
+    plat.kinematicAmplitude = 1.2f;
+    SceneObject& rider = b.Box("Caja Pasajera", {0.0f, 5.0f, 1.2f}, glm::vec3(0.35f), {0.80f, 0.60f, 0.30f}, MotionType::Dynamic);
+    ApplyPegoPreset(rider, PegoPreset::Wood);
+
+    // 6. Empujador animado por keyframes (timeline) que barre una mesa llena de cajas
+    b.Box("Mesa", {6.0f, 5.0f, 0.5f}, {1.8f, 1.0f, 0.5f}, {0.45f, 0.32f, 0.20f}, MotionType::Static);
+    SceneObject& pusher = b.Box("Empujador Animado (Keyframes)", {3.6f, 5.0f, 1.35f}, {0.2f, 0.9f, 0.35f}, {0.26f, 0.72f, 0.84f}, MotionType::Kinematic);
+    pusher.pegoType = PegoPhysicsType::Kinematic;
+    AddKey(pusher, AnimTargetProperty::Location, 0, 1.0f, 3.6f);
+    AddKey(pusher, AnimTargetProperty::Location, 0, 24.0f, 3.6f);
+    AddKey(pusher, AnimTargetProperty::Location, 0, 72.0f, 8.4f);
+    AddKey(pusher, AnimTargetProperty::Location, 0, 96.0f, 3.6f);
+    for (int i = 0; i < 6; ++i) {
+        SceneObject& c = b.Box("Caja de la Mesa " + std::to_string(i + 1),
+                               {4.8f + 0.55f * static_cast<float>(i % 3), 4.6f + 0.8f * static_cast<float>(i / 3), 1.25f},
+                               glm::vec3(0.22f), {0.80f, 0.60f, 0.30f}, MotionType::Dynamic);
+        ApplyPegoPreset(c, PegoPreset::Wood);
+        c.material.massKg = 2.0f;
+    }
+
+    // 7. Cuerpos blandos que caen y se deforman
+    const struct { const char* name; PegoPreset preset; ShapeType shape; glm::vec3 color; } softs[3] = {
+        {"Gelatina", PegoPreset::Gelatin, ShapeType::Box, {0.40f, 0.90f, 0.45f}},
+        {"Pelota Inflable", PegoPreset::Inflatable, ShapeType::Sphere, {0.95f, 0.55f, 0.20f}},
+        {"Cojin", PegoPreset::Cushion, ShapeType::Box, {0.70f, 0.45f, 0.85f}},
+    };
+    for (int i = 0; i < 3; ++i) {
+        SceneObject so;
+        so.shape = softs[i].shape;
+        so.motion = MotionType::Dynamic;
+        so.physicsEnabled = true;
+        so.halfExtents = glm::vec3(0.6f, 0.6f, softs[i].preset == PegoPreset::Cushion ? 0.3f : 0.6f);
+        so.color = softs[i].color;
+        so.initialColor = so.color;
+        ApplyPegoPreset(so, softs[i].preset);
+        b.Push(std::move(so), softs[i].name, {-1.5f + 2.2f * static_cast<float>(i), 11.0f, 2.5f + 0.8f * static_cast<float>(i)}, glm::quat(1, 0, 0, 0));
+    }
+
+    AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 1.5708f);
+}
+
 } // namespace
 
 const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
@@ -353,6 +471,9 @@ bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) 
         return true;
     case 1:
         BuildDestructionPrebake(outScene);
+        return true;
+    case 2:
+        BuildMechanisms(outScene);
         return true;
     default:
         if (outError) *outError = "Indice de demo PEGO invalido";
