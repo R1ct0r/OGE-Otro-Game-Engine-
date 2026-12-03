@@ -525,6 +525,73 @@ bool FootSlopeAlignTest(bool& skipped) {
 
 } // namespace
 
+/// Swimming: (a) water whose surface is BELOW z = 0 (a pool dug into the ground) floats the character at the
+/// right depth (it used to float as if the surface were at z = 0: 0.5 m too high, water at the hips);
+/// (b) in water too shallow to float (waist deep) the character wades on the bottom instead of "swimming"
+/// standing up, and walks slower.
+bool SwimDepthTest() {
+    auto run = [](float floorTopZ, float surfaceZ, bool& outInWater, float& outFeet, float& outWade) {
+        oge::Scene scene;
+        oge::SceneObject floor;
+        floor.id = 1;
+        floor.name = "Fondo";
+        floor.shape = oge::ShapeType::Box;
+        floor.halfExtents = glm::vec3(20.0f, 20.0f, 0.25f);
+        floor.position = floor.initialPosition = glm::vec3(0.0f, 0.0f, floorTopZ - 0.25f);
+        oge::ApplyPegoPreset(floor, oge::PegoPreset::Concrete);
+        scene.objects.push_back(floor);
+        oge::SceneObject water;
+        water.id = 2;
+        water.name = "Agua";
+        water.shape = oge::ShapeType::Box;
+        const float halfZ = (surfaceZ - floorTopZ) * 0.5f;
+        water.halfExtents = glm::vec3(8.0f, 8.0f, halfZ);
+        water.position = water.initialPosition = glm::vec3(0.0f, 0.0f, surfaceZ - halfZ);
+        oge::ApplyPegoPreset(water, oge::PegoPreset::CalmWater);
+        scene.objects.push_back(water);
+        oge::SceneObject ch;
+        ch.id = 3;
+        ch.name = "Jugador";
+        ch.shape = oge::ShapeType::Character;
+        ch.halfExtents = glm::vec3(0.22f, 0.22f, 0.95f);
+        ch.position = ch.initialPosition = glm::vec3(0.0f, 0.0f, surfaceZ - 0.3f);
+        ch.physicsEnabled = true;
+        ch.pegoType = oge::PegoPhysicsType::Kinematic;
+        ch.motion = oge::MotionType::Kinematic;
+        scene.objects.push_back(ch);
+        oge::PhysicsWorld physics;
+        if (!physics.BuildFromScene(scene)) return false;
+        oge::SceneObject* c = nullptr;
+        for (auto& o : scene.objects) {
+            if (o.id == 3) c = &o;
+        }
+        const float dt = 1.0f / 60.0f;
+        for (int f = 0; f < 240; ++f) {
+            physics.Step(scene, dt);
+            physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+        }
+        const oge::PegoCharacterState st = physics.GetCharacterState(c->id);
+        outInWater = st.inWater;
+        outFeet = c->position.z;
+        outWade = st.wadingDepth;
+        return true;
+    };
+    // (a) deep pool below ground level: surface at -0.5 m, bottom at -4 m
+    bool deepSwim = false, shallowSwim = true;
+    float deepFeet = 0.0f, deepWade = 0.0f, shallowFeet = 0.0f, shallowWade = 0.0f;
+    if (!run(-4.0f, -0.5f, deepSwim, deepFeet, deepWade)) return false;
+    const float swimDepth = std::clamp(1.9f * 0.68f, 1.02f, 1.48f);
+    const float deepErr = std::abs((-0.5f - swimDepth) - deepFeet);
+    // (b) waist-deep water: bottom at -1.3 m, surface at -0.45 m (0.85 m of water)
+    if (!run(-1.3f, -0.45f, shallowSwim, shallowFeet, shallowWade)) return false;
+    const bool ok = deepSwim && deepErr < 0.08f && !shallowSwim && std::abs(shallowFeet + 1.3f) < 0.06f && shallowWade > 0.7f;
+    std::cout << "[OGE] Nado: piscina bajo el suelo -> nadando=" << deepSwim << " pies a " << (-0.5f - deepFeet)
+              << " m bajo la superficie (esperado " << swimDepth << ") | agua a la cintura -> nadando=" << shallowSwim
+              << " pies en el fondo z=" << shallowFeet << " agua sobre los pies=" << shallowWade << " m (camina) -> "
+              << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 /// Editor figure of the 3rd-person camera: drawn exactly where the game camera starts (P), only when the
 /// camera exists, with the Blender-like shape (4 pyramid edges + frame + up triangle = 11 lines).
 bool CameraGizmoTest(bool& skipped) {
@@ -564,6 +631,7 @@ int RunCharacterControlsSelfTest() {
     ok = CoyoteJumpTest() && ok;
     ok = NpcLedgeJumpTest() && ok;
     ok = CrouchUnderCeilingTest() && ok;
+    ok = SwimDepthTest() && ok;
     ok = CharacterDemoTest() && ok;
     bool footSkipped = false;
     ok = FootSlopeAlignTest(footSkipped) && ok;

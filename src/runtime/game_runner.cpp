@@ -998,6 +998,10 @@ void PlayCharacterSession::Step(
     } else if (input.runHeld) {
         targetSpeed = ca->runSpeed;
     }
+    if (!inWaterPre && prePhys.wadingDepth > 0.30f) {
+        // Wading through knee-to-chest deep water slows you down (up to 45% at chest height)
+        targetSpeed *= std::clamp(1.0f - (prePhys.wadingDepth - 0.30f) * 0.5f, 0.55f, 1.0f);
+    }
     const glm::vec3 desiredVelXY(moveDirXY.x * targetSpeed, moveDirXY.y * targetSpeed, 0.0f);
 
     if (ca->characterPhysicsApplied && charObj->physicsEnabled) {

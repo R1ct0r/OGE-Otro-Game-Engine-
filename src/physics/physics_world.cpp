@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <glm/gtc/quaternion.hpp>
 #include <mutex>
 #include <thread>
@@ -1878,7 +1879,9 @@ void PhysicsWorld::StepCharacter(
     glm::vec3 charPos = ToGlmVec(rt.controller->GetPosition());
     const glm::vec3 chestProbe = charPos + glm::vec3(0.0f, 0.0f, 1.05f);
     bool inWater = false;
-    float waterSurfaceZ = 0.0f;
+    // Highest water surface the character is in. Starts at "minus infinity": starting at 0 made any water
+    // placed below z = 0 (a pool dug into the ground) float the character as if the surface were at z = 0.
+    float waterSurfaceZ = -std::numeric_limits<float>::max();
 
     std::unordered_set<uint64_t> activePairs;
     bool inZeroGravityZone = false;
@@ -1942,6 +1945,24 @@ void PhysicsWorld::StepCharacter(
     const JPH::CharacterBase::EGroundState gState = rt.controller->GetGroundState();
     const bool grounded = (gState == JPH::CharacterBase::EGroundState::OnGround);
     const bool steep = (gState == JPH::CharacterBase::EGroundState::OnSteepGround);
+
+    // Swim only where the water is deep enough to float (about chest height). In shallower water (a pool
+    // whose floor is higher than the swim depth) the character wades: it walks on the bottom with the normal
+    // animations instead of "treading water" while standing. Hysteresis avoids flickering at the edge.
+    const float swimCharHeight = std::clamp(2.0f * charObj.halfExtents.z * std::abs(charObj.scale.z), 1.20f, 3.00f);
+    const float swimDepth = std::clamp(swimCharHeight * 0.68f, 1.02f, 1.48f);
+    float wadingDepth = 0.0f;
+    if (inWater) {
+        const float depthAboveFeet = waterSurfaceZ - charPos.z;
+        const bool wasSwimming = rt.state.inWater;
+        const bool keepSwimming = wasSwimming
+            ? !((grounded || steep) && depthAboveFeet < swimDepth * 0.80f)
+            : (depthAboveFeet > swimDepth * 0.92f);
+        if (!keepSwimming) {
+            inWater = false;
+            wadingDepth = std::max(depthAboveFeet, 0.0f);
+        }
+    }
     const glm::vec3 rawGroundVel = ToGlmVec(rt.controller->GetGroundVelocity());
     // Clamp ground velocity so tumbling/depenetrating debris shards never catapult the character
     const glm::vec3 groundVel(
@@ -2001,8 +2022,6 @@ void PhysicsWorld::StepCharacter(
 
     if (inWater) {
         // Buoyant floating cleanly at the water surface (upper chest at waterSurfaceZ; shoulders/head stay above water)
-        const float charHeight = std::clamp(2.0f * charObj.halfExtents.z * std::abs(charObj.scale.z), 1.20f, 3.00f);
-        const float swimDepth = std::clamp(charHeight * 0.68f, 1.02f, 1.48f);
         const float targetFeetZ = waterSurfaceZ - swimDepth;
         const float depthError = targetFeetZ - charPos.z;
         float velZ = prevVel.z + (depthError * 18.0f - prevVel.z * 6.5f) * dt;
@@ -2106,7 +2125,8 @@ void PhysicsWorld::StepCharacter(
     rt.state.grounded = (!inWater && postState == JPH::CharacterBase::EGroundState::OnGround);
     rt.state.onSteepGround = (!inWater && postState == JPH::CharacterBase::EGroundState::OnSteepGround);
     rt.state.inWater = inWater;
-    rt.state.waterSurfaceZ = waterSurfaceZ;
+    rt.state.waterSurfaceZ = inWater ? waterSurfaceZ : 0.0f;
+    rt.state.wadingDepth = wadingDepth;
     rt.state.groundNormal = rt.controller->IsSupported() ? ToGlmVec(rt.controller->GetGroundNormal()) : glm::vec3(0.0f, 0.0f, 1.0f);
     rt.state.groundVelocity = ToGlmVec(rt.controller->GetGroundVelocity());
     rt.state.linearVelocity = ToGlmVec(rt.controller->GetLinearVelocity());

@@ -32,6 +32,7 @@ struct PegoCharacterState {
     bool onSteepGround = false;
     bool inWater = false;
     float waterSurfaceZ = 0.0f;
+    float wadingDepth = 0.0f; // Water depth above the feet while walking in water too shallow to swim (0 = dry)
     float airtimeSeconds = 0.0f;
     glm::vec3 groundNormal{0.0f, 0.0f, 1.0f};
     glm::vec3 groundVelocity{0.0f};
