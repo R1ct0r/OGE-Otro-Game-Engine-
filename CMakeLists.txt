@@ -317,6 +317,7 @@ add_executable(OGE_Tests
     src/tests/test_triggers.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
+    src/tests/test_audio.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

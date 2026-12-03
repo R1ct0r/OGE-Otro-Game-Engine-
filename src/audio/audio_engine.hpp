@@ -73,6 +73,9 @@ public:
     /// Updates spatial gain, stereo pan, and raycast obstacle occlusion for every Audio object in `scene`.
     void Update(Scene& scene, const Camera& listenerCamera, float dt);
 
+    /// Mixes `frameCount` stereo frames exactly like the sound card callback does (offline, for tests).
+    void RenderMixForTest(float* outInterleavedStereo, uint32_t frameCount);
+
     const std::unordered_map<uint32_t, AudioAsset>& Assets() const { return assets_; }
 
 private:

@@ -125,6 +125,7 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 ImGui::EndCombo();
             }
             hint("Solo reproduce el audio vinculado al entrar en este Box Trigger (sin reiniciar audios ambiente).");
+            hint("Lo activan el personaje y también los objetos en movimiento (pelotas, cajas, escombros).");
         } else if (selectedObject->trigger.action == TriggerActionType::InteractCharacter) {
             std::string previewTgt = "(Ninguno)";
             for (const auto& cand : scene.objects) {

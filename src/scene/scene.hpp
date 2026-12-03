@@ -350,6 +350,7 @@ struct AudioSourceData {
     bool hasTriggeredOnce = false;      // Runtime telemetry (not persisted)
     float effectiveGain = 0.0f;         // Runtime telemetry
     int occludingHits = 0;              // Runtime telemetry
+    float muffleCutoffHz = 20000.0f;    // Runtime telemetry: low-pass cutoff (walls muffle the sound)
 };
 
 struct PegoGlobalSettings {

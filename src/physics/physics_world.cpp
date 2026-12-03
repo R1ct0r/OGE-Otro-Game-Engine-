@@ -1773,7 +1773,11 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             );
             bodyInterface.SetLinearVelocity(oid, JPH::Vec3::sZero());
             bodyInterface.SetAngularVelocity(oid, JPH::Vec3::sZero());
-        } else if (trig->trigger.action == TriggerActionType::TriggerAudio && !sceneHasCharacter) {
+        } else if (trig->trigger.action == TriggerActionType::TriggerAudio &&
+                   (!sceneHasCharacter || (other->shape != ShapeType::Character && other->shape != ShapeType::Npc &&
+                                           other->motion != MotionType::Static))) {
+            // Moving objects (balls, crates, debris) fire sound triggers too; with a player character in the scene
+            // the character itself is handled by StepCharacter, so it never fires twice.
             if (trig->trigger.targetAudioObjectId != 0) {
                 impl_->triggeredAudioQueue.push_back(trig->trigger.targetAudioObjectId);
             }

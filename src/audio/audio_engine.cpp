@@ -121,12 +121,33 @@ std::vector<float> GenerateBuiltinToneStereo(bool localizedBeacon) {
 }
 
 bool IsOccluderObject(const SceneObject& obj) {
+    // Water volumes are invisible/permeable for sound; everything else solid blocks it
+    if (obj.pegoType == PegoPhysicsType::WaterVolume) return false;
     return obj.shape == ShapeType::Box ||
            obj.shape == ShapeType::Sphere ||
            obj.shape == ShapeType::Capsule ||
            obj.shape == ShapeType::Cylinder ||
            obj.shape == ShapeType::Mesh;
 }
+
+/// Soft-knee limiter: transparent below 0.8 (quiet/normal sounds pass unchanged), smoothly saturates above
+/// so overlapping sounds never clip. (The old tanh() squashed every sample, even quiet ones.)
+inline float SoftLimit(float x) {
+    constexpr float kKnee = 0.8f;
+    const float a = std::abs(x);
+    if (a <= kKnee) return x;
+    const float y = kKnee + (1.0f - kKnee) * std::tanh((a - kKnee) / (1.0f - kKnee));
+    return x < 0.0f ? -y : y;
+}
+
+/// One-pole low-pass coefficient for a cutoff frequency at the mixer rate (1 = no filtering)
+inline float LowPassCoef(float cutoffHz) {
+    if (cutoffHz >= 18000.0f) return 1.0f;
+    return 1.0f - std::exp(-kTwoPi * std::max(cutoffHz, 40.0f) / static_cast<float>(kMixerSampleRate));
+}
+
+// Per-sample smoothing of gains/filters (~6 ms): removes clicks and "zipper" steps when volume changes
+constexpr float kGainRamp = 0.0038f;
 
 } // namespace
 
@@ -136,9 +157,24 @@ struct VoiceState {
     AudioSpatialMode mode = AudioSpatialMode::General;
     bool playing = true;
     bool loop = true;
-    float gainL = 0.0f;
+    float gainL = 0.0f;      // target gains (set by Update)
     float gainR = 0.0f;
+    float curGainL = 0.0f;   // gains actually applied, ramped per sample toward the targets
+    float curGainR = 0.0f;
+    float lpTarget = 1.0f;   // low-pass coefficient target (occlusion muffling / air absorption)
+    float lpCoef = 1.0f;
+    float lpL = 0.0f;        // filter state
+    float lpR = 0.0f;
     double cursorFrame = 0.0;
+};
+
+struct OcclusionCache {
+    glm::vec3 listener{1e9f};
+    glm::vec3 source{1e9f};
+    float age = 1e9f;
+    int lineHits = 0;
+    int nearbyWalls = 0;
+    bool wallsValid = false;
 };
 
 struct AudioEngine::Impl {
@@ -149,31 +185,43 @@ struct AudioEngine::Impl {
     std::vector<float> defaultGeneralPcm;
     std::vector<float> defaultLocalizedPcm;
     std::unordered_map<uint32_t, VoiceState> voices;
+    std::unordered_map<uint32_t, OcclusionCache> occlusion; // main thread only
 
     static void DataCallback(ma_device* pDevice, void* pOutput, const void* /*pInput*/, ma_uint32 frameCount) {
         auto* self = static_cast<AudioEngine::Impl*>(pDevice->pUserData);
         auto* out = static_cast<float*>(pOutput);
-        std::fill(out, out + static_cast<size_t>(frameCount) * kMixerChannels, 0.0f);
-        if (!self) return;
+        if (!self) {
+            std::fill(out, out + static_cast<size_t>(frameCount) * kMixerChannels, 0.0f);
+            return;
+        }
+        self->Mix(out, frameCount);
+    }
 
-        std::lock_guard<std::mutex> lock(self->mutex);
-        for (auto& [objId, v] : self->voices) {
+    void Mix(float* out, ma_uint32 frameCount) {
+        std::fill(out, out + static_cast<size_t>(frameCount) * kMixerChannels, 0.0f);
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto& [objId, v] : voices) {
             (void)objId;
-            if (!v.playing || (v.gainL < 0.0005f && v.gainR < 0.0005f)) {
+            if (!v.playing) {
+                v.curGainL = v.curGainR = 0.0f;
+                continue;
+            }
+            if (v.gainL < 0.0005f && v.gainR < 0.0005f && v.curGainL < 0.0005f && v.curGainR < 0.0005f) {
+                v.curGainL = v.curGainR = 0.0f;
                 continue;
             }
 
             const std::vector<float>* src = nullptr;
             if (v.audioAssetId != 0) {
-                auto it = self->decodedPcmByAsset.find(v.audioAssetId);
-                if (it != self->decodedPcmByAsset.end() && !it->second.empty()) {
+                auto it = decodedPcmByAsset.find(v.audioAssetId);
+                if (it != decodedPcmByAsset.end() && !it->second.empty()) {
                     src = &it->second;
                 }
             }
             if (!src) {
                 src = (v.mode == AudioSpatialMode::Localized)
-                    ? &self->defaultLocalizedPcm
-                    : &self->defaultGeneralPcm;
+                    ? &defaultLocalizedPcm
+                    : &defaultGeneralPcm;
             }
             const size_t totalFrames = src->size() / kMixerChannels;
             if (totalFrames == 0) continue;
@@ -189,16 +237,38 @@ struct AudioEngine::Impl {
                         break;
                     }
                 }
-                out[f * 2 + 0] += (*src)[idx * 2 + 0] * v.gainL;
-                out[f * 2 + 1] += (*src)[idx * 2 + 1] * v.gainR;
+                v.curGainL += (v.gainL - v.curGainL) * kGainRamp;
+                v.curGainR += (v.gainR - v.curGainR) * kGainRamp;
+                v.lpCoef += (v.lpTarget - v.lpCoef) * kGainRamp;
+                float sl = (*src)[idx * 2 + 0];
+                float sr = (*src)[idx * 2 + 1];
+                if (v.lpCoef < 0.999f) {
+                    v.lpL += (sl - v.lpL) * v.lpCoef;
+                    v.lpR += (sr - v.lpR) * v.lpCoef;
+                    sl = v.lpL;
+                    sr = v.lpR;
+                } else {
+                    v.lpL = sl;
+                    v.lpR = sr;
+                }
+                out[f * 2 + 0] += sl * v.curGainL;
+                out[f * 2 + 1] += sr * v.curGainR;
                 v.cursorFrame += 1.0;
             }
         }
 
         // Soft limiter to prevent clipping when multiple sounds overlap
         for (size_t i = 0; i < static_cast<size_t>(frameCount) * kMixerChannels; ++i) {
-            out[i] = std::tanh(out[i]);
+            out[i] = SoftLimit(out[i]);
         }
+    }
+
+    // Restarting a voice fades it in from silence (no click) and clears the filter memory
+    static void RestartVoice(VoiceState& v) {
+        v.playing = true;
+        v.cursorFrame = 0.0;
+        v.curGainL = v.curGainR = 0.0f;
+        v.lpL = v.lpR = 0.0f;
     }
 };
 
@@ -308,8 +378,7 @@ void AudioEngine::TriggerObjectPlayback(uint32_t objectId) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     VoiceState& v = impl_->voices[objectId];
     v.objectId = objectId;
-    v.playing = true;
-    v.cursorFrame = 0.0;
+    Impl::RestartVoice(v);
 }
 
 void AudioEngine::TriggerByTriggerBox(Scene& scene, uint32_t triggerObjectId, uint32_t legacyTargetAudioId) {
@@ -332,8 +401,7 @@ void AudioEngine::TriggerByTriggerBox(Scene& scene, uint32_t triggerObjectId, ui
         v.audioAssetId = obj.audio.audioAssetId;
         v.mode = obj.audio.spatialMode;
         v.loop = obj.audio.loop;
-        v.playing = true;
-        v.cursorFrame = 0.0;
+        Impl::RestartVoice(v);
     }
 }
 
@@ -383,6 +451,11 @@ double AudioEngine::GetVoiceCursorFrame(uint32_t objectId, bool* outPlaying) con
     return it->second.cursorFrame;
 }
 
+void AudioEngine::RenderMixForTest(float* outInterleavedStereo, uint32_t frameCount) {
+    if (!impl_ || !outInterleavedStereo) return;
+    impl_->Mix(outInterleavedStereo, static_cast<ma_uint32>(frameCount));
+}
+
 void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
     if (!impl_) return;
 
@@ -411,6 +484,7 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         float targetGainL = 0.0f;
         float targetGainR = 0.0f;
         int occludingHits = 0;
+        float cutoffHz = 20000.0f;
 
         bool voicePlaying = false;
         {
@@ -447,42 +521,69 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
                     distAtten = std::pow(u, 1.6f);
                 }
 
-                // Line-of-sight occlusion ray from listener to sound source
+                // Line-of-sight occlusion ray from listener to sound source. The raycasts are cached and only
+                // redone when the listener/source moved (>15 cm) or every 0.15 s, so many sounds stay cheap.
                 if (dist > 0.05f && distAtten > 0.001f) {
-                    const glm::vec3 rayDir = toSound / dist;
-                    for (const auto& blocker : scene.objects) {
-                        if (blocker.id == obj.id || !IsOccluderObject(blocker)) continue;
-                        float hitDist = 0.0f;
-                        if (IntersectRaySceneObject(listenerPos, rayDir, scene, blocker, hitDist)) {
-                            if (hitDist > 0.05f && hitDist < dist - 0.05f) {
-                                ++occludingHits;
-                            }
-                        }
-                    }
-
-                    // Also sample immediate enclosure walls around the source
-                    constexpr glm::vec3 kDirs[4] = {
-                        { 1.0f,  0.0f, 0.0f},
-                        {-1.0f,  0.0f, 0.0f},
-                        { 0.0f,  1.0f, 0.0f},
-                        { 0.0f, -1.0f, 0.0f}
-                    };
-                    int nearbyWalls = 0;
-                    for (const glm::vec3& d : kDirs) {
+                    OcclusionCache& oc = impl_->occlusion[obj.id];
+                    oc.age += dt;
+                    const bool sourceMoved = glm::length(obj.position - oc.source) > 0.15f;
+                    if (sourceMoved || glm::length(listenerPos - oc.listener) > 0.15f || oc.age > 0.15f) {
+                        const glm::vec3 rayDir = toSound / dist;
+                        int hits = 0;
                         for (const auto& blocker : scene.objects) {
                             if (blocker.id == obj.id || !IsOccluderObject(blocker)) continue;
                             float hitDist = 0.0f;
-                            if (IntersectRaySceneObject(obj.position, d, scene, blocker, hitDist) && hitDist < 2.2f) {
-                                ++nearbyWalls;
-                                break;
+                            if (IntersectRaySceneObject(listenerPos, rayDir, scene, blocker, hitDist)) {
+                                if (hitDist > 0.05f && hitDist < dist - 0.05f) {
+                                    ++hits;
+                                }
                             }
                         }
+                        oc.lineHits = hits;
+                        oc.listener = listenerPos;
+                        oc.age = 0.0f;
                     }
+
+                    // Also sample immediate enclosure walls around the source (only when the source moved)
+                    if (sourceMoved || !oc.wallsValid) {
+                        constexpr glm::vec3 kDirs[4] = {
+                            { 1.0f,  0.0f, 0.0f},
+                            {-1.0f,  0.0f, 0.0f},
+                            { 0.0f,  1.0f, 0.0f},
+                            { 0.0f, -1.0f, 0.0f}
+                        };
+                        int walls = 0;
+                        for (const glm::vec3& d : kDirs) {
+                            for (const auto& blocker : scene.objects) {
+                                if (blocker.id == obj.id || !IsOccluderObject(blocker)) continue;
+                                float hitDist = 0.0f;
+                                if (IntersectRaySceneObject(obj.position, d, scene, blocker, hitDist) && hitDist < 2.2f) {
+                                    ++walls;
+                                    break;
+                                }
+                            }
+                        }
+                        oc.nearbyWalls = walls;
+                        oc.wallsValid = true;
+                        oc.source = obj.position;
+                    }
+                    occludingHits = oc.lineHits;
+                    const int nearbyWalls = oc.nearbyWalls;
 
                     const float perHitKeep = std::clamp(1.0f - obj.audio.occlusionDamping * 0.65f, 0.10f, 1.0f);
                     const float lineOcc = std::pow(perHitKeep, static_cast<float>(occludingHits));
                     const float wallOcc = 1.0f - (static_cast<float>(nearbyWalls) / 4.0f) * obj.audio.occlusionDamping * 0.25f;
                     distAtten *= lineOcc * wallOcc;
+                }
+
+                // Muffling: a wall between you and the sound removes the highs (like hearing through a door);
+                // distance removes a little treble too (air absorption).
+                const float distFrac = std::clamp(dist / maxD, 0.0f, 1.0f);
+                cutoffHz = 20000.0f - 12000.0f * distFrac * distFrac;
+                if (occludingHits > 0) {
+                    const float damp = std::clamp(obj.audio.occlusionDamping, 0.0f, 1.0f);
+                    const float muffled = 2600.0f * std::pow(0.55f, static_cast<float>(occludingHits - 1)) * (1.15f - 0.6f * damp);
+                    cutoffHz = std::min(cutoffHz, std::max(muffled, 350.0f));
                 }
 
                 const float pan = (dist > 1e-4f) ? std::clamp(glm::dot(toSound / dist, right), -1.0f, 1.0f) : 0.0f;
@@ -519,12 +620,15 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         }
         v.gainL += (targetGainL - v.gainL) * smoothT;
         v.gainR += (targetGainR - v.gainR) * smoothT;
+        v.lpTarget = LowPassCoef(cutoffHz);
+        obj.audio.muffleCutoffHz = cutoffHz;
     }
 
     // Remove voices for deleted/missing objects
     std::lock_guard<std::mutex> lock(impl_->mutex);
     for (auto it = impl_->voices.begin(); it != impl_->voices.end();) {
         if (activeAudioIds.count(it->first) == 0) {
+            impl_->occlusion.erase(it->first);
             it = impl_->voices.erase(it);
         } else {
             ++it;

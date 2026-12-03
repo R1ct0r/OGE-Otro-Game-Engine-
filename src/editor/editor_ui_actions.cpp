@@ -1099,6 +1099,29 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
             state.statusIsError = true;
         }
         lastTime = glfwGetTime();
+    } else if (actions.loadSoundDemoIndex >= 0) {
+        const int demoIdx = actions.loadSoundDemoIndex;
+        const std::string rel = std::string("demo_scenes/") + oge::SoundDemoFileName(demoIdx);
+        oge::Scene demo;
+        std::string demoErr;
+        std::error_code demoEc;
+        bool demoReady = std::filesystem::exists(oge::ProjectPath(rel), demoEc) &&
+                         oge::LoadOgeScene(oge::ProjectPathUtf8(rel), demo, &demoErr);
+        if (!demoReady) demoReady = oge::CreateSoundDemoScene(demoIdx, demo, &demoErr);
+        if (demoReady) {
+            state.PushCurrentUndoSnapshot("Abrir Demo Sonido", true);
+            state.materials.Clear();
+            state.textures.Shutdown();
+            state.audio.Shutdown();
+            state.audio.Initialize();
+            state.LoadSceneIntoEngine(std::move(demo), false, "");
+            state.statusMessage = std::string(oge::SoundDemoTitle(demoIdx)) + " cargada (pulsa P para jugar)";
+            state.statusIsError = false;
+        } else {
+            state.statusMessage = demoErr;
+            state.statusIsError = true;
+        }
+        lastTime = glfwGetTime();
     } else if (actions.loadEnvironmentDemoIndex >= 0) {
         const int demoIdx = actions.loadEnvironmentDemoIndex;
         const std::string rel = std::string("demo_scenes/") + oge::EnvironmentDemoFileName(demoIdx);

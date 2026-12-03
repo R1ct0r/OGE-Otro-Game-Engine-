@@ -379,6 +379,16 @@ int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
         }
         std::cout << "[OGE] Demo Entorno generada: " << out << "\n";
     }
+    for (int i = 0; i < oge::kSoundDemoCount; ++i) {
+        oge::Scene demo;
+        std::string err;
+        const std::string out = oge::PathToUtf8(folder / oge::SoundDemoFileName(i));
+        if (!oge::CreateSoundDemoScene(i, demo, &err) || !oge::SaveOgeScene(out, demo, &err)) {
+            std::cerr << "[OGE] No se pudo generar " << out << ": " << err << "\n";
+            return 1;
+        }
+        std::cout << "[OGE] Demo Sonido generada: " << out << "\n";
+    }
     return 0;
 }
 

@@ -96,6 +96,7 @@ struct UIActions {
     int loadPegoDemoIndex = -1; // 0..kPegoDemoCount-1 = load that built-in PEGO demo
     int loadCharacterDemoIndex = -1; // 0..kCharacterDemoCount-1 = load that built-in character demo
     int loadEnvironmentDemoIndex = -1; // 0..kEnvironmentDemoCount-1 = load that built-in environment demo
+    int loadSoundDemoIndex = -1; // 0..kSoundDemoCount-1 = load that built-in sound demo
 
     // NPC Companion panel actions
     bool importNpcFbxRequested = false;

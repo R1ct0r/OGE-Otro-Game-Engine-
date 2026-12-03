@@ -38,4 +38,13 @@ const char* EnvironmentDemoDescription(int demoIndex);
 const char* EnvironmentDemoFileName(int demoIndex);
 bool CreateEnvironmentDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
 
+// ---------------------------------------------------------------------------------------------
+// Sound showcase scenes (point 6), listed in the Audio tab.
+// ---------------------------------------------------------------------------------------------
+inline constexpr int kSoundDemoCount = 1;
+const char* SoundDemoTitle(int demoIndex);
+const char* SoundDemoDescription(int demoIndex);
+const char* SoundDemoFileName(int demoIndex);
+bool CreateSoundDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
+
 } // namespace oge

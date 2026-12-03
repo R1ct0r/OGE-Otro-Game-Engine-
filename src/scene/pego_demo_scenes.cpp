@@ -810,6 +810,97 @@ void BuildRainAndGrass(Scene& s) {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Sound demo 1: ambient music, a speaker inside a room (muffled through the walls) and a bell trigger
+// fired by a rolling ball or by the player. Uses the engine's built-in tones (no audio files needed).
+// ---------------------------------------------------------------------------------------------
+SceneObject MakeDemoAudio(AudioSpatialMode mode, float volume) {
+    SceneObject a;
+    a.shape = ShapeType::Audio;
+    a.motion = MotionType::Static;
+    a.physicsEnabled = false;
+    a.halfExtents = glm::vec3(0.3f);
+    a.audio.spatialMode = mode;
+    a.audio.volume = volume;
+    a.audio.loop = true;
+    a.audio.playing = true;
+    return a;
+}
+
+void BuildSoundDemo(Scene& s) {
+    s.name = "SONIDO 1 - Muros, Ambiente y Triggers";
+    s.cameraTarget = glm::vec3(1.0f, 1.0f, 1.0f);
+    s.cameraDistance = 22.0f;
+    s.cameraYaw = -1.2f;
+    s.cameraPitch = 0.6f;
+    SceneBuilder b(s);
+    b.Box("Suelo", {0.0f, 0.0f, -0.25f}, {18.0f, 18.0f, 0.25f}, {0.42f, 0.44f, 0.40f}, MotionType::Static);
+    AddSun(b);
+
+    // Soft background music for the whole level (General: same volume everywhere)
+    b.Push(MakeDemoAudio(AudioSpatialMode::General, 0.22f), "Musica Ambiente (General)", {0.0f, -3.0f, 2.5f}, glm::quat(1, 0, 0, 0));
+
+    // Closed room with a door on its west side; a speaker plays inside it
+    const glm::vec3 room(8.0f, 0.0f, 0.0f);
+    const glm::vec3 wallColor(0.70f, 0.62f, 0.52f);
+    b.Box("Sala - Muro Este", room + glm::vec3(3.0f, 0.0f, 1.5f), {0.15f, 3.0f, 1.5f}, wallColor, MotionType::Static);
+    b.Box("Sala - Muro Norte", room + glm::vec3(0.0f, 3.0f, 1.5f), {3.15f, 0.15f, 1.5f}, wallColor, MotionType::Static);
+    b.Box("Sala - Muro Sur", room + glm::vec3(0.0f, -3.0f, 1.5f), {3.15f, 0.15f, 1.5f}, wallColor, MotionType::Static);
+    b.Box("Sala - Muro Oeste A", room + glm::vec3(-3.0f, 1.9f, 1.5f), {0.15f, 1.1f, 1.5f}, wallColor, MotionType::Static);
+    b.Box("Sala - Muro Oeste B", room + glm::vec3(-3.0f, -1.9f, 1.5f), {0.15f, 1.1f, 1.5f}, wallColor, MotionType::Static);
+    b.Box("Sala - Dintel Puerta", room + glm::vec3(-3.0f, 0.0f, 2.6f), {0.15f, 0.8f, 0.4f}, wallColor, MotionType::Static);
+    SceneObject spk = MakeDemoAudio(AudioSpatialMode::Localized, 0.95f);
+    spk.audio.minDistanceMeters = 1.5f;
+    spk.audio.maxDistanceMeters = 30.0f;
+    spk.audio.occlusionDamping = 0.72f;
+    b.Push(std::move(spk), "Altavoz (dentro de la sala)", room + glm::vec3(1.5f, 1.5f, 1.2f), glm::quat(1, 0, 0, 0));
+
+    // Ramp + ball: the ball rolls down into the bell trigger (moving objects fire sound triggers)
+    b.Box("Rampa de la Pelota", {-8.0f, 7.0f, 1.0f}, {2.6f, 1.0f, 0.1f}, {0.45f, 0.50f, 0.62f}, MotionType::Static,
+          glm::angleAxis(glm::radians(20.0f), glm::vec3(0, 1, 0)));
+    SceneObject ball;
+    ball.shape = ShapeType::Sphere;
+    ball.motion = MotionType::Dynamic;
+    ball.physicsEnabled = true;
+    ball.halfExtents = glm::vec3(0.35f);
+    ball.color = ball.initialColor = glm::vec3(0.90f, 0.30f, 0.20f);
+    ball.InferPegoTypeFromLegacy();
+    SceneObject& bl = b.Push(std::move(ball), "Pelota (activa la campana)", {-10.0f, 7.0f, 2.4f}, glm::quat(1, 0, 0, 0));
+    ApplyPegoPreset(bl, PegoPreset::RubberBall);
+
+    b.Box("Tope de la Pelota", {-0.6f, 7.0f, 0.3f}, {0.2f, 1.6f, 0.3f}, {0.60f, 0.45f, 0.30f}, MotionType::Static);
+    SceneObject& bellTrig = b.Trigger("Trigger Campana (pelota o personaje)", TriggerActionType::TriggerAudio,
+                                      {-3.0f, 7.0f, 0.8f}, {1.2f, 1.4f, 0.8f});
+    const uint32_t bellTrigId = bellTrig.id;
+    SceneObject bell = MakeDemoAudio(AudioSpatialMode::Localized, 1.0f);
+    bell.audio.loop = false;
+    bell.audio.playOnTriggerOnly = true;
+    bell.audio.playOncePerTrigger = false; // rings every time something enters
+    bell.audio.linkedTriggerId = bellTrigId;
+    bell.audio.minDistanceMeters = 2.0f;
+    bell.audio.maxDistanceMeters = 35.0f;
+    SceneObject& bellObj = b.Push(std::move(bell), "Campana (sonido del trigger)", {-3.0f, 7.0f, 1.2f}, glm::quat(1, 0, 0, 0));
+    const uint32_t bellId = bellObj.id;
+    for (auto& o : s.objects) {
+        if (o.id == bellTrigId) o.trigger.targetAudioObjectId = bellId;
+    }
+
+    if (AddPlayableCharacter(s, b, {-2.0f, -2.0f, 0.0f}, 0.0f)) {
+        AddCompanionNpc(s, b, {-4.0f, -2.0f, 0.0f});
+    }
+}
+
+constexpr const char* kSoundTitles[kSoundDemoCount] = {
+    "SONIDO 1 - Muros, Ambiente y Triggers",
+};
+constexpr const char* kSoundDescriptions[kSoundDemoCount] = {
+    "Musica ambiente suave; un altavoz dentro de una sala que se oye apagado tras los muros y claro al entrar "
+    "por la puerta; una pelota rueda por una rampa y hace sonar la campana del trigger (tambien al pisarlo).",
+};
+constexpr const char* kSoundFiles[kSoundDemoCount] = {
+    "sonido_1_muros_triggers.oge",
+};
+
 constexpr const char* kEnvTitles[kEnvironmentDemoCount] = {
     "ENTORNO 1 - Lluvia y Pasto",
 };
@@ -853,6 +944,22 @@ bool CreateCharacterDemoScene(int demoIndex, Scene& outScene, std::string* outEr
 const char* EnvironmentDemoTitle(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvTitles[i] : ""; }
 const char* EnvironmentDemoDescription(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvDescriptions[i] : ""; }
 const char* EnvironmentDemoFileName(int i) { return (i >= 0 && i < kEnvironmentDemoCount) ? kEnvFiles[i] : ""; }
+
+const char* SoundDemoTitle(int i) { return (i >= 0 && i < kSoundDemoCount) ? kSoundTitles[i] : ""; }
+const char* SoundDemoDescription(int i) { return (i >= 0 && i < kSoundDemoCount) ? kSoundDescriptions[i] : ""; }
+const char* SoundDemoFileName(int i) { return (i >= 0 && i < kSoundDemoCount) ? kSoundFiles[i] : ""; }
+
+bool CreateSoundDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
+    outScene = Scene{};
+    switch (demoIndex) {
+    case 0:
+        BuildSoundDemo(outScene);
+        return true;
+    default:
+        if (outError) *outError = "Indice de demo de Sonido invalido";
+        return false;
+    }
+}
 
 bool CreateEnvironmentDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
     outScene = Scene{};
