@@ -78,6 +78,37 @@ void Renderer::DrawTransformGuide(const glm::mat4& viewProj, const TransformGuid
     glLineWidth(1.0f);
 }
 
+void Renderer::DrawThirdPersonCameraGizmo(const glm::mat4& viewProj, const Scene& scene, float aspectRatio) {
+    if (brushVao_ == 0 || brushVbo_ == 0) return;
+    std::vector<glm::vec3> lines;
+    glm::vec3 camPos(0.0f), focus(0.0f);
+    if (!BuildThirdPersonCameraGizmo(scene, aspectRatio, lines, &camPos, &focus)) return;
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
+    lineShader_.Bind();
+    lineShader_.SetMat4("uViewProj", viewProj);
+    lineShader_.SetMat4("uModel", glm::mat4(1.0f));
+    glBindVertexArray(brushVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, brushVbo_);
+
+    // Faint aim line from the lens to the point it looks at (over the character's head)
+    const glm::vec3 aim[2] = {camPos, focus};
+    glLineWidth(1.0f);
+    lineShader_.SetVec4("uColor", glm::vec4(0.85f, 0.88f, 0.95f, 0.28f));
+    glBufferData(GL_ARRAY_BUFFER, sizeof(aim), aim, GL_DYNAMIC_DRAW);
+    glDrawArrays(GL_LINES, 0, 2);
+
+    // Camera body (pyramid + frame + up triangle), Blender style
+    glLineWidth(2.0f);
+    lineShader_.SetVec4("uColor", glm::vec4(0.90f, 0.92f, 0.96f, 0.95f));
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(lines.size() * sizeof(glm::vec3)), lines.data(), GL_DYNAMIC_DRAW);
+    glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(lines.size()));
+    glBindVertexArray(0);
+    glLineWidth(1.0f);
+}
+
 void Renderer::DrawPaintBrushRing(const glm::mat4& viewProj, const TransformGuideOverlay& guide) {
     if (!guide.brushRingActive || brushVao_ == 0 || brushVbo_ == 0) return;
     constexpr int kSegs = 40;

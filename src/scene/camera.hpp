@@ -2,6 +2,7 @@
 
 #include "scene/scene.hpp"
 #include <glm/glm.hpp>
+#include <vector>
 
 namespace oge {
 
@@ -48,6 +49,12 @@ private:
 };
 
 /// Ray vs SceneObject intersection in metric Z-up space, returning hit distance and optional hit points in meters.
+/// Editor-only figure of the 3rd-person camera (like Blender's camera object): a pyramid from the lens to the
+/// picture frame plus the "up" triangle, placed where the game camera starts behind the player character.
+/// Returns false when there is nothing to draw (no 3rd-person camera or no character). Line list (pairs).
+bool BuildThirdPersonCameraGizmo(const Scene& scene, float aspectRatio, std::vector<glm::vec3>& outLines,
+                                 glm::vec3* outCameraPos = nullptr, glm::vec3* outFocus = nullptr);
+
 bool IntersectRaySceneObject(
     const glm::vec3& rayOrigin,
     const glm::vec3& rayDir,

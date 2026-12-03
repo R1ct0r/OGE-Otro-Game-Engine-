@@ -203,6 +203,7 @@ private:
     );
     void DrawSkyDome(const glm::mat4& viewProj, const glm::vec3& camPos, const EvaluatedOgreEnvironment& env, const TextureManager& textures);
     void DrawTransformGuide(const glm::mat4& viewProj, const TransformGuideOverlay& guide);
+    void DrawThirdPersonCameraGizmo(const glm::mat4& viewProj, const Scene& scene, float aspectRatio);
     void DrawPaintBrushRing(const glm::mat4& viewProj, const TransformGuideOverlay& guide);
     void DrawPs2Rain(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, float elapsedSeconds);
     void DrawGrassForObject(

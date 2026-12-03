@@ -359,6 +359,61 @@ void Camera::ScreenToRay(
     outDir = glm::normalize(glm::vec3(farWorld - nearWorld));
 }
 
+bool BuildThirdPersonCameraGizmo(const Scene& scene, float aspectRatio, std::vector<glm::vec3>& outLines,
+                                 glm::vec3* outCameraPos, glm::vec3* outFocus) {
+    outLines.clear();
+    const ThirdPersonCameraConfig& cfg = scene.thirdPersonCamera;
+    if (!cfg.enabled) return false;
+    const SceneObject* ch = nullptr;
+    for (const auto& o : scene.objects) {
+        if (o.shape == ShapeType::Character) {
+            ch = &o;
+            break;
+        }
+    }
+    if (!ch) return false;
+
+    // Same start pose as the game's spring arm (game_runner.cpp): focus over the head + shoulder offset
+    const glm::vec2 fwdXY = glm::normalize(glm::vec2(-std::cos(cfg.yaw), -std::sin(cfg.yaw)));
+    const glm::vec2 rightXY(fwdXY.y, -fwdXY.x);
+    const glm::vec3 focus = ch->position + glm::vec3(rightXY.x * cfg.shoulderOffsetMeters, rightXY.y * cfg.shoulderOffsetMeters,
+                                                     cfg.heightOffsetMeters);
+    const float cosP = std::cos(cfg.pitch);
+    const glm::vec3 springDir(cosP * std::cos(cfg.yaw), cosP * std::sin(cfg.yaw), std::sin(cfg.pitch));
+    const glm::vec3 camPos = focus + springDir * std::max(cfg.distanceMeters, 0.55f);
+    if (outCameraPos) *outCameraPos = camPos;
+    if (outFocus) *outFocus = focus;
+
+    // Camera basis (looking at the focus, world Z up)
+    const glm::vec3 viewDir = -springDir;
+    glm::vec3 right = glm::cross(viewDir, glm::vec3(0.0f, 0.0f, 1.0f));
+    right = (glm::length(right) > 1e-4f) ? glm::normalize(right) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 up = glm::normalize(glm::cross(right, viewDir));
+
+    // Picture frame 0.8 m in front of the lens, sized by the engine FOV (45 degrees) and the viewport aspect
+    constexpr float kDepth = 0.8f;
+    const float halfH = kDepth * std::tan(glm::radians(45.0f) * 0.5f);
+    const float halfW = halfH * std::clamp(aspectRatio, 0.5f, 3.0f);
+    const glm::vec3 c = camPos + viewDir * kDepth;
+    const glm::vec3 tl = c - right * halfW + up * halfH;
+    const glm::vec3 tr = c + right * halfW + up * halfH;
+    const glm::vec3 br = c + right * halfW - up * halfH;
+    const glm::vec3 bl = c - right * halfW - up * halfH;
+    auto seg = [&](const glm::vec3& a, const glm::vec3& b) {
+        outLines.push_back(a);
+        outLines.push_back(b);
+    };
+    // Pyramid edges from the lens to the frame corners, and the frame itself
+    seg(camPos, tl); seg(camPos, tr); seg(camPos, br); seg(camPos, bl);
+    seg(tl, tr); seg(tr, br); seg(br, bl); seg(bl, tl);
+    // "Up" triangle above the frame (shows which side is the top of the picture)
+    const glm::vec3 triL = c - right * (halfW * 0.6f) + up * (halfH * 1.12f);
+    const glm::vec3 triR = c + right * (halfW * 0.6f) + up * (halfH * 1.12f);
+    const glm::vec3 triT = c + up * (halfH * 1.12f + halfW * 0.55f);
+    seg(triL, triR); seg(triR, triT); seg(triT, triL);
+    return true;
+}
+
 bool IntersectRaySceneObject(
     const glm::vec3& rayOrigin,
     const glm::vec3& rayDir,

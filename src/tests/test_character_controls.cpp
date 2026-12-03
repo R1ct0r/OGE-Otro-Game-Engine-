@@ -525,6 +525,35 @@ bool FootSlopeAlignTest(bool& skipped) {
 
 } // namespace
 
+/// Editor figure of the 3rd-person camera: drawn exactly where the game camera starts (P), only when the
+/// camera exists, with the Blender-like shape (4 pyramid edges + frame + up triangle = 11 lines).
+bool CameraGizmoTest(bool& skipped) {
+    skipped = !std::filesystem::exists(oge::ProjectPath("character_and_animations/ChICO.fbx"));
+    if (skipped) return true;
+    oge::Scene scene;
+    if (!oge::CreateCharacterDemoScene(0, scene)) return false;
+    std::vector<glm::vec3> lines;
+    oge::Scene noCam = scene;
+    noCam.thirdPersonCamera.enabled = false;
+    const bool hiddenWithoutCamera = !oge::BuildThirdPersonCameraGizmo(noCam, 16.0f / 9.0f, lines) && lines.empty();
+
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::PlayCharacterSession session;
+    session.Reset(scene);
+    oge::Camera cam;
+    cam.FrameScene(glm::vec3(0.0f), 10.0f, 0.0f, 0.3f);
+    oge::CharacterInputState in;
+    session.Step(scene, physics, cam, nullptr, in, 0.0f, 0.0f, 1.0f / 60.0f);
+    glm::vec3 gizmoPos(0.0f), focus(0.0f);
+    const bool built = oge::BuildThirdPersonCameraGizmo(scene, 16.0f / 9.0f, lines, &gizmoPos, &focus);
+    const float err = glm::length(gizmoPos - cam.Position());
+    const bool ok = hiddenWithoutCamera && built && lines.size() == 22 && err < 0.05f;
+    std::cout << "[OGE] Figura de la camara 3ra persona: lineas=" << lines.size() / 2 << " | distancia a la camara real del juego="
+              << err << " m | sin camara no se dibuja=" << hiddenWithoutCamera << " -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 int RunCharacterControlsSelfTest() {
     oge::PhysicsWorld::InitializeEngineGlobals();
     bool ok = true;
@@ -540,6 +569,8 @@ int RunCharacterControlsSelfTest() {
     ok = FootSlopeAlignTest(footSkipped) && ok;
     bool climbSkipped = false;
     ok = CompanionClimbsLedgeInDemoTest(climbSkipped) && ok;
+    bool gizmoSkipped = false;
+    ok = CameraGizmoTest(gizmoSkipped) && ok;
     if (climbSkipped) std::cout << "[OGE] (omitida: faltan character_and_animations/ChICO.fbx)\n";
     oge::PhysicsWorld::ShutdownEngineGlobals();
     ok = LocomotionPhaseMatchTest() && ok;

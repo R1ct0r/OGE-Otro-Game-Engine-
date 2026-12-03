@@ -610,6 +610,9 @@ void Renderer::RenderWorldContents(
 
     if (!playMode && !isolatedAny) {
         DrawTransformGuide(viewProj, guide);
+        // Editor-only figure of the 3rd-person camera (never in P test mode or exported games)
+        DrawThirdPersonCameraGizmo(viewProj, scene,
+                                   static_cast<float>(targetWidth) / static_cast<float>(std::max(targetHeight, 1)));
     }
 
     // 3. Subtle depth-tested selection silhouette outline (skipped in wireframe since selection is highlighted in orange lines)
