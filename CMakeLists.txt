@@ -170,6 +170,7 @@ add_library(OGE_Core STATIC
     src/scene/demo_scene.cpp
     src/scene/ogre_demo_scenes.hpp
     src/scene/ogre_demo_scenes.cpp
+    src/scene/pego_demo_scenes.cpp
     src/animation/scene_evaluator.hpp
     src/animation/scene_evaluator.cpp
     src/character/character_data.hpp

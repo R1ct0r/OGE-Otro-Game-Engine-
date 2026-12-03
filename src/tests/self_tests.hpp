@@ -20,6 +20,7 @@ int RunCharacterAlsSelfTest();
 int RunBogeCalibrationBenchmark();
 int RunOgreDemosSelfTest();
 int RunTriggerSystemSelfTest();
+int RunPegoDemoFilesGenerator(const std::string& outputFolder);
 int RunOgreDemoFilesGenerator(const std::string& outputFolder);
 
 } // namespace oge_editor

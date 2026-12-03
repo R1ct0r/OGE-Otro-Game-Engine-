@@ -93,6 +93,7 @@ struct UIActions {
     bool ogreBakeAllSceneRequested = false;
     bool addGodRayBoxRequested = false;
     int loadOgreDemoIndex = -1; // 0..kOgreDemoCount-1 = load that built-in OGRE demo
+    int loadPegoDemoIndex = -1; // 0..kPegoDemoCount-1 = load that built-in PEGO demo
 
     // NPC Companion panel actions
     bool importNpcFbxRequested = false;

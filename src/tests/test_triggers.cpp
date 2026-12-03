@@ -7,7 +7,12 @@
 
 #include "tests/self_tests.hpp"
 
+#include "core/paths.hpp"
 #include "physics/physics_world.hpp"
+#include "scene/oge_format.hpp"
+#include "scene/pego_demo_scenes.hpp"
+#include <cmath>
+#include <filesystem>
 #include "scene/scene.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <iostream>
@@ -174,15 +179,70 @@ bool CharacterTriggerTest() {
     return launchOk && floatOk;
 }
 
+/// PEGO demos: build, save/load roundtrip, and 4 s of simulation without NaN; the angled launcher throws its crates.
+bool PegoDemosTest() {
+    bool ok = true;
+    for (int i = 0; i < oge::kPegoDemoCount; ++i) {
+        oge::Scene demo;
+        if (!oge::CreatePegoDemoScene(i, demo)) return false;
+        const std::filesystem::path tmp = std::filesystem::temp_directory_path() / ("oge_pego_demo_" + std::to_string(i) + ".oge");
+        std::string err;
+        oge::Scene loaded;
+        const bool rt = oge::SaveOgeScene(oge::PathToUtf8(tmp), demo, &err) && oge::LoadOgeScene(oge::PathToUtf8(tmp), loaded, &err) &&
+                        loaded.objects.size() == demo.objects.size();
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        oge::PhysicsWorld physics;
+        bool sim = physics.BuildFromScene(loaded);
+        for (int f = 0; f < 240 && sim; ++f) physics.Step(loaded, 1.0f / 60.0f);
+        for (const auto& o : loaded.objects) {
+            if (!std::isfinite(o.position.x) || !std::isfinite(o.position.z)) sim = false;
+        }
+        bool launched = true;
+        if (i == 0) {
+            launched = false;
+            for (const auto& o : loaded.objects) {
+                if (o.name == "Caja Lanzada 1" && o.position.x > 1.5f) launched = true;
+            }
+        }
+        std::cout << "[OGE] Demo PEGO " << (i + 1) << " '" << oge::PegoDemoTitle(i) << "': objetos=" << demo.objects.size()
+                  << " guardado=" << rt << " simulacion=" << sim << " lanzador=" << launched << " -> "
+                  << ((rt && sim && launched) ? "OK" : "FALLO") << "\n";
+        if (!rt || !sim || !launched) {
+            if (!err.empty()) std::cerr << "[OGE]   " << err << "\n";
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 } // namespace
+
+int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
+    std::error_code ec;
+    const std::filesystem::path folder(std::u8string(outputFolder.begin(), outputFolder.end()));
+    std::filesystem::create_directories(folder, ec);
+    for (int i = 0; i < oge::kPegoDemoCount; ++i) {
+        oge::Scene demo;
+        std::string err;
+        const std::string out = oge::PathToUtf8(folder / oge::PegoDemoFileName(i));
+        if (!oge::CreatePegoDemoScene(i, demo, &err) || !oge::SaveOgeScene(out, demo, &err)) {
+            std::cerr << "[OGE] No se pudo generar " << out << ": " << err << "\n";
+            return 1;
+        }
+        std::cout << "[OGE] Demo PEGO generada: " << out << "\n";
+    }
+    return 0;
+}
 
 int RunTriggerSystemSelfTest() {
     oge::PhysicsWorld::InitializeEngineGlobals();
     const bool a = RotatedImpulseTest();
     const bool b = OverlappingZeroGravityTest();
     const bool c = CharacterTriggerTest();
+    const bool d = PegoDemosTest();
     oge::PhysicsWorld::ShutdownEngineGlobals();
-    if (a && b && c) {
+    if (a && b && c && d) {
         std::cout << "[OGE] Trigger boxes self-test OK\n";
         return 0;
     }

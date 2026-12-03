@@ -1,0 +1,268 @@
+// Built-in PEGO / BOGE / FEGO showcase scenes (point 3 of the improvement plan).
+#include "scene/pego_demo_scenes.hpp"
+
+#include "character/fbx_importer.hpp"
+#include "core/paths.hpp"
+#include "physics/boge_world.hpp"
+#include "physics/physics_world.hpp"
+#include <cmath>
+#include <filesystem>
+#include <glm/gtc/quaternion.hpp>
+#include <utility>
+
+namespace oge {
+
+namespace {
+
+constexpr const char* kTitles[kPegoDemoCount] = {
+    "PEGO 1 - Parque de Triggers",
+};
+constexpr const char* kDescriptions[kPegoDemoCount] = {
+    "Todos los tipos de Trigger Box: salto, rampa de lanzamiento inclinada, gravedad cero, reinicio, "
+    "nado, mano en la pared, puerta con tecla F y ascensor automatico.",
+};
+constexpr const char* kFiles[kPegoDemoCount] = {
+    "pego_1_parque_triggers.oge",
+};
+
+/// Small helper that assigns ids and fills the transform fields consistently.
+class SceneBuilder {
+public:
+    explicit SceneBuilder(Scene& s) : scene_(s) {}
+
+    SceneObject& Box(const std::string& name, const glm::vec3& pos, const glm::vec3& half, const glm::vec3& color,
+                     MotionType motion, const glm::quat& rot = glm::quat(1, 0, 0, 0)) {
+        SceneObject o;
+        o.shape = ShapeType::Box;
+        o.motion = motion;
+        o.physicsEnabled = true;
+        o.halfExtents = half;
+        o.color = color;
+        o.initialColor = color;
+        o.InferPegoTypeFromLegacy();
+        return Push(std::move(o), name, pos, rot);
+    }
+
+    SceneObject& Trigger(const std::string& name, TriggerActionType action, const glm::vec3& pos, const glm::vec3& half,
+                         const glm::quat& rot = glm::quat(1, 0, 0, 0)) {
+        SceneObject o;
+        o.shape = ShapeType::Trigger;
+        o.pegoType = PegoPhysicsType::Static;
+        o.motion = MotionType::Static;
+        o.physicsEnabled = true;
+        o.halfExtents = half;
+        o.trigger.action = action;
+        return Push(std::move(o), name, pos, rot);
+    }
+
+    SceneObject& Push(SceneObject o, const std::string& name, const glm::vec3& pos, const glm::quat& rot) {
+        o.id = nextId_++;
+        o.materialId = o.id;
+        o.name = name;
+        o.initialPosition = pos;
+        o.localPosition = pos;
+        o.position = pos;
+        o.initialRotation = glm::normalize(rot);
+        o.localRotation = o.initialRotation;
+        o.rotation = o.initialRotation;
+        scene_.objects.push_back(std::move(o));
+        return scene_.objects.back();
+    }
+
+    uint32_t NextId() const { return nextId_; }
+
+private:
+    Scene& scene_;
+    uint32_t nextId_ = 1;
+};
+
+void AddKey(SceneObject& o, AnimTargetProperty prop, int axis, float frame, float value) {
+    AnimationChannel* ch = nullptr;
+    for (auto& c : o.animationChannels) {
+        if (c.property == prop && c.arrayIndex == axis) ch = &c;
+    }
+    if (!ch) {
+        o.animationChannels.push_back({prop, axis, {}});
+        ch = &o.animationChannels.back();
+    }
+    Keyframe k;
+    k.frame = frame;
+    k.value = value;
+    k.interpolation = KeyframeInterpolation::Bezier;
+    k.handleLeft = glm::vec2(frame - 4.0f, value);
+    k.handleRight = glm::vec2(frame + 4.0f, value);
+    ch->keyframes.push_back(k);
+}
+
+void AddSun(SceneBuilder& b) {
+    SceneObject sun;
+    sun.shape = ShapeType::Light;
+    sun.motion = MotionType::Static;
+    sun.physicsEnabled = false;
+    sun.light.type = LightType::Sun;
+    sun.light.intensity = 2.8f;
+    sun.light.color = glm::vec3(1.0f, 0.95f, 0.88f);
+    sun.light.castShadows = true;
+    b.Push(std::move(sun), "Sol", {8.0f, -6.0f, 14.0f},
+           glm::angleAxis(glm::radians(-45.0f), glm::normalize(glm::vec3(1.0f, 0.5f, 0.0f))));
+}
+
+/// Adds the playable rigged character (ChICO.fbx + Mixamo clips) when the project ships them.
+bool AddPlayableCharacter(Scene& scene, SceneBuilder& b, const glm::vec3& pos, float cameraYaw) {
+    const std::filesystem::path root = ProjectPath("character_and_animations");
+    const std::filesystem::path chicoPath = root / "ChICO.fbx";
+    std::error_code ec;
+    if (!std::filesystem::exists(chicoPath, ec)) return false;
+    CharacterAsset chico;
+    std::string err;
+    if (!ImportRiggedCharacterFbx(chicoPath.string(), chico, &err)) return false;
+    int animCount = 0;
+    ImportMixamoAnimationsFolder(root.string(), chico, animCount, &err);
+    chico.id = 1;
+    chico.characterPhysicsApplied = true;
+    scene.characterAssets.push_back(std::move(chico));
+    const CharacterAsset& stored = scene.characterAssets.back();
+
+    SceneObject c;
+    c.shape = ShapeType::Character;
+    c.characterAssetId = stored.id;
+    c.pegoType = PegoPhysicsType::Kinematic;
+    c.motion = MotionType::Kinematic;
+    c.physicsEnabled = true;
+    c.halfExtents = glm::vec3(stored.radiusMeters, stored.radiusMeters, stored.heightMeters * 0.5f);
+    c.skinnedCharacterVertices.resize(stored.bindVertices.size());
+    for (size_t i = 0; i < stored.bindVertices.size(); ++i) {
+        c.skinnedCharacterVertices[i].position = stored.bindVertices[i].position;
+        c.skinnedCharacterVertices[i].normal = stored.bindVertices[i].normal;
+        c.skinnedCharacterVertices[i].color = stored.bindVertices[i].color;
+    }
+    b.Push(std::move(c), stored.name, pos, glm::quat(1, 0, 0, 0));
+
+    scene.thirdPersonCamera.enabled = true;
+    scene.thirdPersonCamera.distanceMeters = 5.2f;
+    scene.thirdPersonCamera.heightOffsetMeters = 1.5f;
+    scene.thirdPersonCamera.shoulderOffsetMeters = 0.35f;
+    scene.thirdPersonCamera.yaw = cameraYaw;
+    scene.thirdPersonCamera.pitch = 0.28f;
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Demo 1: every trigger box type in one walkable park
+// ---------------------------------------------------------------------------------------------
+void BuildTriggerPark(Scene& s) {
+    s.name = kTitles[0];
+    s.cameraTarget = glm::vec3(0.0f, 2.0f, 1.0f);
+    s.cameraDistance = 26.0f;
+    s.cameraYaw = -1.25f;
+    s.cameraPitch = 0.62f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 120;
+    SceneBuilder b(s);
+
+    b.Box("Suelo", {0, 0, -0.25f}, {22.0f, 18.0f, 0.25f}, {0.36f, 0.38f, 0.40f}, MotionType::Static);
+    AddSun(b);
+
+    // 1. Plataforma de salto (Impulso vertical): rebota como un trampolin
+    b.Box("Base Trampolin", {-6.0f, -6.0f, 0.05f}, {1.2f, 1.2f, 0.05f}, {0.95f, 0.55f, 0.15f}, MotionType::Static);
+    b.Trigger("Trampolin (Impulso)", TriggerActionType::ImpulseUp, {-6.0f, -6.0f, 0.7f}, {1.2f, 1.2f, 0.6f})
+        .trigger.strength = 10.0f;
+
+    // 2. Rampa de lanzamiento inclinada: el Impulso sigue el eje Z local de la caja (35 grados hacia +X)
+    const glm::quat launchTilt = glm::angleAxis(glm::radians(35.0f), glm::vec3(0, 1, 0));
+    b.Box("Base Lanzador", {-1.0f, -6.0f, 0.05f}, {1.0f, 1.0f, 0.05f}, {0.95f, 0.25f, 0.25f}, MotionType::Static);
+    b.Trigger("Lanzador Inclinado (Impulso 35 grados)", TriggerActionType::ImpulseUp, {-1.0f, -6.0f, 0.7f}, {1.0f, 1.0f, 0.6f}, launchTilt)
+        .trigger.strength = 11.0f;
+    b.Box("Plataforma de Aterrizaje", {7.0f, -6.0f, 1.0f}, {2.5f, 2.0f, 1.0f}, {0.30f, 0.55f, 0.80f}, MotionType::Static);
+    // Cajas que caen sobre el lanzador para verlo funcionar sin personaje
+    for (int i = 0; i < 3; ++i) {
+        SceneObject& crate = b.Box("Caja Lanzada " + std::to_string(i + 1), {-1.0f + 0.3f * static_cast<float>(i), -6.0f, 3.0f + 2.5f * static_cast<float>(i)},
+                                   glm::vec3(0.3f), {0.80f, 0.60f, 0.30f}, MotionType::Dynamic);
+        ApplyPegoPreset(crate, PegoPreset::Wood);
+    }
+
+    // 3. Columna de Gravedad Cero con cajas y pelotas flotando
+    b.Trigger("Columna Gravedad Cero", TriggerActionType::ZeroGravityZone, {-12.0f, 3.0f, 5.0f}, {2.5f, 2.5f, 5.0f});
+    for (int i = 0; i < 6; ++i) {
+        const float a = static_cast<float>(i) * 1.047f;
+        SceneObject& f = b.Box("Caja Flotante " + std::to_string(i + 1),
+                               {-12.0f + 1.4f * std::cos(a), 3.0f + 1.4f * std::sin(a), 1.0f + 0.9f * static_cast<float>(i)},
+                               glm::vec3(0.25f), {0.55f, 0.85f, 0.95f}, MotionType::Dynamic,
+                               glm::angleAxis(a, glm::normalize(glm::vec3(1, 1, 0))));
+        ApplyPegoPreset(f, PegoPreset::Wood);
+        f.initialLinearVelocity = glm::vec3(0.4f * std::sin(a), -0.4f * std::cos(a), 0.35f);
+    }
+
+    // 4. Zona de reinicio (Teletransporte al inicio): borde rojo al fondo del parque
+    b.Box("Borde de Reinicio", {0.0f, 12.5f, 0.02f}, {6.0f, 1.2f, 0.02f}, {0.85f, 0.15f, 0.15f}, MotionType::Static);
+    b.Trigger("Zona de Reinicio (Teletransporte)", TriggerActionType::TeleportToStart, {0.0f, 12.5f, 1.0f}, {6.0f, 1.2f, 1.0f});
+    SceneObject& rollBall = b.Box("Caja que Vuelve al Inicio", {0.0f, 6.0f, 0.5f}, glm::vec3(0.4f), {0.95f, 0.85f, 0.25f}, MotionType::Dynamic);
+    ApplyPegoPreset(rollBall, PegoPreset::Ice);
+    rollBall.initialLinearVelocity = glm::vec3(0.0f, 4.5f, 0.0f);
+
+    // 5. Piscina: volumen de agua PEGO (flotacion) + Box de Nado para el personaje
+    b.Box("Fondo Piscina", {12.0f, 6.0f, 0.02f}, {3.6f, 3.0f, 0.04f}, {0.16f, 0.24f, 0.30f}, MotionType::Static);
+    b.Box("Borde Piscina N", {12.0f, 9.2f, 0.6f}, {3.8f, 0.2f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    b.Box("Borde Piscina S", {12.0f, 2.8f, 0.6f}, {3.8f, 0.2f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    b.Box("Borde Piscina E", {15.8f, 6.0f, 0.6f}, {0.2f, 3.0f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    SceneObject& water = b.Box("Agua PEGO", {12.0f, 6.0f, 0.62f}, {3.6f, 3.0f, 0.56f}, {0.10f, 0.45f, 0.72f}, MotionType::Static);
+    ApplyPegoPreset(water, PegoPreset::CalmWater);
+    b.Trigger("Box de Nado", TriggerActionType::WaterSwimVolume, {12.0f, 6.0f, 0.64f}, {3.6f, 3.0f, 0.6f});
+    for (int i = 0; i < 3; ++i) {
+        SceneObject& fl = b.Box("Tabla Flotante " + std::to_string(i + 1), {10.8f + 1.2f * static_cast<float>(i), 6.0f, 2.0f + 0.6f * static_cast<float>(i)},
+                                {0.5f, 0.3f, 0.12f}, {0.70f, 0.48f, 0.26f}, MotionType::Dynamic);
+        ApplyPegoPreset(fl, PegoPreset::FloatingWood);
+    }
+
+    // 6. Muro con mano procedural (WallTouchIK): el personaje apoya la mano al caminar junto a el
+    b.Box("Muro para Tocar", {4.0f, 5.0f, 1.3f}, {3.0f, 0.25f, 1.3f}, {0.62f, 0.52f, 0.44f}, MotionType::Static);
+    b.Trigger("Toque de Pared (Mano IK)", TriggerActionType::WallTouchIK, {4.0f, 4.3f, 1.1f}, {3.0f, 0.6f, 1.1f});
+
+    // 7. Puerta con tecla F (Interactuar): se abre y se cierra sola 1 s despues de alejarse
+    SceneObject& door = b.Box("Puerta (Tecla F)", {-5.0f, 6.0f, 1.2f}, {0.15f, 1.1f, 1.2f}, {0.28f, 0.76f, 0.62f}, MotionType::Kinematic);
+    door.pegoType = PegoPhysicsType::Kinematic;
+    AddKey(door, AnimTargetProperty::Location, 2, 1.0f, 1.2f);
+    AddKey(door, AnimTargetProperty::Location, 2, 30.0f, 3.6f);
+    const uint32_t doorId = door.id;
+    b.Box("Marco Izquierdo", {-5.0f, 4.6f, 1.2f}, {0.25f, 0.3f, 1.2f}, {0.4f, 0.4f, 0.42f}, MotionType::Static);
+    b.Box("Marco Derecho", {-5.0f, 7.4f, 1.2f}, {0.25f, 0.3f, 1.2f}, {0.4f, 0.4f, 0.42f}, MotionType::Static);
+    SceneObject& fTrig = b.Trigger("Interactuar Puerta (F)", TriggerActionType::InteractCharacter, {-3.8f, 6.0f, 1.0f}, {1.0f, 1.4f, 1.0f});
+    fTrig.trigger.targetObjectId = doorId;
+    fTrig.trigger.interactPlayMode = TriggerInteractPlayMode::PlayAndReverse;
+
+    // 8. Ascensor automatico (Disparador de Animacion): sube al pisarlo, sin teclas
+    SceneObject& lift = b.Box("Ascensor", {4.0f, -0.5f, 0.15f}, {1.2f, 1.2f, 0.15f}, {0.85f, 0.85f, 0.30f}, MotionType::Kinematic);
+    lift.pegoType = PegoPhysicsType::Kinematic;
+    AddKey(lift, AnimTargetProperty::Location, 2, 1.0f, 0.15f);
+    AddKey(lift, AnimTargetProperty::Location, 2, 72.0f, 3.15f);
+    const uint32_t liftId = lift.id;
+    b.Box("Terraza del Ascensor", {7.6f, -0.5f, 1.5f}, {2.2f, 1.6f, 1.5f}, {0.45f, 0.55f, 0.50f}, MotionType::Static);
+    SceneObject& aTrig = b.Trigger("Subir Ascensor (Automatico)", TriggerActionType::AnimationTrigger, {4.0f, -0.5f, 1.1f}, {1.1f, 1.1f, 0.9f});
+    aTrig.trigger.targetObjectId = liftId;
+    aTrig.trigger.animTriggerLoop = false;
+
+    // 9. Disparador simple (Solo Detectar): cuenta lo que lo atraviesa (ver panel PEGO)
+    b.Trigger("Sensor (Solo Detectar)", TriggerActionType::DetectOnly, {0.0f, 6.0f, 1.0f}, {1.5f, 1.5f, 1.0f});
+
+    AddPlayableCharacter(s, b, {0.0f, -1.0f, 0.0f}, 1.5708f);
+}
+
+} // namespace
+
+const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
+const char* PegoDemoDescription(int i) { return (i >= 0 && i < kPegoDemoCount) ? kDescriptions[i] : ""; }
+const char* PegoDemoFileName(int i) { return (i >= 0 && i < kPegoDemoCount) ? kFiles[i] : ""; }
+
+bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
+    outScene = Scene{};
+    switch (demoIndex) {
+    case 0:
+        BuildTriggerPark(outScene);
+        return true;
+    default:
+        if (outError) *outError = "Indice de demo PEGO invalido";
+        return false;
+    }
+}
+
+} // namespace oge

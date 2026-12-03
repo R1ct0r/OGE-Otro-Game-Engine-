@@ -25,6 +25,7 @@
 #include "scene/camera.hpp"
 #include "scene/demo_scene.hpp"
 #include "scene/ogre_demo_scenes.hpp"
+#include "scene/pego_demo_scenes.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/scene.hpp"
 #include "ui/editor_ui.hpp"
@@ -1072,6 +1073,31 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
         state.LoadSceneIntoEngine(oge::CreateBogeDestructionDemoScene(), false, "");
         state.statusMessage = "Demo Destruccion BOGE + PEGO cargada (pulsa P para probar o edita el Outliner)";
         state.statusIsError = false;
+        lastTime = glfwGetTime();
+    } else if (actions.loadPegoDemoIndex >= 0) {
+        const int demoIdx = actions.loadPegoDemoIndex;
+        // Open the shipped file in demo_scenes/ (instant, keeps the character); rebuild from code if missing
+        const std::string rel = std::string("demo_scenes/") + oge::PegoDemoFileName(demoIdx);
+        oge::Scene demo;
+        std::string demoErr;
+        std::error_code demoEc;
+        bool demoReady = std::filesystem::exists(oge::ProjectPath(rel), demoEc) &&
+                         oge::LoadOgeScene(oge::ProjectPathUtf8(rel), demo, &demoErr);
+        if (!demoReady) demoReady = oge::CreatePegoDemoScene(demoIdx, demo, &demoErr);
+        if (demoReady) {
+            state.PushCurrentUndoSnapshot("Abrir Demo PEGO", true);
+            state.materials.Clear();
+            state.textures.Shutdown();
+            state.audio.Shutdown();
+            state.audio.Initialize();
+            // Empty save path: Ctrl+S asks where to save, so the original demo file is never overwritten
+            state.LoadSceneIntoEngine(std::move(demo), false, "");
+            state.statusMessage = std::string(oge::PegoDemoTitle(demoIdx)) + " cargada (pulsa P para jugar)";
+            state.statusIsError = false;
+        } else {
+            state.statusMessage = demoErr;
+            state.statusIsError = true;
+        }
         lastTime = glfwGetTime();
     } else if (actions.loadOgreDemoIndex >= 0) {
         const int demoIdx = actions.loadOgreDemoIndex;
