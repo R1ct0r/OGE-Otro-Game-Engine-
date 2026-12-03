@@ -1,4 +1,5 @@
 #include "runtime/game_runner.hpp"
+#include "runtime/npc_navigation.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #define GLFW_INCLUDE_NONE
@@ -1632,6 +1633,35 @@ void PlayCharacterSession::Step(
             }
         }
 
+        // Ledge jump: when the player stands higher (box, platform, ledge) and a jumpable edge blocks the way
+        // toward them, the NPC jumps up instead of circling around or getting stuck searching.
+        bool npcJump = false;
+        ai.jumpCooldownSec = std::max(0.0f, ai.jumpCooldownSec - clampedDt);
+        if (ai.jumpAirSec > 0.0f) {
+            ai.jumpAirSec -= clampedDt;
+            desiredVelXY = ai.jumpDirXY * ai.jumpSpeedXY;
+            ai.smoothedVelXY = desiredVelXY;
+        } else if (!npcInWater && preNpcPhys.grounded && ai.jumpCooldownSec <= 0.0f &&
+                   npcChar->characterPhysicsApplied && npcObj.physicsEnabled &&
+                   (ai.mode == NpcBehaviorMode::Follow || ai.mode == NpcBehaviorMode::SearchingPlayer) &&
+                   playerRefPos.z - npcObj.position.z > 0.30f && distToPlayer > 0.9f && distToPlayer < 9.0f) {
+            const glm::vec2 toPlayer = playerPosXY - npcPosXY;
+            const glm::vec2 jumpDir = toPlayer / std::max(glm::length(toPlayer), 1e-4f);
+            float ledgeH = 0.0f;
+            const float maxH = MaxJumpableLedgeHeight(npcChar->jumpSpeed, scene.pegoGlobal.gravityZ);
+            if (FindJumpableLedge(scene, physics, npcObj.id, npcObj.position, jumpDir, maxH, ledgeH)) {
+                npcJump = true;
+                ai.jumpDirXY = jumpDir;
+                ai.jumpSpeedXY = std::clamp(npcObj.npc.walkSpeed * 1.2f, 1.6f, 3.2f);
+                ai.jumpAirSec = 0.65f;
+                ai.jumpCooldownSec = 1.1f;
+                desiredVelXY = jumpDir * ai.jumpSpeedXY;
+                ai.smoothedVelXY = desiredVelXY;
+                npcInput.moveForward = true;
+                npcObj.npc.runtimeStateLabel = "Saltando a la cornisa";
+            }
+        }
+
         // Smooth acceleration & gentler braking for physical weight
         const float velAccelRate = (glm::length(desiredVelXY) > glm::length(ai.smoothedVelXY)) ? 6.5f : 8.5f;
         ai.smoothedVelXY = glm::mix(ai.smoothedVelXY, desiredVelXY, std::clamp(clampedDt * velAccelRate, 0.0f, 1.0f));
@@ -1645,7 +1675,7 @@ void PlayCharacterSession::Step(
                 scene,
                 npcObj,
                 stepVelXY,
-                false,
+                npcJump,
                 npcChar->jumpSpeed,
                 false,
                 npcChar->stepUpHeight,

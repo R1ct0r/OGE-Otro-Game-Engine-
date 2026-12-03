@@ -168,6 +168,11 @@ public:
         float airborneNoGroundSec = 0.0f;
         std::vector<glm::vec3> playerBreadcrumbs;
         float searchScanTimerSec = 0.0f;
+        // Ledge jumping (follow the player onto boxes / platforms)
+        float jumpAirSec = 0.0f;       // > 0 while the NPC is in its jump arc (keeps forward momentum)
+        float jumpCooldownSec = 0.0f;
+        glm::vec2 jumpDirXY{0.0f};
+        float jumpSpeedXY = 0.0f;
     };
 
 private:

@@ -5,6 +5,13 @@
 
 #include "character/als_animator.hpp"
 #include "physics/physics_world.hpp"
+#include "runtime/game_runner.hpp"
+#include "runtime/npc_navigation.hpp"
+#include "scene/camera.hpp"
+#include "scene/oge_format.hpp"
+#include "scene/pego_demo_scenes.hpp"
+#include "core/paths.hpp"
+#include <filesystem>
 #include "scene/scene.hpp"
 #include <iostream>
 #include <string>
@@ -136,6 +143,147 @@ bool CoyoteJumpTest() {
     return ok;
 }
 
+/// NPC ledge jump: a 0.8 m box is jumpable (and the jump really lands on it), a 2 m wall and a
+/// 0.2 m step (handled by walking up) are not.
+bool NpcLedgeJumpTest() {
+    auto runCase = [](float boxHeight, bool simulateJump, float& outLedgeH, float& outEndZ) {
+        oge::Scene scene;
+        scene.objects.push_back(MakeCtrlFloor());
+        oge::SceneObject box = MakeCtrlFloor();
+        box.id = 3;
+        box.name = "Caja";
+        box.halfExtents = glm::vec3(1.0f, 1.5f, boxHeight * 0.5f);
+        box.initialPosition = box.position = glm::vec3(1.6f, 0.0f, boxHeight * 0.5f); // front face at x=0.6
+        scene.objects.push_back(box);
+        scene.objects.push_back(MakeCtrlCharacter(glm::vec3(0.0f, 0.0f, 0.0f)));
+        oge::PhysicsWorld physics;
+        outLedgeH = 0.0f;
+        outEndZ = 0.0f;
+        if (!physics.BuildFromScene(scene)) return false;
+        oge::SceneObject* c = FindObj(scene, 2);
+        const float dt = 1.0f / 60.0f;
+        for (int f = 0; f < 20; ++f) {
+            physics.Step(scene, dt);
+            physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+        }
+        const float maxH = oge::MaxJumpableLedgeHeight(5.0f, scene.pegoGlobal.gravityZ);
+        const bool found = oge::FindJumpableLedge(scene, physics, 2, c->position, glm::vec2(1.0f, 0.0f), maxH, outLedgeH);
+        if (found && simulateJump) {
+            for (int f = 0; f < 100; ++f) {
+                physics.Step(scene, dt);
+                const glm::vec3 v = (f < 39) ? glm::vec3(2.2f, 0.0f, 0.0f) : glm::vec3(0.0f);
+                physics.StepCharacter(scene, *c, v, f == 0, 5.0f, false, 0.35f, dt);
+            }
+            outEndZ = c->position.z;
+        }
+        return found;
+    };
+    float h = 0.0f, endZ = 0.0f;
+    const bool okLow = runCase(0.8f, true, h, endZ) && std::abs(h - 0.8f) < 0.05f && endZ > 0.7f;
+    std::cout << "[OGE] NPC salta a cornisa de 0.8 m: altura detectada=" << h << " z final=" << endZ << " -> "
+              << (okLow ? "OK" : "FALLO") << "\n";
+    float h2 = 0.0f, e2 = 0.0f;
+    const bool okHigh = !runCase(2.0f, false, h2, e2);
+    float h3 = 0.0f, e3 = 0.0f;
+    const bool okStep = !runCase(0.2f, false, h3, e3);
+    std::cout << "[OGE] NPC no salta muro de 2 m ni escalon de 0.2 m -> " << ((okHigh && okStep) ? "OK" : "FALLO") << "\n";
+    return okLow && okHigh && okStep;
+}
+
+/// Character demo: builds, has the player + companion NPC (when the ChICO files exist), the NPC keeps only
+/// locomotion clips, the 0.6/0.9 m ledges are jumpable and the 1.6 m wall is not, and it survives save/load.
+bool CharacterDemoTest() {
+    bool ok = true;
+    for (int i = 0; i < oge::kCharacterDemoCount; ++i) {
+        oge::Scene demo;
+        if (!oge::CreateCharacterDemoScene(i, demo)) return false;
+        const oge::SceneObject* player = demo.FindCharacterObject();
+        const oge::SceneObject* npc = demo.FindNpcObject();
+        const bool hasChico = std::filesystem::exists(oge::ProjectPath("character_and_animations/ChICO.fbx"));
+        bool npcClipsOk = true;
+        if (const oge::CharacterAsset* na = demo.FindNpcCharacterAsset()) {
+            for (const auto& c : na->animations) {
+                if (c.role == oge::CharacterAnimRole::AttackPrimary || c.role == oge::CharacterAnimRole::AimShoot) npcClipsOk = false;
+            }
+            if (na->animations.empty()) npcClipsOk = false;
+        }
+        const bool charsOk = !hasChico || (player && npc && npcClipsOk);
+
+        // Ledge reachability, using the same rule the NPC uses
+        bool ledgesOk = true;
+        {
+            oge::PhysicsWorld physics;
+            ledgesOk = physics.BuildFromScene(demo);
+            const float maxH = oge::MaxJumpableLedgeHeight(5.0f, demo.pegoGlobal.gravityZ);
+            const float xs[4] = {4.0f, 8.5f, 13.0f, 17.5f};
+            const bool want[4] = {false, true, true, false};
+            for (int k = 0; k < 4 && ledgesOk; ++k) {
+                float h = 0.0f;
+                const glm::vec3 feet(xs[k] - 2.3f, -4.0f, 0.0f);
+                const bool got = oge::FindJumpableLedge(demo, physics, 0, feet, glm::vec2(1.0f, 0.0f), maxH, h);
+                if (got != want[k]) ledgesOk = false;
+            }
+        }
+
+        const std::string tmp = oge::PathToUtf8(std::filesystem::temp_directory_path() / "oge_char_demo_test.oge");
+        oge::Scene back;
+        std::string err;
+        const bool ioOk = oge::SaveOgeScene(tmp, demo, &err) && oge::LoadOgeScene(tmp, back, &err) &&
+                          back.objects.size() == demo.objects.size() && (back.FindNpcObject() != nullptr) == (npc != nullptr);
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        const bool demoOk = charsOk && ledgesOk && ioOk && demo.objects.size() >= 20;
+        std::cout << "[OGE] Demo Personaje " << (i + 1) << " '" << oge::CharacterDemoTitle(i) << "': objetos=" << demo.objects.size()
+                  << " jugador=" << (player != nullptr) << " companero=" << (npc != nullptr) << " cornisas=" << ledgesOk
+                  << " guardar/abrir=" << ioOk << " -> " << (demoOk ? "OK" : "FALLO") << "\n";
+        ok = ok && demoOk;
+    }
+    return ok;
+}
+
+/// Full game session on the character demo: the player stands on the 0.9 m ledge and the companion NPC,
+/// waiting below, must climb up after them (real AI + animation + physics path).
+bool CompanionClimbsLedgeInDemoTest(bool& skipped) {
+    skipped = !std::filesystem::exists(oge::ProjectPath("character_and_animations/ChICO.fbx"));
+    if (skipped) return true;
+    oge::Scene scene;
+    if (!oge::CreateCharacterDemoScene(0, scene)) return false;
+    scene.pegoGlobal.simulationActive = true;
+    oge::SceneObject* player = scene.FindCharacterObject();
+    oge::SceneObject* npc = nullptr;
+    for (auto& o : scene.objects) {
+        if (o.shape == oge::ShapeType::Npc) npc = &o;
+    }
+    if (!player || !npc) return false;
+    player->initialPosition = player->position = glm::vec3(13.0f, -4.0f, 0.92f);
+    npc->initialPosition = npc->position = glm::vec3(10.75f, -4.0f, 0.0f);
+    const uint32_t npcId = npc->id;
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::PlayCharacterSession session;
+    session.Reset(scene);
+    oge::Camera cam;
+    cam.FrameScene(glm::vec3(12.0f, -4.0f, 1.0f), 7.0f, 1.57f, 0.25f);
+    const float dt = 1.0f / 60.0f;
+    bool sawJumpLabel = false;
+    float npcMaxZ = 0.0f;
+    for (int f = 0; f < 360; ++f) {
+        oge::CharacterInputState in;
+        session.Step(scene, physics, cam, nullptr, in, 0.0f, 0.0f, dt);
+        physics.Step(scene, dt);
+        if (const oge::SceneObject* n = scene.FindById(npcId)) {
+            if (n->npc.runtimeStateLabel.find("cornisa") != std::string::npos) sawJumpLabel = true;
+            npcMaxZ = std::max(npcMaxZ, n->position.z);
+        }
+    }
+    const oge::SceneObject* n = scene.FindById(npcId);
+    const float endZ = n ? n->position.z : 0.0f;
+    const bool ok = sawJumpLabel && endZ > 0.8f;
+    std::cout << "[OGE] Companero sube a la cornisa de 0.9 m tras el jugador (sesion de juego completa): z final=" << endZ
+              << " salto=" << sawJumpLabel << " -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 oge::CharacterAnimClip MakePhaseClip(uint32_t id, oge::CharacterAnimRole role, int frames) {
     oge::CharacterAnimClip c;
     c.id = id;
@@ -194,6 +342,11 @@ int RunCharacterControlsSelfTest() {
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 1.0f), "cayendo desde 1 m") && ok;
     ok = JumpBufferTest() && ok;
     ok = CoyoteJumpTest() && ok;
+    ok = NpcLedgeJumpTest() && ok;
+    ok = CharacterDemoTest() && ok;
+    bool climbSkipped = false;
+    ok = CompanionClimbsLedgeInDemoTest(climbSkipped) && ok;
+    if (climbSkipped) std::cout << "[OGE] (omitida: faltan character_and_animations/ChICO.fbx)\n";
     oge::PhysicsWorld::ShutdownEngineGlobals();
     ok = LocomotionPhaseMatchTest() && ok;
     std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");

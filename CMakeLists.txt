@@ -210,6 +210,8 @@ add_library(OGE_Core STATIC
     src/runtime/game_pack.cpp
     src/runtime/game_runner.hpp
     src/runtime/game_runner.cpp
+    src/runtime/npc_navigation.hpp
+    src/runtime/npc_navigation.cpp
 )
 
 target_include_directories(OGE_Core PUBLIC

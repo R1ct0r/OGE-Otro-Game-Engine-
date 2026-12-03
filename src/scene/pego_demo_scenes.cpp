@@ -560,7 +560,160 @@ void BuildFluids(Scene& s) {
     AddPlayableCharacter(s, b, {0.0f, -8.0f, 0.0f}, -1.5708f);
 }
 
+/// Companion NPC (point 4 demo): a copy of ChICO with an orange shirt that only keeps locomotion clips,
+/// so it follows, waits, swims and jumps ledges (no attacks while idle).
+bool AddCompanionNpc(Scene& scene, SceneBuilder& b, const glm::vec3& pos) {
+    const CharacterAsset* player = nullptr;
+    for (const auto& ca : scene.characterAssets) {
+        if (ca.id == 1) player = &ca;
+    }
+    if (!player) return false;
+    CharacterAsset npc = *player;
+    npc.id = 2;
+    npc.name = "Companero";
+    npc.characterPhysicsApplied = true;
+    npc.enableFootIK = true;
+    npc.enableWallHandIK = true;
+    std::vector<CharacterAnimClip> kept;
+    for (const auto& clip : npc.animations) {
+        switch (clip.role) {
+        case CharacterAnimRole::Idle:
+        case CharacterAnimRole::Walk:
+        case CharacterAnimRole::WalkBack:
+        case CharacterAnimRole::Run:
+        case CharacterAnimRole::Jump:
+        case CharacterAnimRole::CrouchIdle:
+        case CharacterAnimRole::CrouchWalk:
+        case CharacterAnimRole::Swim:
+            kept.push_back(clip);
+            break;
+        default:
+            break;
+        }
+    }
+    npc.animations = std::move(kept);
+    for (auto& v : npc.bindVertices) {
+        // Blue shirt -> orange shirt, so the companion is easy to tell apart from the player
+        if (v.color.b > v.color.r + 0.2f && v.color.b > v.color.g + 0.2f) {
+            v.color = glm::vec3(0.92f, 0.48f, 0.12f) * std::max(v.color.b, 0.4f);
+        }
+    }
+    scene.characterAssets.push_back(std::move(npc));
+    const CharacterAsset& stored = scene.characterAssets.back();
+
+    SceneObject n;
+    n.shape = ShapeType::Npc;
+    n.characterAssetId = stored.id;
+    n.npc.characterAssetId = stored.id;
+    n.npc.enabled = true;
+    n.npc.followDistanceMeters = 2.4f;
+    n.pegoType = PegoPhysicsType::Kinematic;
+    n.motion = MotionType::Kinematic;
+    n.physicsEnabled = true;
+    n.halfExtents = glm::vec3(stored.radiusMeters, stored.radiusMeters, stored.heightMeters * 0.5f);
+    n.skinnedCharacterVertices.resize(stored.bindVertices.size());
+    for (size_t i = 0; i < stored.bindVertices.size(); ++i) {
+        n.skinnedCharacterVertices[i].position = stored.bindVertices[i].position;
+        n.skinnedCharacterVertices[i].normal = stored.bindVertices[i].normal;
+        n.skinnedCharacterVertices[i].color = stored.bindVertices[i].color;
+    }
+    b.Push(std::move(n), "Companero (NPC)", pos, glm::quat(1, 0, 0, 0));
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Character demo 1: parkour course (steps, ledges, gaps, stairs, ramp, pool, wall) + companion NPC
+// ---------------------------------------------------------------------------------------------
+void BuildCharacterParkour(Scene& s) {
+    s.name = "PERSONAJE 1 - Parkour y Companero";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.0f);
+    s.cameraDistance = 28.0f;
+    s.cameraYaw = -1.1f;
+    s.cameraPitch = 0.65f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 120;
+    SceneBuilder b(s);
+
+    b.Box("Suelo", {0, 0, -0.25f}, {24.0f, 18.0f, 0.25f}, {0.36f, 0.38f, 0.40f}, MotionType::Static);
+    AddSun(b);
+
+    // 1. Cornisas de altura creciente (fila en +X): 0.3 m se sube caminando, 0.6 y 0.9 m con salto
+    //    (el companero tambien salta), 1.6 m es demasiado alta para ambos.
+    const float ledgeH[4] = {0.3f, 0.6f, 0.9f, 1.6f};
+    const char* ledgeName[4] = {"Escalon 0.3 m (caminando)", "Cornisa 0.6 m (salto)", "Cornisa 0.9 m (salto)", "Muro 1.6 m (muy alto)"};
+    const glm::vec3 ledgeCol[4] = {{0.45f, 0.70f, 0.45f}, {0.85f, 0.80f, 0.35f}, {0.90f, 0.55f, 0.25f}, {0.70f, 0.30f, 0.30f}};
+    for (int i = 0; i < 4; ++i) {
+        const float h = ledgeH[i];
+        b.Box(ledgeName[i], {4.0f + 4.5f * static_cast<float>(i), -4.0f, h * 0.5f}, {1.6f, 1.6f, h * 0.5f}, ledgeCol[i], MotionType::Static);
+    }
+
+    // 2. Saltos entre plataformas (huecos de 1.2 m y 1.8 m): practica el salto justo al borde
+    b.Box("Plataforma Salto A", {-6.0f, -6.0f, 0.5f}, {1.5f, 1.5f, 0.5f}, {0.35f, 0.55f, 0.85f}, MotionType::Static);
+    b.Box("Plataforma Salto B (hueco 1.2 m)", {-2.3f, -6.0f, 0.5f}, {1.0f, 1.5f, 0.5f}, {0.35f, 0.55f, 0.85f}, MotionType::Static);
+    b.Box("Plataforma Salto C (hueco 1.8 m)", {1.5f, -6.0f, 0.5f}, {1.0f, 1.5f, 0.5f}, {0.35f, 0.55f, 0.85f}, MotionType::Static);
+    b.Box("Rampa a Plataforma A", {-9.4f, -6.0f, 0.5f}, {2.0f, 1.2f, 0.08f}, {0.55f, 0.60f, 0.65f}, MotionType::Static,
+          glm::angleAxis(glm::radians(-14.0f), glm::vec3(0, 1, 0)));
+
+    // 3. Escalera de 8 peldanos (0.2 m) hasta un mirador
+    for (int i = 0; i < 8; ++i) {
+        const float top = 0.2f * static_cast<float>(i + 1);
+        b.Box("Peldano " + std::to_string(i + 1), {-10.0f, 2.0f + 0.4f * static_cast<float>(i), top * 0.5f}, {1.2f, 0.2f, top * 0.5f},
+              {0.62f, 0.60f, 0.56f}, MotionType::Static);
+    }
+    b.Box("Mirador", {-10.0f, 6.2f, 0.8f}, {2.0f, 1.2f, 0.8f}, {0.62f, 0.60f, 0.56f}, MotionType::Static);
+
+    // 4. Rampa suave (15 grados) y rampa demasiado empinada (50 grados: se resbala)
+    b.Box("Rampa Suave (15 grados)", {-3.0f, 6.0f, 0.55f}, {2.2f, 1.2f, 0.1f}, {0.50f, 0.65f, 0.55f}, MotionType::Static,
+          glm::angleAxis(glm::radians(-15.0f), glm::vec3(0, 1, 0)));
+    b.Box("Rampa Empinada (50 grados)", {2.5f, 6.0f, 1.0f}, {1.4f, 1.2f, 0.1f}, {0.75f, 0.45f, 0.45f}, MotionType::Static,
+          glm::angleAxis(glm::radians(-50.0f), glm::vec3(0, 1, 0)));
+
+    // 5. Piscina para nadar, se entra por el lado oeste (el companero nada a tu lado)
+    b.Box("Fondo Piscina", {12.0f, 6.0f, 0.02f}, {3.6f, 3.0f, 0.04f}, {0.16f, 0.24f, 0.30f}, MotionType::Static);
+    b.Box("Borde Piscina N", {12.0f, 9.2f, 0.6f}, {3.8f, 0.2f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    b.Box("Borde Piscina S", {12.0f, 2.8f, 0.6f}, {3.8f, 0.2f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    b.Box("Borde Piscina E", {15.8f, 6.0f, 0.6f}, {0.2f, 3.0f, 0.6f}, {0.7f, 0.7f, 0.66f}, MotionType::Static);
+    SceneObject& water = b.Box("Agua", {12.0f, 6.0f, 0.62f}, {3.6f, 3.0f, 0.56f}, {0.10f, 0.45f, 0.72f}, MotionType::Static);
+    ApplyPegoPreset(water, PegoPreset::CalmWater);
+    b.Trigger("Box de Nado", TriggerActionType::WaterSwimVolume, {12.0f, 6.0f, 0.64f}, {3.6f, 3.0f, 0.6f});
+
+    // 6. Muro para apoyar la mano (IK de mano) al caminar pegado a el
+    b.Box("Muro (Mano IK)", {4.0f, 11.0f, 1.3f}, {3.0f, 0.25f, 1.3f}, {0.62f, 0.52f, 0.44f}, MotionType::Static);
+    b.Trigger("Toque de Pared (Mano IK)", TriggerActionType::WallTouchIK, {4.0f, 10.3f, 1.1f}, {3.0f, 0.6f, 1.1f});
+
+    if (AddPlayableCharacter(s, b, {0.0f, -1.0f, 0.0f}, 1.5708f)) {
+        AddCompanionNpc(s, b, {-2.0f, -1.0f, 0.0f});
+    }
+}
+
+constexpr const char* kCharTitles[kCharacterDemoCount] = {
+    "PERSONAJE 1 - Parkour y Companero",
+};
+constexpr const char* kCharDescriptions[kCharacterDemoCount] = {
+    "Cornisas de 0.3/0.6/0.9/1.6 m, saltos entre plataformas, escalera, rampas suave y empinada, piscina y muro "
+    "con mano IK. El companero (camisa naranja) te sigue, nada contigo y salta a las cornisas a las que subes.",
+};
+constexpr const char* kCharFiles[kCharacterDemoCount] = {
+    "personaje_1_parkour.oge",
+};
+
 } // namespace
+
+const char* CharacterDemoTitle(int i) { return (i >= 0 && i < kCharacterDemoCount) ? kCharTitles[i] : ""; }
+const char* CharacterDemoDescription(int i) { return (i >= 0 && i < kCharacterDemoCount) ? kCharDescriptions[i] : ""; }
+const char* CharacterDemoFileName(int i) { return (i >= 0 && i < kCharacterDemoCount) ? kCharFiles[i] : ""; }
+
+bool CreateCharacterDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
+    outScene = Scene{};
+    switch (demoIndex) {
+    case 0:
+        BuildCharacterParkour(outScene);
+        return true;
+    default:
+        if (outError) *outError = "Indice de demo de Personaje invalido";
+        return false;
+    }
+}
 
 const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
 const char* PegoDemoDescription(int i) { return (i >= 0 && i < kPegoDemoCount) ? kDescriptions[i] : ""; }

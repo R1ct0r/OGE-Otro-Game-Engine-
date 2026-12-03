@@ -19,4 +19,14 @@ const char* PegoDemoFileName(int demoIndex);
 /// Builds demo `demoIndex` (0..kPegoDemoCount-1). Returns false only for an invalid index.
 bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
 
+// ---------------------------------------------------------------------------------------------
+// Character / NPC showcase scenes (point 4): same builder helpers, separate list in the Personaje tab.
+// ---------------------------------------------------------------------------------------------
+inline constexpr int kCharacterDemoCount = 1;
+const char* CharacterDemoTitle(int demoIndex);
+const char* CharacterDemoDescription(int demoIndex);
+const char* CharacterDemoFileName(int demoIndex);
+/// Needs character_and_animations/ (ChICO + Mixamo clips); without it the course is built without characters.
+bool CreateCharacterDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
+
 } // namespace oge

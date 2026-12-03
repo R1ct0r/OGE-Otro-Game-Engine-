@@ -359,6 +359,16 @@ int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
         }
         std::cout << "[OGE] Demo PEGO generada: " << out << "\n";
     }
+    for (int i = 0; i < oge::kCharacterDemoCount; ++i) {
+        oge::Scene demo;
+        std::string err;
+        const std::string out = oge::PathToUtf8(folder / oge::CharacterDemoFileName(i));
+        if (!oge::CreateCharacterDemoScene(i, demo, &err) || !oge::SaveOgeScene(out, demo, &err)) {
+            std::cerr << "[OGE] No se pudo generar " << out << ": " << err << "\n";
+            return 1;
+        }
+        std::cout << "[OGE] Demo Personaje generada: " << out << "\n";
+    }
     return 0;
 }
 
