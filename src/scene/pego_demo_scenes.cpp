@@ -681,6 +681,11 @@ void BuildCharacterParkour(Scene& s) {
     b.Box("Muro (Mano IK)", {4.0f, 11.0f, 1.3f}, {3.0f, 0.25f, 1.3f}, {0.62f, 0.52f, 0.44f}, MotionType::Static);
     b.Trigger("Toque de Pared (Mano IK)", TriggerActionType::WallTouchIK, {4.0f, 10.3f, 1.1f}, {3.0f, 0.6f, 1.1f});
 
+    // 7. Tunel bajo (1.35 m): entra agachado con Ctrl; si sueltas Ctrl dentro, sigues agachado hasta salir
+    b.Box("Tunel Bajo - Techo (agachate con Ctrl)", {6.0f, -11.0f, 1.45f}, {3.0f, 1.2f, 0.1f}, {0.55f, 0.45f, 0.70f}, MotionType::Static);
+    b.Box("Tunel Bajo - Pared N", {6.0f, -9.9f, 0.675f}, {3.0f, 0.1f, 0.675f}, {0.45f, 0.38f, 0.58f}, MotionType::Static);
+    b.Box("Tunel Bajo - Pared S", {6.0f, -12.1f, 0.675f}, {3.0f, 0.1f, 0.675f}, {0.45f, 0.38f, 0.58f}, MotionType::Static);
+
     if (AddPlayableCharacter(s, b, {0.0f, -1.0f, 0.0f}, 1.5708f)) {
         AddCompanionNpc(s, b, {-2.0f, -1.0f, 0.0f});
     }
@@ -691,7 +696,7 @@ constexpr const char* kCharTitles[kCharacterDemoCount] = {
 };
 constexpr const char* kCharDescriptions[kCharacterDemoCount] = {
     "Cornisas de 0.3/0.6/0.9/1.6 m, saltos entre plataformas, escalera, rampas suave y empinada, piscina y muro "
-    "con mano IK. El companero (camisa naranja) te sigue, nada contigo y salta a las cornisas a las que subes.",
+    "con mano IK, tunel bajo para ir agachado (Ctrl). El companero (camisa naranja) te sigue, nada contigo y salta a las cornisas a las que subes.",
 };
 constexpr const char* kCharFiles[kCharacterDemoCount] = {
     "personaje_1_parkour.oge",
