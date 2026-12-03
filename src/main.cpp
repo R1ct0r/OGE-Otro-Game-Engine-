@@ -3,6 +3,7 @@
 #include "character/fbx_importer.hpp"
 #include "core/file_dialog.hpp"
 #include "core/gl_loader.hpp"
+#include "core/paths.hpp"
 #include "environment/env_systems.hpp"
 #include "export/game_exporter.hpp"
 #include "import/blend_importer.hpp"
@@ -19,6 +20,7 @@
 #include "scene/demo_scene.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/scene.hpp"
+#include "tests/test_report.hpp"
 #include "ui/editor_ui.hpp"
 
 #define GLFW_INCLUDE_NONE
@@ -30,6 +32,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -3643,7 +3646,7 @@ int RunLightBakeAndMaterialSelfTest() {
 
                     tmVid.StepVideos(0.08f, true, activeMap);
 
-                    const std::string sampleMp4 = "C:/OGE/feedback_for_fixes/OGE - Otro Game Engine 2026-11-30 22-22-33.mp4";
+                    const std::string sampleMp4 = oge::ProjectPathUtf8("tests/assets/test_clip.mp4");
                     if (std::filesystem::exists(sampleMp4)) {
                         std::string mp4Err;
                         const uint32_t mp4Id = tmVid.ImportVideoFile(sampleMp4, &mp4Err);
@@ -3658,6 +3661,8 @@ int RunLightBakeAndMaterialSelfTest() {
                         tmVid.StepVideos(0.08f, false, {});
                         std::cout << "[OGE] Media Foundation MP4 Stream OK (" << mp4Tex->width << "x" << mp4Tex->height
                                   << " @ " << mp4Tex->videoFps << "fps)\n";
+                    } else {
+                        oge::test::Skip("Video MP4 real (Media Foundation)", "no existe " + sampleMp4);
                     }
 
                     oge::AudioEngine dummyAud;
@@ -3878,10 +3883,10 @@ int RunLightBakeAndMaterialSelfTest() {
                     }
 
                     // Also test RunBakeAllSceneLights directly on C:\OGE\demo_scenes\2A.oge if present on disk
-                    if (std::filesystem::exists("C:/OGE/demo_scenes/2A.oge")) {
+                    if (std::filesystem::exists(oge::ProjectPathUtf8("demo_scenes/2A.oge"))) {
                         oge::GameBundle b2a;
                         std::string err2a;
-                        if (oge::LoadOgeProject("C:/OGE/demo_scenes/2A.oge", b2a, &err2a)) {
+                        if (oge::LoadOgeProject(oge::ProjectPathUtf8("demo_scenes/2A.oge"), b2a, &err2a)) {
                             auto st2a = std::make_unique<AppState>();
                             st2a->renderer.Initialize();
                             st2a->LoadProjectIntoEngine(std::move(b2a), "");
@@ -3967,6 +3972,8 @@ int RunLightBakeAndMaterialSelfTest() {
                             st2a->audio.Shutdown();
                             st2a->textures.Shutdown();
                         }
+                    } else {
+                        oge::test::Skip("Horneado de escena real 2A.oge", "no existe demo_scenes/2A.oge");
                     }
 
                     tmVid.Shutdown();
@@ -4576,31 +4583,39 @@ int RunCharacterAlsSelfTest() {
     std::error_code ecDel;
     std::filesystem::remove(tempCharOge, ecDel);
 
-    // 7. Test read-only in-memory import on 1A.oge (if present) and UTF-8 accented folder path
+    // 7. Test read-only in-memory import of an animation folder onto a character loaded from a
+    // saved project, plus UTF-8 accented folder path. Uses the repo's demo_personaje.oge (which
+    // always contains a character) instead of a personal work scene that may change.
     bool scene1aImportOk = true;
-    if (std::filesystem::exists("C:/OGE/demo_scenes/1A.oge") &&
-        std::filesystem::exists("C:/OGE/character_and_animations")) {
+    const std::string charProjectPath = oge::ProjectPathUtf8("demo_scenes/demo_personaje.oge");
+    if (!std::filesystem::exists(charProjectPath) ||
+        !std::filesystem::exists(oge::ProjectPathUtf8("character_and_animations"))) {
+        oge::test::Skip("scene1aImportOk (animaciones sobre personaje de un .oge guardado)",
+                        "falta demo_scenes/demo_personaje.oge o character_and_animations");
+    } else {
         oge::Scene s1a;
         std::string err1a;
         int cnt1a = 0;
-        scene1aImportOk = oge::LoadOgeScene("C:/OGE/demo_scenes/1A.oge", s1a, &err1a) &&
+        const bool loaded1a = oge::LoadOgeScene(charProjectPath, s1a, &err1a);
+        if (loaded1a && s1a.characterAssets.empty()) err1a = "el proyecto no contiene ningun personaje";
+        scene1aImportOk = loaded1a &&
                           !s1a.characterAssets.empty() &&
                           oge::ImportMixamoAnimationsFolder(
-                              "C:/OGE/character_and_animations",
+                              oge::ProjectPathUtf8("character_and_animations"),
                               s1a.characterAssets.front(),
                               cnt1a,
                               &err1a) &&
                           cnt1a > 0;
-        if (!scene1aImportOk) std::cerr << "[OGE] 1A.oge import error: " << err1a << "\n";
+        if (!scene1aImportOk) std::cerr << "[OGE] scene1aImport (demo_personaje.oge) error: " << err1a << "\n";
     }
 
     bool utf8FolderImportOk = true;
-    if (std::filesystem::exists("C:/OGE/character_and_animations/Idle.fbx")) {
+    if (std::filesystem::exists(oge::ProjectPathUtf8("character_and_animations/Idle.fbx"))) {
         std::error_code ecU;
         const std::filesystem::path utfDir = std::filesystem::temp_directory_path(ecU) / L"oge_anim_\u00F1_\u00E1rbol";
         std::filesystem::create_directories(utfDir, ecU);
         std::filesystem::copy_file(
-            "C:/OGE/character_and_animations/Idle.fbx",
+            oge::ProjectPathUtf8("character_and_animations/Idle.fbx"),
             utfDir / L"Idle_\u00F3.fbx",
             std::filesystem::copy_options::overwrite_existing,
             ecU);
@@ -4614,11 +4629,13 @@ int RunCharacterAlsSelfTest() {
         utf8FolderImportOk = oge::ImportMixamoAnimationsFolder(utfDirStr, chUtf, cntUtf, &errUtf) && cntUtf >= 1;
         if (!utf8FolderImportOk) std::cerr << "[OGE] UTF-8 folder import error: " << errUtf << "\n";
         std::filesystem::remove_all(utfDir, ecU);
+    } else {
+        oge::test::Skip("utf8FolderImportOk", "no existe character_and_animations/Idle.fbx");
     }
 
     // 8. Test AppState::FinalizeCompletedFbxJob end-to-end (Character + Animations async flow)
     bool asyncJobUiFlowOk = true;
-    if (std::filesystem::exists("C:/OGE/character_and_animations/ChICO.fbx")) {
+    if (std::filesystem::exists(oge::ProjectPathUtf8("character_and_animations/ChICO.fbx"))) {
         auto jobStatePtr = std::make_unique<AppState>();
         AppState& jobState = *jobStatePtr;
         jobState.fbxJob.kind = AppState::AsyncFbxJob::Kind::Character;
@@ -4629,7 +4646,7 @@ int RunCharacterAlsSelfTest() {
         jobState.fbxJob.completed = false;
         jobState.fbxJob.worker = std::thread([&jobState]() {
             jobState.fbxJob.ok = oge::ImportRiggedCharacterFbx(
-                "C:/OGE/character_and_animations/ChICO.fbx",
+                oge::ProjectPathUtf8("character_and_animations/ChICO.fbx"),
                 jobState.fbxJob.resultChar,
                 &jobState.fbxJob.errorMsg);
             jobState.fbxJob.completed = true;
@@ -4656,7 +4673,7 @@ int RunCharacterAlsSelfTest() {
             jobState.fbxJob.completed = false;
             jobState.fbxJob.worker = std::thread([&jobState]() {
                 jobState.fbxJob.ok = oge::ImportMixamoAnimationsFolder(
-                    "C:/OGE/character_and_animations",
+                    oge::ProjectPathUtf8("character_and_animations"),
                     jobState.fbxJob.resultChar,
                     jobState.fbxJob.importedAnimCount,
                     &jobState.fbxJob.errorMsg);
@@ -4671,6 +4688,8 @@ int RunCharacterAlsSelfTest() {
                            jobState.scene.characterAssets.front().animations.size() >= 12 &&
                            !jobState.fbxJob.active.load() &&
                            !jobState.statusIsError;
+    } else {
+        oge::test::Skip("asyncJobUiFlowOk", "no existe character_and_animations/ChICO.fbx");
     }
 
     // 9. Test Geometry Nodes instanced physics (individual cubes collide, center (0,0,0) empty unless instanced!)
@@ -4715,10 +4734,10 @@ int RunCharacterAlsSelfTest() {
         geomNodesInstancedPhysicsOk = (!centerHit.hit && inst1Hit.hit && std::abs(inst1Hit.position.z - 1.5f) < 0.1f &&
                                        inst2Hit.hit && std::abs(inst2Hit.position.z - 1.0f) < 0.1f);
 
-        if (geomNodesInstancedPhysicsOk && std::filesystem::exists("C:/OGE/demo_scenes/2A.oge")) {
+        if (geomNodesInstancedPhysicsOk && std::filesystem::exists(oge::ProjectPathUtf8("demo_scenes/2A.oge"))) {
             oge::Scene s2a;
             std::string err2a;
-            if (oge::LoadOgeScene("C:/OGE/demo_scenes/2A.oge", s2a, &err2a)) {
+            if (oge::LoadOgeScene(oge::ProjectPathUtf8("demo_scenes/2A.oge"), s2a, &err2a)) {
                 glm::vec3 sampleInstPos(0.0f);
                 bool foundInst = false;
                 for (auto& o : s2a.objects) {
@@ -4748,6 +4767,8 @@ int RunCharacterAlsSelfTest() {
                     geomNodesInstancedPhysicsOk = geomNodesInstancedPhysicsOk && hit2a.hit;
                 }
             }
+        } else if (!std::filesystem::exists(oge::ProjectPathUtf8("demo_scenes/2A.oge"))) {
+            oge::test::Skip("Instancias Geometry Nodes reales de 2A.oge", "no existe demo_scenes/2A.oge");
         }
     }
 
@@ -5819,13 +5840,13 @@ int RunCharacterAlsSelfTest() {
         tabUi.ScrollInspectorTabs(+1.0f);
 
         // 18e. Real Companion NPC Import & 60/40 AI + Physics + Swim + IK test (C:\OGE\npc's\friend)
-        const std::string npcFbxPath = "C:\\OGE\\npc's\\friend\\X Bot.fbx";
-        const std::string npcAnimDir = "C:\\OGE\\npc's\\friend";
+        const std::string npcFbxPath = oge::ProjectPathUtf8("npc's/friend/X Bot.fbx");
+        const std::string npcAnimDir = oge::ProjectPathUtf8("npc's/friend");
         if (std::filesystem::exists(npcFbxPath)) {
             oge::CharacterAsset badAnimAsChar;
             std::string badErr;
             const bool animOnlyRejectedClearOk =
-                !oge::ImportRiggedCharacterFbx("C:\\OGE\\npc's\\friend\\Standing Idle.fbx", badAnimAsChar, &badErr) &&
+                !oge::ImportRiggedCharacterFbx(oge::ProjectPathUtf8("npc's/friend/Standing Idle.fbx"), badAnimAsChar, &badErr) &&
                 (badErr.find("Without Skin") != std::string::npos);
 
             oge::CharacterAsset xbot;
@@ -6313,6 +6334,8 @@ int RunCharacterAlsSelfTest() {
                           << " noFlee=" << npcNoFleeOk
                           << " autoHold=" << npcAutonomousHoldOk << "\n";
             }
+        } else {
+            npcCompanionRealOk = true; oge::test::Skip("npcCompanionRealOk (NPC companero, busqueda >10m, trigger de pared)", "no existe " + npcFbxPath);
         }
     }
 
@@ -6963,6 +6986,11 @@ int RunBogeCalibrationBenchmark() {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::strncmp(argv[1], "--verify", 8) == 0) {
+        // Construct the skip list before registering the handler so it outlives it.
+        (void)oge::test::SkippedChecks();
+        std::atexit([] { oge::test::PrintSkipSummary(); });
+    }
     if (argc >= 2 && std::strcmp(argv[1], "--verify-boge-calibration") == 0) {
         return RunBogeCalibrationBenchmark();
     }
@@ -7855,7 +7883,7 @@ int main(int argc, char** argv) {
 
         if (actions.importNpcFbxRequested && !state.fbxJob.active.load()) {
             std::string fbxPath;
-            if (oge::OpenCharacterFbxDialog(window, fbxPath, "C:\\OGE\\npc's\\friend")) {
+            if (oge::OpenCharacterFbxDialog(window, fbxPath, oge::ProjectPathUtf8("npc's/friend"))) {
                 state.fbxJob.JoinIfNeeded();
                 state.fbxJob.kind = AppState::AsyncFbxJob::Kind::Npc;
                 state.fbxJob.ok = false;
@@ -7875,7 +7903,7 @@ int main(int argc, char** argv) {
 
         if (actions.importNpcAnimationsFolderRequested && state.scene.FindNpcCharacterAsset() && !state.fbxJob.active.load()) {
             std::string folderPath;
-            if (oge::OpenFolderDialog(window, "OGE - Seleccionar Carpeta de Animaciones del Companero (.fbx)", folderPath, "C:\\OGE\\npc's\\friend")) {
+            if (oge::OpenFolderDialog(window, "OGE - Seleccionar Carpeta de Animaciones del Companero (.fbx)", folderPath, oge::ProjectPathUtf8("npc's/friend"))) {
                 state.fbxJob.JoinIfNeeded();
                 state.fbxJob.kind = AppState::AsyncFbxJob::Kind::NpcAnimations;
                 state.fbxJob.ok = false;
@@ -8366,11 +8394,11 @@ int main(int argc, char** argv) {
             state.textures.Shutdown();
             state.audio.Shutdown();
             state.audio.Initialize();
-            const std::string demoPath = "C:\\OGE\\demo_scenes\\demo_destruccion_boge.oge";
+            const std::string demoPath = oge::ProjectPathUtf8("demo_scenes/demo_destruccion_boge.oge");
             state.LoadSceneIntoEngine(oge::CreateBogeDestructionDemoScene(), false, demoPath);
             std::string saveErr;
             if (!std::filesystem::exists(demoPath)) {
-                std::filesystem::create_directories("C:\\OGE\\demo_scenes");
+                std::filesystem::create_directories(oge::ProjectPathUtf8("demo_scenes"));
                 oge::SaveOgeScene(demoPath, state.scene, &saveErr);
             }
             state.statusMessage = "Demo Destruccion BOGE + PEGO cargada (pulsa P para probar o edita el Outliner)";

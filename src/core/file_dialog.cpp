@@ -1,4 +1,5 @@
 #include "core/file_dialog.hpp"
+#include "core/paths.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -136,7 +137,7 @@ bool OpenOgeFileDialog(GLFWwindow* window, std::string& outFilePath) {
         window,
         L"Escena OGE (*.oge)\0*.oge\0Todos los archivos (*.*)\0*.*\0",
         L"OGE - Abrir Proyecto (.oge)",
-        L"C:\\OGE\\demo_scenes",
+        oge::ProjectPath("demo_scenes").wstring().c_str(),
         outFilePath
     );
 }
@@ -147,7 +148,7 @@ bool SaveOgeFileDialog(GLFWwindow* window, const std::string& suggestedFilename,
         L"Proyecto OGE (*.oge)\0*.oge\0",
         L"oge",
         L"OGE - Guardar Proyecto (.oge)",
-        L"C:\\OGE\\demo_scenes",
+        oge::ProjectPath("demo_scenes").wstring().c_str(),
         suggestedFilename.empty() ? "proyecto.oge" : suggestedFilename,
         outFilePath
     );
@@ -158,7 +159,7 @@ bool OpenBlendFileDialog(GLFWwindow* window, std::string& outFilePath) {
         window,
         L"Escena de Blender (*.blend)\0*.blend\0Todos los archivos (*.*)\0*.*\0",
         L"OGE - Importar escena 3D (.blend)",
-        L"C:\\OGE\\demo_scenes",
+        oge::ProjectPath("demo_scenes").wstring().c_str(),
         outFilePath
     );
 }
@@ -247,7 +248,7 @@ bool OpenAudioFileDialog(GLFWwindow* window, std::string& outFilePath) {
 
 bool OpenCharacterFbxDialog(GLFWwindow* window, std::string& outFilePath, const std::string& initialDir) {
     const std::wstring customDir = initialDir.empty() ? std::wstring() : Utf8ToWide(initialDir);
-    const std::wstring fallbackDir = L"C:\\OGE\\character_and_animations";
+    const std::wstring fallbackDir = oge::ProjectPath("character_and_animations").wstring();
     const wchar_t* chosenDir = (!customDir.empty() && std::filesystem::exists(customDir))
         ? customDir.c_str()
         : fallbackDir.c_str();
@@ -278,7 +279,7 @@ bool ShowFolderPickerOnStaThread(HWND owner, const std::string& title, const std
         const std::wstring customDir = initialDir.empty() ? std::wstring() : Utf8ToWide(initialDir);
         const std::filesystem::path initPath = (!customDir.empty() && std::filesystem::exists(customDir, ec))
             ? std::filesystem::path(customDir)
-            : std::filesystem::path(L"C:\\OGE\\character_and_animations");
+            : oge::ProjectPath("character_and_animations");
         if (std::filesystem::exists(initPath, ec)) {
             IShellItem* initItem = nullptr;
             if (SUCCEEDED(SHCreateItemFromParsingName(initPath.c_str(), nullptr, IID_PPV_ARGS(&initItem))) && initItem) {

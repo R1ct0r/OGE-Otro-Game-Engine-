@@ -1,4 +1,5 @@
 #include "export/game_exporter.hpp"
+#include "core/paths.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -79,7 +80,7 @@ CompileArtifacts LocateCompileArtifacts() {
         // When exe is in <build>/bin/Release, build root is ../../
         buildRoots.push_back(exeDir.parent_path().parent_path());
     }
-    buildRoots.emplace_back(L"C:\\OGE\\build");
+    if (!oge::ProjectRoot().empty()) buildRoots.push_back(oge::ProjectRoot() / "build");
 
     std::error_code ec;
     for (const auto& root : buildRoots) {
@@ -106,7 +107,7 @@ std::filesystem::path LocateRuntimeTemplateExe() {
     const auto exeDir = GetCurrentExeDir();
     const std::array<std::filesystem::path, 2> candidates = {
         exeDir / L"OGE_GameRuntime.exe",
-        std::filesystem::path(L"C:\\OGE\\build\\bin\\Release\\OGE_GameRuntime.exe")
+        oge::ProjectPath("build/bin/Release/OGE_GameRuntime.exe")
     };
     for (const auto& c : candidates) {
         if (!c.empty() && std::filesystem::exists(c, ec)) return c;
@@ -121,7 +122,7 @@ std::filesystem::path LocateOgeIconPath() {
         exeDir.empty() ? std::filesystem::path{} : (exeDir / L"ico" / L"OGE.ico"),
         exeDir.empty() ? std::filesystem::path{} : (exeDir.parent_path().parent_path().parent_path() / L"ico" / L"OGE.ico"),
         std::filesystem::current_path(ec) / L"ico" / L"OGE.ico",
-        std::filesystem::path(L"C:\\OGE\\ico\\OGE.ico")
+        oge::ProjectPath("ico/OGE.ico")
     };
     for (const auto& c : candidates) {
         if (!c.empty() && std::filesystem::exists(c, ec)) return c;

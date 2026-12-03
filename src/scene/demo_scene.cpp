@@ -1,6 +1,7 @@
 #include "scene/demo_scene.hpp"
 
 #include "character/fbx_importer.hpp"
+#include "core/paths.hpp"
 #include "physics/boge_world.hpp"
 #include "physics/physics_world.hpp"
 #include <cmath>
@@ -344,7 +345,7 @@ Scene CreateCharacterAlsDemoScene(const std::string& fbxFolder) {
     }
 
     // 7. Personaje Riggeado (ChICO.fbx) + todas las animaciones Mixamo + Fisicas + Camara 3ra Persona
-    const std::filesystem::path fbxRoot(fbxFolder);
+    const std::filesystem::path fbxRoot = fbxFolder.empty() ? ProjectPath("character_and_animations") : std::filesystem::path(std::u8string(fbxFolder.begin(), fbxFolder.end()));
     const std::filesystem::path chicoPath = fbxRoot / "ChICO.fbx";
     if (std::filesystem::exists(chicoPath)) {
         CharacterAsset chico;
@@ -539,7 +540,7 @@ Scene CreateBogeDestructionDemoScene(const std::string& fbxFolder) {
     }
 
     // 6. Personaje Riggeado (ChICO.fbx) + animaciones Mixamo frente a la Zona 1
-    const std::filesystem::path fbxRoot(fbxFolder);
+    const std::filesystem::path fbxRoot = fbxFolder.empty() ? ProjectPath("character_and_animations") : std::filesystem::path(std::u8string(fbxFolder.begin(), fbxFolder.end()));
     const std::filesystem::path chicoPath = fbxRoot / "ChICO.fbx";
     if (std::filesystem::exists(chicoPath)) {
         CharacterAsset chico;

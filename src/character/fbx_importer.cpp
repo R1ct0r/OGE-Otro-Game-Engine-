@@ -1,7 +1,5 @@
 #include "character/fbx_importer.hpp"
-
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+#include "core/paths.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -12,6 +10,10 @@
 #endif
 #include <windows.h>
 #endif
+
+// Included after <windows.h> so GLFW does not redefine APIENTRY (warning C4005).
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 #include <algorithm>
 #include <atomic>
@@ -95,7 +97,7 @@ std::filesystem::path FindFbxBridgeScript() {
         const std::vector<std::filesystem::path> candidates = {
             exeDir / "scripts" / "oge_fbx_bridge.py",
             exeDir.parent_path().parent_path().parent_path() / "scripts" / "oge_fbx_bridge.py",
-            std::filesystem::path(L"C:\\OGE\\scripts\\oge_fbx_bridge.py")
+            oge::ProjectPath("scripts/oge_fbx_bridge.py")
         };
         std::error_code ec;
         for (const auto& c : candidates) {
@@ -103,7 +105,7 @@ std::filesystem::path FindFbxBridgeScript() {
         }
     }
 #endif
-    return std::filesystem::path("C:\\OGE\\scripts\\oge_fbx_bridge.py");
+    return oge::ProjectPath("scripts/oge_fbx_bridge.py");
 }
 
 std::filesystem::path MakeUniqueTempPath(const std::string& prefix, const std::string& ext) {

@@ -1,6 +1,7 @@
 #include "import/blend_importer.hpp"
 
 #include "animation/scene_evaluator.hpp"
+#include "core/paths.hpp"
 #include "core/units.hpp"
 
 #ifdef _WIN32
@@ -94,7 +95,7 @@ std::filesystem::path FindBridgeScript() {
         }
     }
 #endif
-    const std::filesystem::path fallback("C:\\OGE\\scripts\\oge_blend_bridge.py");
+    const std::filesystem::path fallback = oge::ProjectPath("scripts/oge_blend_bridge.py");
     if (std::filesystem::exists(fallback, ec)) return fallback;
     return {};
 }

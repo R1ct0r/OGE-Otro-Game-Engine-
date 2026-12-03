@@ -159,6 +159,8 @@ add_library(OGE_Core STATIC
     src/core/gl_loader.hpp
     src/core/gl_loader.cpp
     src/core/units.hpp
+    src/core/paths.hpp
+    src/core/paths.cpp
     src/scene/camera.hpp
     src/scene/camera.cpp
     src/scene/scene.hpp
