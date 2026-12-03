@@ -983,6 +983,8 @@ struct CharacterControllerRuntime {
     JPH::ShapeRefC crouchingShape;
     bool isCrouched = false;
     bool wasInWaterTrigger = false;
+    float jumpBufferSec = 0.0f;     // jump pressed slightly before landing is kept for a moment
+    bool jumpedSinceGround = false; // blocks the "coyote" late jump after a real jump / launch
     PegoCharacterState state{};
 };
 
@@ -1837,7 +1839,7 @@ void PhysicsWorld::StepCharacter(
     Scene& scene,
     SceneObject& charObj,
     const glm::vec3& desiredVelocityXY,
-    bool jumpRequested,
+    bool jumpPressed,
     float jumpSpeed,
     bool crouched,
     float maxStepHeight,
@@ -1950,6 +1952,26 @@ void PhysicsWorld::StepCharacter(
         std::clamp(rawPrevVel.z, -36.0f, std::max(jumpSpeed * 1.45f, 12.0f))
     );
 
+    // Forgiving jump timing (standard in action games):
+    //  - jump buffer: Space pressed up to 0.15 s before touching the ground jumps on landing;
+    //  - coyote time: Space pressed up to 0.12 s after walking off an edge still jumps.
+    constexpr float kJumpBufferSec = 0.15f;
+    constexpr float kCoyoteSec = 0.12f;
+    if (grounded) {
+        rt.jumpedSinceGround = false;
+    }
+    const bool coyoteJump = jumpPressed && !grounded && !steep && !inWater && !rt.jumpedSinceGround &&
+                            rt.state.airtimeSeconds < kCoyoteSec && prevVel.z <= 0.5f;
+    const bool bufferedJump = !jumpPressed && grounded && !inWater && rt.jumpBufferSec > 0.0f;
+    const bool jumpRequested = jumpPressed || bufferedJump;
+    if (jumpPressed && !grounded && !steep && !inWater && !coyoteJump) {
+        rt.jumpBufferSec = kJumpBufferSec;
+    } else if (jumpRequested || inWater) {
+        rt.jumpBufferSec = 0.0f;
+    } else {
+        rt.jumpBufferSec = std::max(0.0f, rt.jumpBufferSec - dt);
+    }
+
     glm::vec3 newVel = desiredVelocityXY;
     const bool hasHorizInput = (glm::length(glm::vec2(desiredVelocityXY.x, desiredVelocityXY.y)) > 0.05f);
 
@@ -2001,14 +2023,20 @@ void PhysicsWorld::StepCharacter(
         rt.state.airtimeSeconds += dt;
         // Zero-gravity zones make the character float down slowly (12% gravity) instead of ignoring the zone
         newVel.z = prevVel.z + scene.pegoGlobal.gravityZ * (inZeroGravityZone ? 0.12f : 1.0f) * dt;
-        if (steep && jumpRequested) {
+        if (steep && jumpPressed) {
             newVel.z = jumpSpeed * 0.82f;
+        } else if (coyoteJump) {
+            newVel.z = jumpSpeed;
         }
     }
 
     if (hasLaunch && !inWater) {
         // Impulse trigger ("Impulso"): launch even when standing on the ground (it used to be overwritten here)
         newVel.z = std::max(newVel.z, launchVelZ);
+        rt.jumpedSinceGround = true;
+    }
+    if ((jumpRequested && (grounded || stationarySupportedOnEdge) && !inWater) || coyoteJump) {
+        rt.jumpedSinceGround = true;
     }
 
     // Slope speed cancellation when pushing into overly steep cliff (skip when anchored stationary on stair corner)

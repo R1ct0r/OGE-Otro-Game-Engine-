@@ -62,7 +62,7 @@ public:
         Scene& scene,
         SceneObject& charObj,
         const glm::vec3& desiredVelocityXY,
-        bool jumpRequested,
+        bool jumpPressed,
         float jumpSpeed,
         bool crouched,
         float maxStepHeight,

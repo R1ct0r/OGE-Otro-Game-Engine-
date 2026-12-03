@@ -71,6 +71,71 @@ bool JumpFromRestTest(const glm::vec3& start, const char* label) {
     return ok;
 }
 
+/// Jump buffer: Space pressed ~0.25 m before landing must still jump once the feet touch the ground.
+bool JumpBufferTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeCtrlFloor());
+    scene.objects.push_back(MakeCtrlCharacter(glm::vec3(0.0f, 0.0f, 1.2f)));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::SceneObject* c = FindObj(scene, 2);
+    const float dt = 1.0f / 60.0f;
+    bool pressed = false;
+    bool landed = false;
+    float peakAfterLanding = 0.0f;
+    for (int f = 0; f < 150; ++f) {
+        const bool press = !pressed && c->position.z < 0.25f && physics.GetCharacterState(2).linearVelocity.z < -0.5f;
+        if (press) pressed = true;
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), press, 5.0f, false, 0.35f, dt);
+        if (pressed && c->position.z < 0.05f) landed = true;
+        if (landed) peakAfterLanding = std::max(peakAfterLanding, c->position.z);
+    }
+    const bool ok = pressed && peakAfterLanding > 0.8f;
+    std::cout << "[OGE] Salto anticipado (pulsado justo antes de aterrizar): altura=" << peakAfterLanding << " m -> "
+              << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
+/// Coyote time: Space pressed 3 frames after walking off a ledge must still jump.
+bool CoyoteJumpTest() {
+    oge::Scene scene;
+    oge::SceneObject floor = MakeCtrlFloor();
+    floor.halfExtents = glm::vec3(5.0f, 5.0f, 0.25f);
+    floor.initialPosition = floor.position = glm::vec3(-5.0f, 0.0f, 1.75f); // top at z=2, edge at x=0
+    oge::SceneObject below = MakeCtrlFloor();
+    below.id = 3;
+    scene.objects.push_back(floor);
+    scene.objects.push_back(below);
+    scene.objects.push_back(MakeCtrlCharacter(glm::vec3(-1.5f, 0.0f, 2.0f)));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::SceneObject* c = FindObj(scene, 2);
+    const float dt = 1.0f / 60.0f;
+    for (int f = 0; f < 30; ++f) {
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+    }
+    int airFrames = -1;
+    float maxVz = -100.0f;
+    bool pressedJump = false;
+    for (int f = 0; f < 120; ++f) {
+        const bool airborne = !physics.GetCharacterState(2).grounded;
+        if (airborne && airFrames < 0) airFrames = 0;
+        const bool press = (airFrames == 3);
+        if (press) pressedJump = true;
+        if (airFrames >= 0) ++airFrames;
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(3.0f, 0.0f, 0.0f), press, 5.0f, false, 0.35f, dt);
+        if (pressedJump) maxVz = std::max(maxVz, physics.GetCharacterState(2).linearVelocity.z);
+        if (pressedJump && airFrames > 12) break;
+    }
+    const bool ok = pressedJump && maxVz > 3.5f;
+    std::cout << "[OGE] Salto tras salir del borde (coyote): vel. vertical max=" << maxVz << " m/s -> "
+              << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
 oge::CharacterAnimClip MakePhaseClip(uint32_t id, oge::CharacterAnimRole role, int frames) {
     oge::CharacterAnimClip c;
     c.id = id;
@@ -127,6 +192,8 @@ int RunCharacterControlsSelfTest() {
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 0.0f), "en el suelo") && ok;
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 0.02f), "2 cm sobre el suelo") && ok;
     ok = JumpFromRestTest(glm::vec3(0.0f, 0.0f, 1.0f), "cayendo desde 1 m") && ok;
+    ok = JumpBufferTest() && ok;
+    ok = CoyoteJumpTest() && ok;
     oge::PhysicsWorld::ShutdownEngineGlobals();
     ok = LocomotionPhaseMatchTest() && ok;
     std::cout << (ok ? "[OGE] Controles del personaje OK\n" : "[OGE] Controles del personaje FALLO\n");
