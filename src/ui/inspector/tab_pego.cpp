@@ -213,7 +213,17 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 hint("No hay mallas con animación en la escena (importa o añade keyframes primero).");
             }
             ImGui::Checkbox("Reproducir en Bucle (Loop)", &selectedObject->trigger.animTriggerLoop);
-            hint("Iniciador automático: entra al Box Trigger y reproduce la animación sin pulsar ninguna tecla. Desmarca Bucle para reproducir una vez (inicio a fin).");
+            if (!selectedObject->trigger.animTriggerLoop) {
+                int autoModeIdx = (selectedObject->trigger.interactPlayMode == TriggerInteractPlayMode::PlayAndReverse) ? 1 : 0;
+                const char* autoModes[] = {"Quedarse al final", "Volver al inicio al salir"};
+                ImGui::SetNextItemWidth(175.0f);
+                if (ImGui::Combo("Al Terminar", &autoModeIdx, autoModes, 2)) {
+                    selectedObject->trigger.interactPlayMode = (autoModeIdx == 1)
+                        ? TriggerInteractPlayMode::PlayAndReverse
+                        : TriggerInteractPlayMode::PlayOnce;
+                }
+            }
+            hint("Iniciador automático: entra al Box Trigger y reproduce la animación sin pulsar ninguna tecla. Sin Bucle se reproduce una vez; con 'Volver al inicio al salir' regresa 1 s después de que salgas (ideal para ascensores y puertas automáticas).");
         } else if (selectedObject->trigger.action == TriggerActionType::WaterSwimVolume) {
             hint("Superficie superior = nivel del agua. El personaje flotará y nadará al sumergirse.");
         } else if (selectedObject->trigger.action == TriggerActionType::WallTouchIK) {

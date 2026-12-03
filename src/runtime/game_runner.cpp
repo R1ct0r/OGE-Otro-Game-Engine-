@@ -200,7 +200,9 @@ void PrepareInteractTriggerAnimations(Scene& scene) {
         tgt->triggerAnim.reverseWaitTimer = 0.0f;
         tgt->triggerAnim.autoTriggerZone = isAutoAnim;
         tgt->triggerAnim.autoLoop = isAutoAnim && trig.trigger.animTriggerLoop;
-        tgt->triggerAnim.reverseWhenExited = isInteract && (trig.trigger.interactPlayMode == TriggerInteractPlayMode::PlayAndReverse);
+        // "Reproducir y Reversa": the F-key trigger and (new) the automatic trigger without loop return to the start
+        tgt->triggerAnim.reverseWhenExited = (isInteract || (isAutoAnim && !trig.trigger.animTriggerLoop)) &&
+                                             (trig.trigger.interactPlayMode == TriggerInteractPlayMode::PlayAndReverse);
         if (isInteract && trig.trigger.lockedToObject && trig.trigger.playVideoOnInteract) {
             tgt->triggerAnim.videoTriggeredControlled = true;
             tgt->triggerAnim.videoPlayheadActive = false;
@@ -250,15 +252,17 @@ void StepInteractTriggerAnimations(Scene& scene, float dt) {
         bool playerInside = false;
         bool zoneActivated = false;
         if (SceneObject* trig = scene.FindById(ta.controllerTriggerId)) {
-            ta.reverseWhenExited = !ta.autoTriggerZone &&
-                (trig->trigger.interactPlayMode == TriggerInteractPlayMode::PlayAndReverse);
             if (ta.autoTriggerZone) {
                 ta.autoLoop = trig->trigger.animTriggerLoop;
             }
+            ta.reverseWhenExited = (!ta.autoTriggerZone || !ta.autoLoop) &&
+                (trig->trigger.interactPlayMode == TriggerInteractPlayMode::PlayAndReverse);
             if (charObj) {
                 playerInside = IsPointNearTriggerVolume(scene, charObj->position + glm::vec3(0.0f, 0.0f, 0.90f), *trig, 0.45f, 0.35f);
             }
             zoneActivated = playerInside || (trig->trigger.activeOverlapCount > 0);
+            // Automatic zones count anything inside (player or a physics body) as "still occupied"
+            if (ta.autoTriggerZone) playerInside = zoneActivated;
         }
 
         const bool hasTimeline = ObjectHasTimelineAnimation(obj) && (ta.animEndFrame > ta.animStartFrame + 1e-3f);
@@ -326,6 +330,11 @@ void StepInteractTriggerAnimations(Scene& scene, float dt) {
             }
             break;
         case TriggerAnimState::PlayingReverse:
+            if (ta.autoTriggerZone && zoneActivated) {
+                // Someone stepped back in while it was returning (e.g. an elevator going down): go forward again
+                ta.state = TriggerAnimState::PlayingForward;
+                break;
+            }
             if (hasTimeline) {
                 ta.currentAnimFrame -= clampedDt * fps;
                 if (hasKin) {

@@ -10,6 +10,7 @@
 #include "core/paths.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
+#include "runtime/game_runner.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/pego_demo_scenes.hpp"
 #include <cmath>
@@ -274,6 +275,74 @@ bool FegoBuoyancyTest() {
     return ok;
 }
 
+/// Automatic animation trigger (elevator): plays on entry; "Volver al inicio al salir" returns it to the start
+/// 1 s after leaving, while the classic mode ("Quedarse al final") still holds at the end.
+bool AnimationTriggerTest() {
+    bool ok = true;
+    for (int mode = 0; mode < 2; ++mode) {
+        const bool reverse = (mode == 1);
+        oge::Scene scene;
+        scene.timeline.fps = 24.0f;
+        scene.timeline.frameStart = 1.0f;
+        scene.timeline.frameEnd = 24.0f;
+        oge::SceneObject ch;
+        ch.id = 1;
+        ch.name = "Jugador";
+        ch.shape = oge::ShapeType::Character;
+        ch.characterAssetId = 1;
+        ch.position = glm::vec3(20.0f, 0.0f, 0.0f); // outside
+        scene.objects.push_back(ch);
+        oge::SceneObject lift;
+        lift.id = 2;
+        lift.name = "Ascensor";
+        lift.shape = oge::ShapeType::Box;
+        lift.halfExtents = glm::vec3(1.0f, 1.0f, 0.1f);
+        oge::AnimationChannel chz;
+        chz.property = oge::AnimTargetProperty::Location;
+        chz.arrayIndex = 2;
+        oge::Keyframe k0, k1;
+        k0.frame = 1.0f;
+        k0.value = 0.0f;
+        k1.frame = 24.0f;
+        k1.value = 3.0f;
+        chz.keyframes = {k0, k1};
+        lift.animationChannels.push_back(chz);
+        scene.objects.push_back(lift);
+        oge::SceneObject trig = MakeTrigger(3, "Subir", oge::TriggerActionType::AnimationTrigger, {0, 0, 2.0f}, {1.0f, 1.0f, 2.0f});
+        trig.trigger.targetObjectId = 2;
+        trig.trigger.animTriggerLoop = false;
+        trig.trigger.interactPlayMode = reverse ? oge::TriggerInteractPlayMode::PlayAndReverse : oge::TriggerInteractPlayMode::PlayOnce;
+        scene.objects.push_back(trig);
+
+        oge::PrepareInteractTriggerAnimations(scene);
+        auto liftAnim = [&]() -> const oge::ObjectTriggerAnimRuntime& { return Find(scene, 2)->triggerAnim; };
+        const float dt = 1.0f / 60.0f;
+        for (int f = 0; f < 30; ++f) oge::StepInteractTriggerAnimations(scene, dt); // nobody inside: stays at start
+        const bool waited = liftAnim().state == oge::TriggerAnimState::PausedAtStart;
+        scene.objects[0].position = glm::vec3(0.0f, 0.0f, 0.0f); // step in
+        for (int f = 0; f < 90; ++f) oge::StepInteractTriggerAnimations(scene, dt);
+        const bool reachedTop = liftAnim().currentAnimFrame >= 23.9f;
+        scene.objects[0].position = glm::vec3(20.0f, 0.0f, 0.0f); // leave
+        for (int f = 0; f < 150; ++f) oge::StepInteractTriggerAnimations(scene, dt);
+        const float endFrame = liftAnim().currentAnimFrame;
+        const bool final = reverse ? (endFrame <= 1.01f && liftAnim().state == oge::TriggerAnimState::PausedAtStart)
+                                   : (endFrame >= 23.9f);
+        // Re-entering replays it (reverse mode returned to the start)
+        bool replay = true;
+        if (reverse) {
+            scene.objects[0].position = glm::vec3(0.0f, 0.0f, 0.0f);
+            for (int f = 0; f < 20; ++f) oge::StepInteractTriggerAnimations(scene, dt);
+            replay = liftAnim().state == oge::TriggerAnimState::PlayingForward;
+        }
+        const bool m = waited && reachedTop && final && replay;
+        std::cout << "[OGE] Disparador de Animacion (" << (reverse ? "volver al inicio" : "quedarse al final")
+                  << "): espera=" << waited << " llega=" << reachedTop << " frame final=" << endFrame
+                  << " repite=" << replay << " -> " << (m ? "OK" : "FALLO") << "\n";
+        ok = ok && m;
+    }
+    return ok;
+}
+
 } // namespace
 
 int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
@@ -300,8 +369,9 @@ int RunTriggerSystemSelfTest() {
     const bool c = CharacterTriggerTest();
     const bool d = PegoDemosTest();
     const bool e = FegoBuoyancyTest();
+    const bool f = AnimationTriggerTest();
     oge::PhysicsWorld::ShutdownEngineGlobals();
-    if (a && b && c && d && e) {
+    if (a && b && c && d && e && f) {
         std::cout << "[OGE] Trigger boxes self-test OK\n";
         return 0;
     }

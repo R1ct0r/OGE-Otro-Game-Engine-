@@ -250,9 +250,10 @@ void BuildTriggerPark(Scene& s) {
     AddKey(lift, AnimTargetProperty::Location, 2, 72.0f, 3.15f);
     const uint32_t liftId = lift.id;
     b.Box("Terraza del Ascensor", {7.6f, -0.5f, 1.5f}, {2.2f, 1.6f, 1.5f}, {0.45f, 0.55f, 0.50f}, MotionType::Static);
-    SceneObject& aTrig = b.Trigger("Subir Ascensor (Automatico)", TriggerActionType::AnimationTrigger, {4.0f, -0.5f, 1.1f}, {1.1f, 1.1f, 0.9f});
+    SceneObject& aTrig = b.Trigger("Subir Ascensor (Automatico)", TriggerActionType::AnimationTrigger, {4.0f, -0.5f, 2.6f}, {1.1f, 1.1f, 2.5f}); // whole shaft: riding counts as inside
     aTrig.trigger.targetObjectId = liftId;
     aTrig.trigger.animTriggerLoop = false;
+    aTrig.trigger.interactPlayMode = TriggerInteractPlayMode::PlayAndReverse; // comes back down after you leave
 
     // 9. Disparador simple (Solo Detectar): cuenta lo que lo atraviesa (ver panel PEGO)
     b.Trigger("Sensor (Solo Detectar)", TriggerActionType::DetectOnly, {0.0f, 6.0f, 1.0f}, {1.5f, 1.5f, 1.0f});
