@@ -16,13 +16,17 @@ namespace {
 
 constexpr const char* kTitles[kPegoDemoCount] = {
     "PEGO 1 - Parque de Triggers",
+    "PEGO 2 - Destruccion BOGE y Precalculo",
 };
 constexpr const char* kDescriptions[kPegoDemoCount] = {
     "Todos los tipos de Trigger Box: salto, rampa de lanzamiento inclinada, gravedad cero, reinicio, "
     "nado, mano en la pared, puerta con tecla F y ascensor automatico.",
+    "Muros BOGE rotos por PEGO: misma escena con trozos en tiempo real (izquierda) y con trayectorias "
+    "precalculadas que se desvanecen (derecha); ariete animado por keyframes, domino y personaje.",
 };
 constexpr const char* kFiles[kPegoDemoCount] = {
     "pego_1_parque_triggers.oge",
+    "pego_2_destruccion_precalculo.oge",
 };
 
 /// Small helper that assigns ids and fills the transform fields consistently.
@@ -247,6 +251,94 @@ void BuildTriggerPark(Scene& s) {
     AddPlayableCharacter(s, b, {0.0f, -1.0f, 0.0f}, 1.5708f);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Demo 2: BOGE destruction driven by PEGO bodies, real-time vs pre-baked debris side by side
+// ---------------------------------------------------------------------------------------------
+void BuildDestructionPrebake(Scene& s) {
+    s.name = kTitles[1];
+    s.cameraTarget = glm::vec3(0.0f, 2.0f, 1.2f);
+    s.cameraDistance = 24.0f;
+    s.cameraYaw = -1.5708f;
+    s.cameraPitch = 0.45f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 96;
+    SceneBuilder b(s);
+
+    b.Box("Suelo", {0, 0, -0.25f}, {22.0f, 18.0f, 0.25f}, {0.30f, 0.32f, 0.34f}, MotionType::Static);
+    AddSun(b);
+
+    // Two identical lanes: a heavy ball rolls down a ramp into a breakable wall.
+    // Left lane = real-time debris, right lane = pre-baked trajectories + fade out (cheaper at runtime).
+    for (int lane = 0; lane < 2; ++lane) {
+        const bool prebaked = (lane == 1);
+        const float x = prebaked ? 5.0f : -5.0f;
+        const std::string tag = prebaked ? " (Precalculado)" : " (Tiempo Real)";
+        const glm::quat rampRot = glm::angleAxis(glm::radians(-18.0f), glm::vec3(1, 0, 0));
+        b.Box("Rampa" + tag, {x, -9.0f, 1.3f}, {1.4f, 3.0f, 0.12f}, {0.35f, 0.42f, 0.52f}, MotionType::Static, rampRot);
+        SceneObject ball;
+        ball.shape = ShapeType::Sphere;
+        ball.motion = MotionType::Dynamic;
+        ball.physicsEnabled = true;
+        ball.halfExtents = glm::vec3(0.6f);
+        ball.color = prebaked ? glm::vec3(0.25f, 0.55f, 0.90f) : glm::vec3(0.90f, 0.35f, 0.25f);
+        ball.initialColor = ball.color;
+        ApplyPegoPreset(ball, PegoPreset::HeavyMetal);
+        ball.material.massKg = 70.0f;
+        ball.initialLinearVelocity = glm::vec3(0.0f, 2.5f, 0.0f);
+        b.Push(std::move(ball), "Bola de Demolicion" + tag, {x, -11.5f, 2.9f}, glm::quat(1, 0, 0, 0));
+
+        SceneObject& wall = b.Box("Muro Rompible" + tag, {x, -2.0f, 1.2f}, {1.8f, 0.3f, 1.2f},
+                                  prebaked ? glm::vec3(0.55f, 0.65f, 0.80f) : glm::vec3(0.78f, 0.48f, 0.32f), MotionType::Static);
+        const uint32_t wallId = wall.id;
+        ConvertObjectHierarchyToBogeDestructible(s, wallId, BogeComplexityLevel::Balanced);
+        if (SceneObject* w = s.FindById(wallId)) {
+            w->boge.impactThreshold = 2.5f;
+            w->boge.prebakedDebrisFadeOut = prebaked;
+        }
+    }
+
+    // Keyframed ram (timeline animation, not a physics body push) smashing an anchored pillar every 4 s
+    SceneObject& ram = b.Box("Ariete Animado (Keyframes)", {-2.5f, 6.0f, 1.0f}, {0.6f, 0.6f, 0.6f}, {0.26f, 0.72f, 0.84f}, MotionType::Kinematic);
+    ram.pegoType = PegoPhysicsType::Kinematic;
+    AddKey(ram, AnimTargetProperty::Location, 0, 1.0f, -2.5f);
+    AddKey(ram, AnimTargetProperty::Location, 0, 60.0f, -2.5f);
+    AddKey(ram, AnimTargetProperty::Location, 0, 72.0f, 0.6f);
+    AddKey(ram, AnimTargetProperty::Location, 0, 96.0f, -2.5f);
+    SceneObject& pillar = b.Box("Pilar Anclado", {1.4f, 6.0f, 1.4f}, {0.5f, 0.5f, 1.4f}, {0.62f, 0.64f, 0.68f}, MotionType::Static);
+    const uint32_t pillarId = pillar.id;
+    ConvertObjectHierarchyToBogeDestructible(s, pillarId, BogeComplexityLevel::UltraVoronoi);
+    if (SceneObject* p = s.FindById(pillarId)) {
+        p->boge.supportAnchoredBase = true;
+        p->boge.impactThreshold = 2.0f;
+    }
+
+    // Domino row (PEGO dynamic) ending in a destructible crate
+    for (int i = 0; i < 8; ++i) {
+        const glm::quat firstTilt = (i == 0) ? glm::angleAxis(glm::radians(18.0f), glm::vec3(0, 1, 0)) : glm::quat(1, 0, 0, 0);
+        SceneObject& d = b.Box("Domino " + std::to_string(i + 1), {-10.0f + 1.0f * static_cast<float>(i), 12.0f, 0.9f}, {0.1f, 0.5f, 0.9f},
+                               {0.92f, 0.92f, 0.88f}, MotionType::Dynamic, firstTilt);
+        ApplyPegoPreset(d, PegoPreset::Wood);
+        d.material.massKg = 12.0f;
+    }
+    SceneObject& crate = b.Box("Caja Rompible (Domino)", {-1.4f, 12.0f, 0.5f}, glm::vec3(0.5f), {0.78f, 0.56f, 0.28f}, MotionType::Dynamic);
+    ApplyPegoPreset(crate, PegoPreset::Wood);
+    const uint32_t crateId = crate.id;
+    ConvertObjectHierarchyToBogeDestructible(s, crateId, BogeComplexityLevel::Fast);
+    if (SceneObject* c = s.FindById(crateId)) c->boge.impactThreshold = 0.8f;
+
+    // Breakable wall for the player (left click / F) next to the start point
+    SceneObject& pw = b.Box("Muro del Jugador (Click Izq / F)", {9.0f, 6.0f, 1.0f}, {0.9f, 0.28f, 1.0f}, {0.72f, 0.36f, 0.26f}, MotionType::Static);
+    const uint32_t pwId = pw.id;
+    ConvertObjectHierarchyToBogeDestructible(s, pwId, BogeComplexityLevel::Balanced);
+    if (SceneObject* w = s.FindById(pwId)) {
+        w->boge.supportAnchoredBase = false;
+        w->boge.destroyActions.push_back({CharacterAnimRole::AttackPrimary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackPrimary)});
+        w->boge.destroyActions.push_back({CharacterAnimRole::Interact, 0, FormatCharacterActionLabel(CharacterAnimRole::Interact)});
+    }
+
+    AddPlayableCharacter(s, b, {9.0f, 3.0f, 0.0f}, -1.5708f);
+}
+
 } // namespace
 
 const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
@@ -258,6 +350,9 @@ bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) 
     switch (demoIndex) {
     case 0:
         BuildTriggerPark(outScene);
+        return true;
+    case 1:
+        BuildDestructionPrebake(outScene);
         return true;
     default:
         if (outError) *outError = "Indice de demo PEGO invalido";
