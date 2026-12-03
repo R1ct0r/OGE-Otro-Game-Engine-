@@ -17,6 +17,7 @@
 #include "runtime/game_pack.hpp"
 #include "scene/camera.hpp"
 #include "scene/ogre_demo_scenes.hpp"
+#include "scene/uv_projection.hpp"
 #include "tests/test_report.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -118,10 +119,44 @@ bool RenderDemoWithoutGlErrors(int idx, oge::GameBundle demo, bool& outShadowUse
     return true;
 }
 
+/// Blender Cube Projection on Blender's default cube (size 2): every face must map exactly onto 0..1,
+/// using the axis plane its normal faces (X -> YZ, Y -> XZ, Z -> XY).
+bool CubeProjectionMatchesBlender() {
+    oge::MeshAsset cube;
+    const glm::vec3 n[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const glm::vec3& fn : n) {
+        const glm::vec3 u = std::abs(fn.z) > 0.5f ? glm::vec3(1, 0, 0) : glm::vec3(0, 0, 1);
+        const glm::vec3 v = glm::cross(fn, u);
+        const glm::vec3 c[4] = {fn - u - v, fn + u - v, fn + u + v, fn - u + v};
+        const int idx[6] = {0, 1, 2, 0, 2, 3};
+        for (int k : idx) {
+            oge::MeshVertex mv;
+            mv.position = c[k];
+            mv.normal = fn;
+            cube.vertices.push_back(mv);
+        }
+    }
+    oge::CubeProjectMeshUvs(cube);
+    if (cube.uvs.size() != cube.vertices.size()) return false;
+    for (size_t i = 0; i < cube.vertices.size(); ++i) {
+        const glm::vec3 p = cube.vertices[i].position;
+        const glm::vec3 a = glm::abs(cube.vertices[i].normal);
+        const glm::vec2 expect = (a.z > 0.5f) ? glm::vec2(p.x, p.y) : (a.x > 0.5f) ? glm::vec2(p.y, p.z) : glm::vec2(p.x, p.z);
+        const glm::vec2 want = glm::vec2(0.5f) + expect * 0.5f;
+        if (glm::length(cube.uvs[i] - want) > 1e-5f || cube.uvs[i].x < -1e-5f || cube.uvs[i].x > 1.00001f) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int RunOgreDemosSelfTest() {
     int failures = 0;
+    {
+        const bool cubeOk = CubeProjectionMatchesBlender();
+        std::cout << "[OGE] Proyeccion Cubica (tecla U, igual a Blender) -> " << (cubeOk ? "OK" : "FALLO") << "\n";
+        if (!cubeOk) ++failures;
+    }
 
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);

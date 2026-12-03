@@ -22,6 +22,7 @@
 #include "runtime/game_pack.hpp"
 #include "runtime/game_runner.hpp"
 #include "scene/camera.hpp"
+#include "scene/uv_projection.hpp"
 #include "scene/demo_scene.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/scene.hpp"
@@ -49,6 +50,53 @@
 #include <vector>
 
 namespace oge_editor {
+
+namespace {
+
+/// Blender-style Cube Projection for the selected object (UV mode + U).
+/// Meshes: writes per-face UVs into the mesh data (shared by linked duplicates, as in Blender).
+/// Primitives: their built-in mapping already is the size-2 cube projection, so only the manual UV
+/// adjustment (G/R/S of the UV mode) is reset. Undo (Ctrl+Z) restores the previous UVs.
+void ApplyCubeProjectionToSelection(AppState& state) {
+    oge::SceneObject* sel = state.scene.FindById(state.selectedObjectId);
+    if (!sel || !SupportsUvEdit(sel->shape)) {
+        state.statusMessage = "Proyeccion Cubica: selecciona un objeto con malla o primitiva";
+        state.statusIsError = true;
+        return;
+    }
+    std::vector<uint32_t> assetIds;
+    if (sel->shape == oge::ShapeType::Mesh) {
+        if (sel->meshAssetId != 0) assetIds.push_back(sel->meshAssetId);
+        for (const auto& mf : sel->meshFrames) {
+            if (mf.meshAssetId != 0 && std::find(assetIds.begin(), assetIds.end(), mf.meshAssetId) == assetIds.end()) {
+                assetIds.push_back(mf.meshAssetId);
+            }
+        }
+    }
+    state.PushCurrentUndoSnapshot("Proyeccion Cubica (U)", !assetIds.empty());
+    size_t faces = 0;
+    for (uint32_t id : assetIds) {
+        for (auto& asset : state.scene.meshAssets) {
+            if (asset.id == id && asset.vertices.size() >= 3) {
+                oge::CubeProjectMeshUvs(asset);
+                faces += asset.vertices.size() / 3;
+            }
+        }
+    }
+    sel->uvOffset = glm::vec2(0.0f);
+    sel->uvScale = glm::vec2(1.0f);
+    sel->uvRotationRad = 0.0f;
+    if (faces > 0) {
+        state.renderer.UploadSceneAssets(state.scene);
+        state.statusMessage = "Proyeccion Cubica aplicada a " + sel->name + " (" + std::to_string(faces) +
+                              " caras). Ctrl+Z para deshacer";
+    } else {
+        state.statusMessage = "Proyeccion Cubica: UVs de " + sel->name + " restablecidas (las primitivas ya usan proyeccion cubica)";
+    }
+    state.statusIsError = false;
+}
+
+} // namespace
 
 void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int mods) {
     auto* state = static_cast<AppState*>(glfwGetWindowUserPointer(window));
@@ -182,7 +230,7 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
                 if (sel && SupportsUvEdit(sel->shape)) {
                     state->CancelTransform();
                     state->uvEditMode = true;
-                    state->statusMessage = "Modo Ajuste de UV activo (G: Mover | R: Rotar | S: Escalar | Tab: Salir)";
+                    state->statusMessage = "Modo Ajuste de UV activo (G: Mover | R: Rotar | S: Escalar | U: Proyeccion Cubica | Tab: Salir)";
                     state->statusIsError = false;
                 } else {
                     state->statusMessage = "Selecciona un objeto con malla o primitiva para ajustar sus UVs";
@@ -196,6 +244,15 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
                 state->statusMessage = "Modo Ajuste de UV cerrado";
                 state->statusIsError = false;
             }
+        }
+        return;
+    }
+
+    // U inside the UV mode (Tab): Blender "Cube Projection" unwrap of the selected object
+    if (key == GLFW_KEY_U && mods == 0 && state->uvEditMode) {
+        if (!state->ui.IsMouseOverNodeEditor() && !state->ui.WantCaptureKeyboard() &&
+            state->transformMode == Transform3DMode::None) {
+            ApplyCubeProjectionToSelection(*state);
         }
         return;
     }
