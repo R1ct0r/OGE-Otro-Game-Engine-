@@ -242,9 +242,9 @@ if(MSVC)
     )
 endif()
 
-# OGE Editor Executable
-add_executable(OGE
-    src/main.cpp
+# Editor library: everything the editor needs except main(). Shared by the OGE editor
+# executable and by OGE_Tests, so the self-tests exercise exactly the editor's code.
+add_library(OGE_EditorLib STATIC
     src/core/file_dialog.hpp
     src/core/file_dialog.cpp
     src/import/blend_importer.hpp
@@ -253,25 +253,57 @@ add_executable(OGE
     src/export/game_exporter.cpp
     src/ui/editor_ui.hpp
     src/ui/editor_ui.cpp
-    $<$<PLATFORM_ID:Windows>:src/resources/oge_icon.rc>
+    src/editor/app_state.hpp
+    src/editor/editor_actions.hpp
+    src/editor/editor_transform.cpp
+    src/editor/editor_input.cpp
+    src/editor/editor_bake.cpp
 )
 
-target_link_libraries(OGE PRIVATE
+target_link_libraries(OGE_EditorLib PUBLIC
     OGE_Core
     imgui
     comdlg32
     $<$<PLATFORM_ID:Windows>:shell32>
 )
 
+# OGE Editor Executable
+add_executable(OGE
+    src/main.cpp
+    $<$<PLATFORM_ID:Windows>:src/resources/oge_icon.rc>
+)
+
+target_link_libraries(OGE PRIVATE
+    OGE_EditorLib
+)
+
+# Engine self-tests and demo generators (console app): OGE_Tests.exe --all
+add_executable(OGE_Tests
+    src/tests/test_report.hpp
+    src/tests/self_tests.hpp
+    src/tests/tests_main.cpp
+    src/tests/test_general.cpp
+    src/tests/test_ogre.cpp
+    src/tests/test_character.cpp
+    src/tests/test_boge_calibration.cpp
+)
+
+target_link_libraries(OGE_Tests PRIVATE
+    OGE_EditorLib
+)
+
 if(MSVC)
+    target_compile_options(OGE_EditorLib PRIVATE /W4 /utf-8)
     target_compile_options(OGE PRIVATE /W4 /utf-8)
+    target_compile_options(OGE_Tests PRIVATE /W4 /utf-8 /bigobj)
     set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT OGE)
 endif()
 
 # Place compiled binaries in build/bin/<Config> for convenience
-set_target_properties(OGE PROPERTIES
+set_target_properties(OGE OGE_Tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
+add_dependencies(OGE_Tests OGE)
 
 add_dependencies(OGE OGE_GameRuntime)
 

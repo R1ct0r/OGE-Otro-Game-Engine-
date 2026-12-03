@@ -1,0 +1,168 @@
+// OGE_Tests.exe: engine self-tests and demo generators, kept out of the editor executable.
+//
+//   OGE_Tests.exe --all                 Runs the whole suite (each test in its own process)
+//                                       and prints a PASS / FAIL summary.
+//   OGE_Tests.exe --verify-ogre         Single test (same flags the editor used to accept).
+//   OGE_Tests.exe --help                Lists every command.
+
+#include "core/paths.hpp"
+#include "tests/self_tests.hpp"
+#include "tests/test_report.hpp"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace oge_editor;
+
+namespace {
+
+void PrintHelp() {
+    std::cout <<
+        "OGE_Tests - autopruebas del motor OGE\n\n"
+        "  --all                              Ejecuta toda la bateria y muestra un resumen\n"
+        "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
+        "  --verify-pego-audio                Fisicas PEGO + audio\n"
+        "  --verify-character                 Personaje ALS, NPC, BOGE, FEGO, entorno (usa Blender)\n"
+        "  --verify-boge-calibration          Banco de 13 escenarios BOGE normal vs precalculado\n"
+        "  --verify-demo <archivo.oge>        Simulacion sin ventana de una escena\n"
+        "  --verify-blend <archivo.blend>     Importacion .blend + sincronizacion (usa Blender)\n"
+        "  --verify-exr <archivo.exr>         Carga EXR + compresion PS2\n"
+        "  --verify-export <salida.exe>       Exporta un juego standalone\n"
+        "  --generate-demo <salida.oge>       Genera la demo de fisicas\n"
+        "  --generate-character-demo <.oge>   Genera la demo de personaje\n"
+        "  --generate-boge-demo <.oge>        Genera la demo de destruccion\n";
+}
+
+#ifdef _WIN32
+std::wstring QuoteArg(const std::wstring& a) {
+    return L"\"" + a + L"\"";
+}
+
+// Runs this executable again with the given arguments and returns its exit code.
+// Each test gets a fresh process, exactly as when they were run one by one.
+int RunChild(const std::vector<std::string>& args) {
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cmd = QuoteArg(exe);
+    for (const auto& a : args) {
+        const std::filesystem::path asPath(std::u8string(a.begin(), a.end()));
+        cmd += L" " + QuoteArg(asPath.wstring());
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        std::cerr << "[OGE_Tests] No se pudo lanzar el subproceso de prueba.\n";
+        return -1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+}
+#endif
+
+int RunAll() {
+#ifdef _WIN32
+    struct Entry {
+        std::string label;
+        std::vector<std::string> args;
+    };
+    const std::string tempExport = oge::PathToUtf8(
+        std::filesystem::temp_directory_path() / "oge_tests_export_check.exe");
+    const std::vector<Entry> suite = {
+        {"OGRE (materiales, horneado, video)", {"--verify-ogre"}},
+        {"PEGO + Audio", {"--verify-pego-audio"}},
+        {"Demo fisicas (demo_fisicas.oge)", {"--verify-demo", oge::ProjectPathUtf8("demo_scenes/demo_fisicas.oge")}},
+        {"Demo destruccion (demo_destruccion_boge.oge)", {"--verify-demo", oge::ProjectPathUtf8("demo_scenes/demo_destruccion_boge.oge")}},
+        {"Importacion .blend (demo_blender.blend)", {"--verify-blend", oge::ProjectPathUtf8("demo_scenes/demo_blender.blend")}},
+        {"EXR (kloppenheim_02_puresky_1k.exr)", {"--verify-exr", oge::ProjectPathUtf8("demo_hdri/kloppenheim_02_puresky_1k.exr")}},
+        {"Exportar juego .exe", {"--verify-export", tempExport}},
+        {"Personaje / NPC / BOGE / FEGO / Entorno", {"--verify-character"}},
+        {"Calibracion BOGE (13 escenarios)", {"--verify-boge-calibration"}},
+    };
+
+    struct Result {
+        std::string label;
+        int code;
+        double seconds;
+    };
+    std::vector<Result> results;
+    for (const auto& e : suite) {
+        std::cout << "\n==================== " << e.label << " ====================\n" << std::flush;
+        const auto t0 = std::chrono::steady_clock::now();
+        const int code = RunChild(e.args);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        results.push_back({e.label, code, secs});
+    }
+    std::error_code ec;
+    std::filesystem::remove(std::filesystem::temp_directory_path() / "oge_tests_export_check.exe", ec);
+
+    int failed = 0;
+    std::cout << "\n==================== RESUMEN ====================\n";
+    for (const auto& r : results) {
+        const bool ok = (r.code == 0);
+        if (!ok) ++failed;
+        std::cout << (ok ? "  [OK]    " : "  [FALLO] ") << r.label << "  (" << static_cast<int>(r.seconds) << " s)\n";
+    }
+    std::cout << "Total: " << (results.size() - failed) << " OK, " << failed << " con fallos.\n"
+              << "(Las pruebas OMITIDAS por falta de archivos se listan dentro de cada bloque.)\n";
+    return failed == 0 ? 0 : 1;
+#else
+    std::cerr << "--all solo esta disponible en Windows.\n";
+    return 1;
+#endif
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2 || std::strcmp(argv[1], "--help") == 0) {
+        PrintHelp();
+        return argc < 2 ? 1 : 0;
+    }
+    const std::string cmd = argv[1];
+    if (cmd == "--all") return RunAll();
+
+    // Construct the skip list before registering the handler so it outlives it.
+    (void)oge::test::SkippedChecks();
+    std::atexit([] { oge::test::PrintSkipSummary(); });
+
+    const std::string arg = (argc >= 3) ? argv[2] : std::string();
+    const bool hasArg = (argc >= 3);
+
+    if (cmd == "--verify-boge-calibration") return RunBogeCalibrationBenchmark();
+    if (cmd == "--verify-character") return RunCharacterAlsSelfTest();
+    if (cmd == "--verify-ogre") return RunLightBakeAndMaterialSelfTest();
+    if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
+    if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);
+    if (hasArg && cmd == "--verify-blend") return RunBlendImportVerification(arg);
+    if (hasArg && cmd == "--verify-exr") return RunExrVerification(arg);
+    if (hasArg && cmd == "--verify-export") return RunExportVerification(arg);
+    if (hasArg && cmd == "--generate-demo") return RunDemoGenerator(arg);
+    if (hasArg && cmd == "--generate-character-demo") return RunCharacterDemoGenerator(arg);
+    if (hasArg && cmd == "--generate-boge-demo") return RunBogeDestructionDemoGenerator(arg);
+
+    std::cerr << "Comando desconocido o falta el archivo: " << cmd << "\n\n";
+    PrintHelp();
+    return 1;
+}
