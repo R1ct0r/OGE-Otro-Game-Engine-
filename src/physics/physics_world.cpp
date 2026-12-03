@@ -961,6 +961,21 @@ JPH::ShapeRefC MakeCharacterCapsuleZUp(float radius, float totalHeight) {
     return res.IsValid() ? res.Get() : nullptr;
 }
 
+/// Direction an "Impulso" trigger pushes along: the box's local +Z (straight up when not rotated).
+glm::vec3 TriggerImpulseDirection(const SceneObject& trig) {
+    const glm::vec3 d = trig.rotation * glm::vec3(0.0f, 0.0f, 1.0f);
+    const float len = glm::length(d);
+    return len > 1e-5f ? d / len : glm::vec3(0.0f, 0.0f, 1.0f);
+}
+
+/// Raises the velocity component along the trigger direction to at least `strength` m/s
+/// (for an unrotated trigger this is exactly the classic "vel.z = max(vel.z, strength)").
+glm::vec3 ApplyTriggerImpulse(const glm::vec3& vel, const SceneObject& trig) {
+    const glm::vec3 dir = TriggerImpulseDirection(trig);
+    const float along = glm::dot(vel, dir);
+    return along < trig.trigger.strength ? vel + dir * (trig.trigger.strength - along) : vel;
+}
+
 struct CharacterControllerRuntime {
     uint32_t objectId = 0;
     JPH::Ref<JPH::CharacterVirtual> controller;
@@ -1707,6 +1722,8 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             obj.trigger.activeOverlapCount = 0;
         }
     }
+    // Bodies still inside ANY zero-gravity zone this step (overlapping zones must not restore gravity early)
+    std::unordered_set<uint32_t> inZeroGravity;
     for (const auto& [sensorRaw, otherRaw] : active) {
         SceneObject* trig = findObjByBody(sensorRaw);
         SceneObject* other = findObjByBody(otherRaw);
@@ -1716,12 +1733,14 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             other->pegoType != PegoPhysicsType::SoftBody &&
             other->motion == MotionType::Dynamic) {
             bodyInterface.SetGravityFactor(JPH::BodyID(otherRaw), 0.0f);
+            inZeroGravity.insert(otherRaw);
         }
     }
     for (const auto& [sensorRaw, otherRaw] : exited) {
         SceneObject* trig = findObjByBody(sensorRaw);
         SceneObject* other = findObjByBody(otherRaw);
-        if (trig && other && trig->trigger.action == TriggerActionType::ZeroGravityZone) {
+        if (trig && other && trig->trigger.action == TriggerActionType::ZeroGravityZone &&
+            inZeroGravity.find(otherRaw) == inZeroGravity.end()) {
             bodyInterface.SetGravityFactor(JPH::BodyID(otherRaw), other->material.gravityFactor);
         }
     }
@@ -1740,9 +1759,8 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
 
         if (trig->trigger.action == TriggerActionType::ImpulseUp && other->motion == MotionType::Dynamic) {
             const JPH::BodyID oid(otherRaw);
-            JPH::Vec3 vel = bodyInterface.GetLinearVelocity(oid);
-            vel.SetZ(std::max(vel.GetZ(), trig->trigger.strength));
-            bodyInterface.SetLinearVelocity(oid, vel);
+            const glm::vec3 vel = ApplyTriggerImpulse(ToGlmVec(bodyInterface.GetLinearVelocity(oid)), *trig);
+            bodyInterface.SetLinearVelocity(oid, ToJoltVec(vel));
         } else if (trig->trigger.action == TriggerActionType::TeleportToStart && other->motion == MotionType::Dynamic) {
             const JPH::BodyID oid(otherRaw);
             bodyInterface.SetPositionAndRotation(
@@ -1857,6 +1875,9 @@ void PhysicsWorld::StepCharacter(
     float waterSurfaceZ = 0.0f;
 
     std::unordered_set<uint64_t> activePairs;
+    bool inZeroGravityZone = false;
+    bool hasLaunch = false;
+    float launchVelZ = 0.0f;
     for (auto& obj : scene.objects) {
         if (obj.pegoType == PegoPhysicsType::WaterVolume) {
             if (IsPointInsideBoxVolume(chestProbe, obj, 0.08f, 0.35f)) {
@@ -1879,6 +1900,9 @@ void PhysicsWorld::StepCharacter(
         activePairs.insert(pairKey);
         const bool justEntered = (impl_->prevCharacterTriggerOverlaps.find(pairKey) == impl_->prevCharacterTriggerOverlaps.end());
 
+        if (obj.trigger.action == TriggerActionType::ZeroGravityZone) {
+            inZeroGravityZone = true;
+        }
         if (obj.trigger.action == TriggerActionType::WaterSwimVolume) {
             const float surfZ = WaterSurfaceWorldZ(obj);
             if (charPos.z + 0.85f < surfZ + 0.30f) {
@@ -1887,9 +1911,11 @@ void PhysicsWorld::StepCharacter(
             }
         } else if (justEntered) {
             if (obj.trigger.action == TriggerActionType::ImpulseUp) {
-                JPH::Vec3 curV = rt.controller->GetLinearVelocity();
-                curV.SetZ(std::max(curV.GetZ(), obj.trigger.strength));
-                rt.controller->SetLinearVelocity(curV);
+                const glm::vec3 curV = ApplyTriggerImpulse(ToGlmVec(rt.controller->GetLinearVelocity()), obj);
+                rt.controller->SetLinearVelocity(ToJoltVec(curV));
+                // Launch pads must not be cancelled by the grounded-velocity logic on this same step
+                hasLaunch = true;
+                launchVelZ = std::max(curV.z, obj.trigger.strength * std::max(TriggerImpulseDirection(obj).z, 0.35f));
             } else if (obj.trigger.action == TriggerActionType::TeleportToStart) {
                 rt.controller->SetPosition(JPH::RVec3(charObj.initialPosition.x, charObj.initialPosition.y, charObj.initialPosition.z));
                 rt.controller->SetLinearVelocity(JPH::Vec3::sZero());
@@ -1973,10 +1999,16 @@ void PhysicsWorld::StepCharacter(
         }
     } else {
         rt.state.airtimeSeconds += dt;
-        newVel.z = prevVel.z + scene.pegoGlobal.gravityZ * dt;
+        // Zero-gravity zones make the character float down slowly (12% gravity) instead of ignoring the zone
+        newVel.z = prevVel.z + scene.pegoGlobal.gravityZ * (inZeroGravityZone ? 0.12f : 1.0f) * dt;
         if (steep && jumpRequested) {
             newVel.z = jumpSpeed * 0.82f;
         }
+    }
+
+    if (hasLaunch && !inWater) {
+        // Impulse trigger ("Impulso"): launch even when standing on the ground (it used to be overwritten here)
+        newVel.z = std::max(newVel.z, launchVelZ);
     }
 
     // Slope speed cancellation when pushing into overly steep cliff (skip when anchored stationary on stair corner)
@@ -1988,7 +2020,7 @@ void PhysicsWorld::StepCharacter(
     rt.controller->SetLinearVelocity(ToJoltVec(newVel));
 
     JPH::CharacterVirtual::ExtendedUpdateSettings ext;
-    ext.mStickToFloorStepDown = (inWater || jumpRequested || !grounded || !hasHorizInput)
+    ext.mStickToFloorStepDown = (inWater || jumpRequested || hasLaunch || !grounded || !hasHorizInput)
         ? JPH::Vec3::sZero()
         : JPH::Vec3(0.0f, 0.0f, -0.45f);
     ext.mWalkStairsStepUp = inWater

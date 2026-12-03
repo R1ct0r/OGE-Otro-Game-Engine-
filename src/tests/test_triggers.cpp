@@ -1,0 +1,193 @@
+// Trigger box self-test (--verify-triggers): checks the PEGO trigger behaviours improved in point 3.
+//   * "Impulso" on a rotated box pushes along the box's own up axis (angled launch pads / wind);
+//     an unrotated box still behaves exactly like before (straight up).
+//   * Two overlapping "Gravedad Cero" zones: leaving one while still inside the other keeps zero gravity.
+//   * The player character standing on an "Impulso" pad is launched (it used to be cancelled on the ground)
+//     and floats slowly inside a "Gravedad Cero" zone.
+
+#include "tests/self_tests.hpp"
+
+#include "physics/physics_world.hpp"
+#include "scene/scene.hpp"
+#include <glm/gtc/quaternion.hpp>
+#include <iostream>
+
+namespace oge_editor {
+
+namespace {
+
+oge::SceneObject MakeFloor(uint32_t id) {
+    oge::SceneObject floor;
+    floor.id = id;
+    floor.name = "Suelo";
+    floor.shape = oge::ShapeType::Box;
+    floor.halfExtents = glm::vec3(30.0f, 30.0f, 0.25f);
+    floor.initialPosition = glm::vec3(0.0f, 0.0f, -0.25f);
+    floor.position = floor.initialPosition;
+    oge::ApplyPegoPreset(floor, oge::PegoPreset::Concrete);
+    return floor;
+}
+
+oge::SceneObject MakeTrigger(uint32_t id, const char* name, oge::TriggerActionType action, const glm::vec3& pos,
+                             const glm::vec3& half, const glm::quat& rot = glm::quat(1, 0, 0, 0)) {
+    oge::SceneObject t;
+    t.id = id;
+    t.name = name;
+    t.shape = oge::ShapeType::Trigger;
+    t.halfExtents = half;
+    t.initialPosition = pos;
+    t.position = pos;
+    t.initialRotation = rot;
+    t.rotation = rot;
+    t.trigger.action = action;
+    t.InferPegoTypeFromLegacy();
+    return t;
+}
+
+oge::SceneObject MakeBall(uint32_t id, const glm::vec3& pos) {
+    oge::SceneObject b;
+    b.id = id;
+    b.name = "Pelota";
+    b.shape = oge::ShapeType::Sphere;
+    b.halfExtents = glm::vec3(0.3f);
+    b.initialPosition = pos;
+    b.position = pos;
+    oge::ApplyPegoPreset(b, oge::PegoPreset::RubberBall);
+    return b;
+}
+
+const oge::SceneObject* Find(const oge::Scene& s, uint32_t id) {
+    for (const auto& o : s.objects) {
+        if (o.id == id) return &o;
+    }
+    return nullptr;
+}
+
+bool RotatedImpulseTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeFloor(1));
+    // Pad tilted 45 degrees around Y: its up axis points toward +X
+    const glm::quat tilt = glm::angleAxis(glm::radians(45.0f), glm::vec3(0, 1, 0));
+    oge::SceneObject pad = MakeTrigger(2, "Impulso Inclinado", oge::TriggerActionType::ImpulseUp, {0, 0, 1.0f}, {1.0f, 1.0f, 0.6f}, tilt);
+    pad.trigger.strength = 9.0f;
+    scene.objects.push_back(pad);
+    scene.objects.push_back(MakeBall(3, {0, 0, 3.0f}));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    for (int f = 0; f < 60; ++f) physics.Step(scene, 1.0f / 60.0f);
+    const oge::SceneObject* ball = Find(scene, 3);
+    const bool ok = ball && ball->position.x > 2.0f;
+    std::cout << "[OGE] Impulso inclinado 45 grados: pelota x=" << (ball ? ball->position.x : 0.0f) << " (esperado > 2 m) -> "
+              << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
+bool OverlappingZeroGravityTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeFloor(1));
+    // Zone A: z 3..6, zone B: z 0.6..4 (overlap 3..4). The ball falls through both.
+    scene.objects.push_back(MakeTrigger(2, "Gravedad Cero A", oge::TriggerActionType::ZeroGravityZone, {0, 0, 4.5f}, {2, 2, 1.5f}));
+    scene.objects.push_back(MakeTrigger(3, "Gravedad Cero B", oge::TriggerActionType::ZeroGravityZone, {0, 0, 2.3f}, {2, 2, 1.7f}));
+    scene.objects.push_back(MakeBall(4, {0, 0, 7.5f}));
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    float speedInBoth = -1.0f, speedOnlyB = -1.0f;
+    float prevZ = 7.5f;
+    for (int f = 0; f < 400; ++f) {
+        physics.Step(scene, 1.0f / 60.0f);
+        const float z = Find(scene, 4)->position.z;
+        const float speed = (prevZ - z) * 60.0f;
+        prevZ = z;
+        if (z < 3.6f && z > 3.2f && speedInBoth < 0.0f) speedInBoth = speed;
+        if (z < 1.6f && z > 1.1f && speedOnlyB < 0.0f) speedOnlyB = speed;
+        if (z < 0.8f) break;
+    }
+    // With zero gravity the fall speed stays constant; with gravity restored too early it grows by ~3 m/s here
+    const bool ok = speedInBoth > 0.1f && speedOnlyB > 0.0f && std::abs(speedOnlyB - speedInBoth) < 0.6f;
+    std::cout << "[OGE] Gravedad cero solapada: velocidad en A+B=" << speedInBoth << " m/s, solo en B=" << speedOnlyB
+              << " m/s -> " << (ok ? "OK" : "FALLO") << "\n";
+    return ok;
+}
+
+bool CharacterTriggerTest() {
+    oge::Scene scene;
+    scene.objects.push_back(MakeFloor(1));
+    oge::SceneObject ch;
+    ch.id = 2;
+    ch.name = "Jugador";
+    ch.shape = oge::ShapeType::Character;
+    ch.halfExtents = glm::vec3(0.4f, 0.4f, 0.9f);
+    ch.initialPosition = glm::vec3(0, 0, 0.02f);
+    ch.position = ch.initialPosition;
+    ch.physicsEnabled = true;
+    ch.pegoType = oge::PegoPhysicsType::Kinematic;
+    ch.motion = oge::MotionType::Kinematic;
+    scene.objects.push_back(ch);
+    oge::SceneObject pad = MakeTrigger(3, "Plataforma de Salto", oge::TriggerActionType::ImpulseUp, {6, 0, 0.6f}, {1.0f, 1.0f, 0.6f});
+    pad.trigger.strength = 8.0f;
+    scene.objects.push_back(pad);
+    scene.objects.push_back(MakeTrigger(4, "Gravedad Cero", oge::TriggerActionType::ZeroGravityZone, {-6, 0, 6.0f}, {2, 2, 6.0f}));
+    oge::SceneObject pad2 = MakeTrigger(5, "Impulso en Gravedad Cero", oge::TriggerActionType::ImpulseUp, {-6, 0, 0.6f}, {1.0f, 1.0f, 0.6f});
+    pad2.trigger.strength = 3.0f;
+    scene.objects.push_back(pad2);
+    oge::PhysicsWorld physics;
+    if (!physics.BuildFromScene(scene)) return false;
+    oge::SceneObject* c = nullptr;
+    for (auto& o : scene.objects) {
+        if (o.id == 2) c = &o;
+    }
+    if (!c) return false;
+    const float dt = 1.0f / 60.0f;
+    for (int f = 0; f < 30; ++f) {
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+    }
+    // Walk onto the pad (+X) and record the highest point reached
+    float peak = c->position.z;
+    for (int f = 0; f < 150; ++f) {
+        physics.Step(scene, dt);
+        const glm::vec3 vel = c->position.x < 6.0f ? glm::vec3(4.0f, 0, 0) : glm::vec3(0.0f);
+        physics.StepCharacter(scene, *c, vel, false, 5.0f, false, 0.35f, dt);
+        peak = std::max(peak, c->position.z);
+    }
+    const bool launchOk = peak > 1.5f;
+    std::cout << "[OGE] Personaje sobre Impulso: altura maxima=" << peak << " m (esperado > 1.5) -> " << (launchOk ? "OK" : "FALLO") << "\n";
+
+    // Walk onto a weak pad (3 m/s) inside the zero-gravity column. With normal gravity that is ~0.6 s in the
+    // air (~37 frames); floating at 12% gravity it lasts several seconds.
+    for (int f = 0; f < 120; ++f) {
+        physics.Step(scene, dt);
+        physics.StepCharacter(scene, *c, glm::vec3(0.0f), false, 5.0f, false, 0.35f, dt);
+    }
+    int airFrames = 0;
+    for (int f = 0; f < 900; ++f) {
+        physics.Step(scene, dt);
+        const glm::vec3 vel = c->position.x > -6.0f ? glm::vec3(-4.0f, 0, 0) : glm::vec3(0.0f);
+        physics.StepCharacter(scene, *c, vel, false, 5.0f, false, 0.35f, dt);
+        if (c->position.x > -4.2f) continue; // still on the way (the first pad bounces like a trampoline)
+        if (c->position.z > 0.15f) ++airFrames;
+        else if (airFrames > 0) break;
+    }
+    const bool floatOk = airFrames > 150;
+    std::cout << "[OGE] Personaje en Gravedad Cero: " << airFrames << " frames en el aire (esperado > 150) -> "
+              << (floatOk ? "OK" : "FALLO") << "\n";
+    return launchOk && floatOk;
+}
+
+} // namespace
+
+int RunTriggerSystemSelfTest() {
+    oge::PhysicsWorld::InitializeEngineGlobals();
+    const bool a = RotatedImpulseTest();
+    const bool b = OverlappingZeroGravityTest();
+    const bool c = CharacterTriggerTest();
+    oge::PhysicsWorld::ShutdownEngineGlobals();
+    if (a && b && c) {
+        std::cout << "[OGE] Trigger boxes self-test OK\n";
+        return 0;
+    }
+    std::cerr << "[OGE] Trigger boxes self-test FALLO\n";
+    return 1;
+}
+
+} // namespace oge_editor
