@@ -1,0 +1,1426 @@
+#pragma once
+
+// GLSL sources of every Normal / OGRE shader program (compiled in Renderer::Initialize).
+// Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
+
+namespace oge::render_detail {
+
+inline constexpr const char* kLitVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 5) in vec3 aColor;
+layout (location = 7) in vec2 aTexCoord;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vVertColor;
+out vec2 vTexCoord;
+
+void main() {
+    vec4 worldPos = uModel * vec4(aPos, 1.0);
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = mat3(transpose(inverse(uModel))) * aNormal;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
+    vVertColor = aColor;
+    vTexCoord = aTexCoord;
+    gl_Position = uViewProj * worldPos;
+}
+)";
+
+inline constexpr const char* kInstancedLitVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 2) in mat4 aInstanceMatrix;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vVertColor;
+out vec2 vTexCoord;
+
+void main() {
+    mat4 worldMat = uModel * aInstanceMatrix;
+    vec4 worldPos = worldMat * vec4(aPos * uLocalScale, 1.0);
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = mat3(transpose(inverse(worldMat))) * aNormal;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
+    vVertColor = vec3(1.0);
+    vTexCoord = vec2(0.0);
+    gl_Position = uViewProj * worldPos;
+}
+)";
+
+inline constexpr const char* kLitFragmentShader = R"(
+#version 330 core
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vVertColor;
+in vec2 vTexCoord;
+
+uniform vec3 uCameraPos;
+uniform vec3 uBaseColor;
+uniform int uUseVertColor;
+uniform int uUseMeshUv;
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightDir[8];
+uniform vec3 uLightColor[8];
+uniform vec4 uLightParams[8]; // x=type, y=intensity, z=range, w=spotCosOuter
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
+uniform float uAlpha;
+uniform int uHasColorTex;
+uniform vec2 uUvOffset;
+uniform vec2 uUvScale;
+uniform float uUvRotRad;
+uniform sampler2D uColorTex;
+
+out vec4 FragColor;
+
+vec2 ComputeNormalTriplanarUV(vec3 p, vec3 n) {
+    vec3 an = abs(n);
+    if (an.z >= an.x && an.z >= an.y) return p.xy * 0.5 + 0.5;
+    if (an.x >= an.y) return p.yz * 0.5 + 0.5;
+    return p.xz * 0.5 + 0.5;
+}
+
+vec2 ApplyNormalUvTransform(vec2 baseUv) {
+    vec2 sc = vec2(abs(uUvScale.x) < 1e-4 ? 1.0 : uUvScale.x, abs(uUvScale.y) < 1e-4 ? 1.0 : uUvScale.y);
+    vec2 p = (baseUv - vec2(0.5)) / sc;
+    float c = cos(uUvRotRad);
+    float s = sin(uUvRotRad);
+    vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+    return r + vec2(0.5) - uUvOffset;
+}
+
+void main() {
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
+    }
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 ambient = mix(vec3(0.14, 0.15, 0.18), vec3(0.26, 0.28, 0.33), hemi);
+    vec3 lighting = ambient;
+
+    vec3 effBase = (uUseVertColor == 1) ? vVertColor : uBaseColor;
+    if (uHasColorTex == 1) {
+        vec2 rawUv = (uUseMeshUv == 1) ? vTexCoord : ComputeNormalTriplanarUV(vLocalPos, normalize(vLocalNormal));
+        vec2 uv = ApplyNormalUvTransform(rawUv);
+        effBase *= texture(uColorTex, uv).rgb;
+    }
+    if (uLightCount == 0) {
+        vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
+        float keyDiff = max(dot(N, keyDir), 0.0);
+        float fillDiff = max(dot(N, fillDir), 0.0);
+        vec3 H = normalize(keyDir + V);
+        float spec = pow(max(dot(N, H), 0.0), 40.0) * 0.18;
+        lighting += keyDiff * vec3(0.82, 0.80, 0.76) + fillDiff * vec3(0.22, 0.28, 0.38);
+        vec3 color = effBase * lighting + vec3(spec);
+        FragColor = vec4(color, uAlpha);
+        return;
+    }
+
+    vec3 specSum = vec3(0.0);
+    for (int i = 0; i < uLightCount && i < 8; ++i) {
+        int lType = int(uLightParams[i].x + 0.5);
+        float intensity = uLightParams[i].y;
+        float rangeM = max(uLightParams[i].z, 0.5);
+        vec3 L;
+        float atten = 1.0;
+
+        if (lType == 1) {
+            L = normalize(-uLightDir[i]);
+            atten = intensity * 0.16;
+        } else {
+            vec3 diff = uLightPos[i] - vWorldPos;
+            float dist = length(diff);
+            L = dist > 1e-4 ? (diff / dist) : vec3(0.0, 0.0, 1.0);
+            float rNorm = clamp(1.0 - dist / rangeM, 0.0, 1.0);
+            atten = (intensity / (1.0 + 0.22 * dist * dist)) * (rNorm * rNorm);
+            if (lType == 2) {
+                float cosT = dot(-L, normalize(uLightDir[i]));
+                float outerC = uLightParams[i].w;
+                atten *= smoothstep(outerC, min(outerC + 0.12, 0.999), cosT);
+            } else if (lType == 3) {
+                atten *= max(dot(-L, normalize(uLightDir[i])), 0.0);
+            }
+        }
+        float ndl = max(dot(N, L), 0.0);
+        lighting += uLightColor[i] * (ndl * atten);
+        vec3 H = normalize(L + V);
+        specSum += uLightColor[i] * (pow(max(dot(N, H), 0.0), 32.0) * 0.15 * atten);
+    }
+
+    FragColor = vec4(effBase * lighting + specSum, uAlpha);
+}
+)";
+
+// OGRE PS2 Emotion Engine + Graphics Synthesizer Shaders (supporting all OGRE material types)
+inline constexpr const char* kOgreLitVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 5) in vec3 aColor;
+layout (location = 6) in vec3 aBakedLight;
+layout (location = 7) in vec2 aTexCoord;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec3 uCameraPos;
+uniform vec2 uGsResolution;
+uniform float uVertexSnapJitter;
+uniform float uFogStartMeters;
+uniform int uUseBakedLight;
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightDir[8];
+uniform vec3 uLightColor[8];
+uniform vec4 uLightParams[8];
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vVertexLight;
+out vec3 vVertColor;
+out vec2 vTexCoord;
+out float vFogFactor;
+
+vec3 ComputeEmotionEngineLighting(vec3 worldPos, vec3 N) {
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 accum = mix(vec3(0.15, 0.15, 0.20), vec3(0.30, 0.30, 0.36), hemi);
+
+    if (uLightCount == 0) {
+        vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
+        accum += max(dot(N, keyDir), 0.0) * vec3(0.88, 0.84, 0.75);
+        accum += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
+        return accum;
+    }
+
+    for (int i = 0; i < uLightCount && i < 8; ++i) {
+        int lType = int(uLightParams[i].x + 0.5);
+        float intensity = uLightParams[i].y;
+        float rangeM = max(uLightParams[i].z, 0.5);
+        vec3 L;
+        float atten = 1.0;
+
+        if (lType == 1) {
+            L = normalize(-uLightDir[i]);
+            atten = intensity * 0.16;
+        } else {
+            vec3 diff = uLightPos[i] - worldPos;
+            float dist = length(diff);
+            L = dist > 1e-4 ? (diff / dist) : vec3(0.0, 0.0, 1.0);
+            float rNorm = clamp(1.0 - dist / rangeM, 0.0, 1.0);
+            atten = (intensity / (1.0 + 0.22 * dist * dist)) * (rNorm * rNorm);
+            if (lType == 2) {
+                float cosT = dot(-L, normalize(uLightDir[i]));
+                float outerC = uLightParams[i].w;
+                atten *= smoothstep(outerC, min(outerC + 0.12, 0.999), cosT);
+            } else if (lType == 3) {
+                atten *= max(dot(-L, normalize(uLightDir[i])), 0.0);
+            }
+        }
+        accum += uLightColor[i] * (max(dot(N, L), 0.0) * atten);
+    }
+    return accum;
+}
+
+void main() {
+    vec4 worldPos = uModel * vec4(aPos, 1.0);
+    vec3 N = normalize(mat3(transpose(inverse(uModel))) * aNormal);
+
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = N;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
+    vVertColor = aColor;
+    vTexCoord = aTexCoord;
+
+    if (uUseBakedLight == 1) {
+        vVertexLight = aBakedLight;
+    } else {
+        vVertexLight = ComputeEmotionEngineLighting(worldPos.xyz, N);
+    }
+
+    float dist = length(uCameraPos - worldPos.xyz);
+    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
+
+    vec4 clip = uViewProj * worldPos;
+    if (uVertexSnapJitter > 0.005) {
+        vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+        vec2 ndc = clip.xy / clip.w;
+        vec2 snapped = floor(ndc * snapGrid + 0.5) / snapGrid;
+        ndc = mix(ndc, snapped, clamp(uVertexSnapJitter, 0.0, 1.0));
+        clip.xy = ndc * clip.w;
+    }
+    gl_Position = clip;
+}
+)";
+
+inline constexpr const char* kOgreInstancedLitVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 2) in mat4 aInstanceMatrix;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+uniform vec3 uCameraPos;
+uniform vec2 uGsResolution;
+uniform float uVertexSnapJitter;
+uniform float uFogStartMeters;
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightDir[8];
+uniform vec3 uLightColor[8];
+uniform vec4 uLightParams[8];
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vVertexLight;
+out vec3 vVertColor;
+out vec2 vTexCoord;
+out float vFogFactor;
+
+void main() {
+    mat4 worldMat = uModel * aInstanceMatrix;
+    vec4 worldPos = worldMat * vec4(aPos * uLocalScale, 1.0);
+    vec3 N = normalize(mat3(transpose(inverse(worldMat))) * aNormal);
+
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = N;
+    vLocalPos = aPos;
+    vLocalNormal = normalize(aNormal);
+    vVertColor = vec3(1.0);
+    vTexCoord = vec2(0.0);
+
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 accum = mix(vec3(0.15, 0.15, 0.20), vec3(0.30, 0.30, 0.36), hemi);
+    if (uLightCount == 0) {
+        vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
+        accum += max(dot(N, keyDir), 0.0) * vec3(0.88, 0.84, 0.75);
+        accum += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
+    } else {
+        for (int i = 0; i < uLightCount && i < 8; ++i) {
+            int lType = int(uLightParams[i].x + 0.5);
+            float intensity = uLightParams[i].y;
+            float rangeM = max(uLightParams[i].z, 0.5);
+            vec3 L = (lType == 1) ? normalize(-uLightDir[i]) : normalize(uLightPos[i] - worldPos.xyz);
+            float atten = (lType == 1) ? intensity * 0.16 : (intensity / (1.0 + 0.22 * dot(uLightPos[i] - worldPos.xyz, uLightPos[i] - worldPos.xyz)));
+            accum += uLightColor[i] * (max(dot(N, L), 0.0) * atten);
+        }
+    }
+    vVertexLight = accum;
+
+    float dist = length(uCameraPos - worldPos.xyz);
+    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
+
+    vec4 clip = uViewProj * worldPos;
+    if (uVertexSnapJitter > 0.005) {
+        vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+        vec2 ndc = clip.xy / clip.w;
+        vec2 snapped = floor(ndc * snapGrid + 0.5) / snapGrid;
+        ndc = mix(ndc, snapped, clamp(uVertexSnapJitter, 0.0, 1.0));
+        clip.xy = ndc * clip.w;
+    }
+    gl_Position = clip;
+}
+)";
+
+inline constexpr const char* kOgreLitFragmentShader = R"(
+#version 330 core
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vVertexLight;
+in vec3 vVertColor;
+in vec2 vTexCoord;
+in float vFogFactor;
+
+uniform vec3 uCameraPos;
+uniform vec3 uBaseColor;
+uniform vec3 uSecondaryColor;
+uniform int uUseVertColor;
+uniform int uUseMeshUv;
+uniform float uTime;
+
+// Material properties
+uniform int uSurfaceType; // 1=Base, 2=Metal, 3=Glass, 4=Water, 5=Emissive, 6=Fur, 7=Volume
+uniform float uAlpha;
+uniform int uAlphaMode;   // 0=Opaque, 1=AlphaTest, 2=AlphaBlend
+uniform float uAlphaCutoff;
+uniform float uRoughness;
+uniform float uMetallic;
+uniform float uGsSpecular;
+uniform float uNormalStrength;
+uniform float uParamA;
+uniform float uParamB;
+uniform float uParamC;
+uniform int uUseBakedLight;
+
+// Textures
+uniform int uHasColorTex;
+uniform int uHasAlphaTex;
+uniform int uHasRoughTex;
+uniform int uHasNormalTex;
+uniform int uHasEnvTex;
+uniform float uEnvExposure;
+uniform float uEnvRotRad;
+
+uniform vec2 uUvOffset;
+uniform vec2 uUvScale;
+uniform float uUvRotRad;
+uniform float uRainFog;
+uniform float uRainWetness;
+
+// OGRE PS2 Showcase Engine Controls (Materials, Textures & EE Lighting)
+uniform float uTexLodBias;
+uniform float uMicroGrit;
+uniform float uClearCoat;
+uniform float uRimBoost;
+uniform float uWrapDiffuse;
+uniform float uShadowContrast;
+uniform float uExposure;
+uniform float uFogDensity;
+uniform vec3 uFogColor;
+uniform vec3 uColorGradeTint;
+uniform float uGsDitherStrength;
+uniform int uGs16BitQuantize;
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
+
+uniform sampler2D uColorTex;
+uniform sampler2D uAlphaTex;
+uniform sampler2D uRoughTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uEnvTex;
+
+out vec4 FragColor;
+
+float Bayer4x4(ivec2 p) {
+    const int kBayer[16] = int[16](
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    );
+    int idx = (p.y & 3) * 4 + (p.x & 3);
+    return (float(kBayer[idx]) / 16.0) - 0.5;
+}
+
+vec2 ComputeTriplanarUV(vec3 p, vec3 n) {
+    vec3 an = abs(n);
+    if (an.z >= an.x && an.z >= an.y) return p.xy * 0.5 + 0.5;
+    if (an.x >= an.y) return p.yz * 0.5 + 0.5;
+    return p.xz * 0.5 + 0.5;
+}
+
+vec2 ApplyUvTransform(vec2 baseUv) {
+    vec2 sc = vec2(abs(uUvScale.x) < 1e-4 ? 1.0 : uUvScale.x, abs(uUvScale.y) < 1e-4 ? 1.0 : uUvScale.y);
+    vec2 p = (baseUv - vec2(0.5)) / sc;
+    float c = cos(uUvRotRad);
+    float s = sin(uUvRotRad);
+    vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+    return r + vec2(0.5) - uUvOffset;
+}
+
+vec3 SampleEnvMap(vec3 dir) {
+    if (uHasEnvTex == 1) {
+        float ca = cos(uEnvRotRad);
+        float sa = sin(uEnvRotRad);
+        vec3 d = vec3(ca * dir.x - sa * dir.y, sa * dir.x + ca * dir.y, dir.z);
+        float u = atan(d.y, d.x) / 6.2831853 + 0.5;
+        float v = asin(clamp(d.z, -1.0, 1.0)) / 3.14159265 + 0.5;
+        vec3 hdr = texture(uEnvTex, vec2(u, v)).rgb * uEnvExposure;
+        return hdr / (1.0 + hdr); // GS soft Reinhard tone map
+    }
+    // Procedural PS2 studio reflection sphere map fallback
+    float sky = dir.z * 0.5 + 0.5;
+    vec3 ground = vec3(0.14, 0.15, 0.19);
+    vec3 horizon = vec3(0.45, 0.52, 0.64);
+    vec3 zenith = vec3(0.75, 0.84, 0.96);
+    return mix(ground, mix(horizon, zenith, smoothstep(0.45, 0.95, sky)), smoothstep(0.35, 0.55, sky));
+}
+
+float Hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float ValueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(i);
+    float b = Hash21(i + vec2(1.0, 0.0));
+    float c = Hash21(i + vec2(0.0, 1.0));
+    float d = Hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void main() {
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
+    }
+    vec3 N = normalize(vWorldNormal);
+    vec3 V = normalize(uCameraPos - vWorldPos);
+    vec2 rawUv = (uUseMeshUv == 1) ? vTexCoord : ComputeTriplanarUV(vLocalPos, vLocalNormal);
+    vec2 uv = ApplyUvTransform(rawUv);
+
+    vec3 outColor = uBaseColor * vVertexLight;
+    float outAlpha = 1.0;
+
+    if (uSurfaceType <= 1 || uSurfaceType == 6) {
+        // Base material (PS2 opaque / alpha-tested / alpha-blended + optional baked lighting)
+        vec3 albedo = (uUseVertColor == 1) ? vVertColor : uBaseColor;
+        float texAlpha = 1.0;
+        if (uHasColorTex == 1) {
+            vec4 texCol = texture(uColorTex, uv, uTexLodBias);
+            albedo *= texCol.rgb;
+            texAlpha = texCol.a;
+        }
+        float alphaVal = uAlpha * texAlpha;
+        if (uHasAlphaTex == 1) {
+            alphaVal *= texture(uAlphaTex, uv, uTexLodBias).r;
+        }
+        if (uAlphaMode == 1 && alphaVal < uAlphaCutoff) {
+            discard;
+        }
+        outAlpha = (uAlphaMode == 2) ? alphaVal : 1.0;
+
+        float rough = uRoughness;
+        if (uHasRoughTex == 1) {
+            rough = clamp(rough * texture(uRoughTex, uv, uTexLodBias).r * 1.4, 0.05, 1.0);
+        }
+
+        // Black / MGS3 procedural micro-detail grit breaking low-res GS bilinear softness
+        if (uMicroGrit > 0.01) {
+            float g1 = ValueNoise(vWorldPos.xy * 18.0 + vec2(vWorldPos.z * 7.5)) - 0.5;
+            float g2 = ValueNoise(vWorldPos.xy * 52.0 - vec2(vWorldPos.z * 19.0)) - 0.5;
+            float grit = (g1 * 0.14 + g2 * 0.09) * uMicroGrit;
+            albedo = clamp(albedo * (1.0 + grit), 0.02, 1.25);
+            rough = clamp(rough + grit * 0.45, 0.04, 1.0);
+        }
+
+        vec3 effN = N;
+        if (uHasNormalTex == 1) {
+            vec3 nMap = texture(uNormalTex, uv, uTexLodBias).xyz * 2.0 - 1.0;
+            effN = normalize(N + vec3(nMap.x, nMap.y, 0.0) * uNormalStrength * 0.75);
+        }
+
+        vec3 contrastLight = pow(max(vVertexLight, vec3(0.01)), vec3(uShadowContrast));
+        if (uUseBakedLight == 1) {
+            outColor = albedo * contrastLight;
+        } else {
+            vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+            vec3 H = normalize(keyDir + V);
+            float specPow = mix(64.0, 6.0, rough);
+            float specScale = uGsSpecular * (1.0 - rough * 0.6) + uRainWetness * 0.28;
+            float spec = pow(max(dot(effN, H), 0.0), specPow) * specScale;
+            float normalMod = (uHasNormalTex == 1) ? (0.7 + 0.35 * max(dot(effN, keyDir), 0.0)) : 1.0;
+
+            // Tekken 5 / PoP wrap diffuse softening shadow terminator for skin & cloth warmth
+            float wrapNdl = max((dot(effN, keyDir) + uWrapDiffuse) / (1.0 + uWrapDiffuse), 0.0);
+            vec3 wrapFill = albedo * (wrapNdl * uWrapDiffuse * 0.42);
+            outColor = albedo * contrastLight * (1.0 - uRainFog * 0.22) * normalMod + wrapFill + vec3(spec);
+        }
+
+        // Gran Turismo 4 / Wet Clear-Coat dual-lobe sharp varnish + env sheen
+        if (uClearCoat > 0.01) {
+            vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+            vec3 H = normalize(keyDir + V);
+            vec3 R = reflect(-V, effN);
+            float fresnelCoat = pow(1.0 - max(dot(effN, V), 0.0), 4.0);
+            float coatSpec = pow(max(dot(effN, H), 0.0), 112.0) * (uClearCoat * 1.15);
+            vec3 coatEnv = SampleEnvMap(R) * (fresnelCoat * uClearCoat * 0.62);
+            outColor += vec3(coatSpec) + coatEnv;
+        }
+
+        // God of War II / Tekken 5 Emotion Engine Fresnel rim highlight
+        if (uRimBoost > 0.01) {
+            float rim = pow(1.0 - max(dot(effN, V), 0.0), 2.6) * uRimBoost;
+            outColor += mix(vec3(0.75, 0.84, 1.0), uBaseColor + vec3(0.28), 0.45) * (rim * 0.55);
+        }
+    } else if (uSurfaceType == 2) {
+        // Metal: PS2 Sphere/Env Mapping + Fresnel + Anisotropic shine
+        vec3 R = reflect(-V, N);
+        vec3 envCol = SampleEnvMap(R);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+        vec3 tint = mix(vec3(1.0), uBaseColor, uMetallic);
+        float roughBlur = mix(1.0, 0.45, uRoughness);
+        vec3 specEnv = envCol * tint * uGsSpecular * roughBlur;
+        float aniso = pow(1.0 - abs(dot(N, V)), 2.5) * uParamC * 0.25;
+        outColor = uBaseColor * vVertexLight * (1.0 - uMetallic * 0.65) + specEnv + tint * (fresnel * 0.35 + aniso);
+    } else if (uSurfaceType == 3) {
+        // Glass: PS2 GS translucent Fresnel + env reflection
+        vec3 R = reflect(-V, N);
+        vec3 envCol = SampleEnvMap(R);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8) * uParamB;
+        float spec = pow(max(dot(R, normalize(vec3(0.55, -0.48, 0.82))), 0.0), 42.0) * 0.85;
+        outColor = mix(uBaseColor * 0.55, envCol * uBaseColor, 0.65) + vec3(spec + fresnel * 0.5);
+        outAlpha = clamp(uAlpha + fresnel * 0.65, 0.08, 0.96);
+    } else if (uSurfaceType == 4) {
+        // Water: PS2 dual-scrolling wave ripples + Fresnel depth tint
+        float spd = uParamA;
+        float scl = max(uParamB, 0.2);
+        float amp = uParamC;
+        vec2 wuv = vWorldPos.xy * scl * 0.35;
+        float n1 = ValueNoise(wuv + vec2(uTime * spd * 0.45, uTime * spd * 0.22));
+        float n2 = ValueNoise(wuv * 1.7 - vec2(uTime * spd * 0.32, -uTime * spd * 0.38));
+        float wave = (n1 - n2) * amp;
+        vec3 wN = normalize(N + vec3(wave * 1.6, -wave * 1.4, 0.0));
+        vec3 R = reflect(-V, wN);
+        vec3 envCol = SampleEnvMap(R);
+        float fresnel = pow(1.0 - max(dot(wN, V), 0.0), 3.0);
+        vec3 waterCol = mix(uBaseColor, uSecondaryColor, clamp(fresnel + (n1 * 0.4), 0.0, 1.0));
+        float glint = pow(max(dot(R, normalize(vec3(0.55, -0.48, 0.82))), 0.0), 36.0) * uGsSpecular;
+        outColor = mix(waterCol * vVertexLight, envCol, fresnel * 0.55) + vec3(glint);
+        outAlpha = clamp(uAlpha + fresnel * 0.3, 0.25, 0.98);
+    } else if (uSurfaceType == 5) {
+        // Emissive: PS2 GS overbright self-lit + Color/Video texture support
+        vec3 emitBase = uBaseColor;
+        if (uHasColorTex == 1) {
+            emitBase *= texture(uColorTex, uv, uTexLodBias).rgb;
+        }
+        float pulse = (uParamB > 0.01) ? (0.65 + 0.35 * sin(uTime * uParamB * 6.2831853)) : 1.0;
+        outColor = emitBase * uParamA * pulse;
+        outAlpha = 1.0;
+    } else if (uSurfaceType == 7) {
+        // Volume: PS2 volumetric fog/haze falloff
+        float facing = abs(dot(N, V));
+        float thickness = pow(facing, max(uParamB, 0.2));
+        float turb = 0.7 + 0.6 * ValueNoise(vWorldPos.xy * 1.2 + vec2(uTime * 0.25, vWorldPos.z * 0.8));
+        float dens = clamp(thickness * uParamA * mix(1.0, turb, uParamC), 0.0, 0.95);
+        outColor = uBaseColor * (0.45 + 0.55 * vVertexLight);
+        outAlpha = dens;
+    }
+    if (uAlphaMode == 2 && (uSurfaceType == 2 || uSurfaceType == 5)) {
+        outAlpha = clamp(uAlpha, 0.0, 1.0);
+    }
+
+    vec3 fogColor = mix(uFogColor * 0.22, uFogColor * 0.45, clamp(uRainFog, 0.0, 1.0));
+    float effFog = clamp((vFogFactor * uFogDensity) + uRainFog * 0.42 * clamp(length(uCameraPos - vWorldPos) / 38.0, 0.0, 1.0), 0.0, 0.90);
+    if (uSurfaceType != 5) {
+        outColor = mix(outColor, fogColor, effFog);
+    }
+
+    // Emotion Engine ACES-like exposure & PS2 showcase color grade
+    outColor = outColor * uExposure * uColorGradeTint;
+    outColor = (outColor * (2.51 * outColor + 0.03)) / (outColor * (2.43 * outColor + 0.59) + 0.14);
+
+    // PS2 GS DTHE 4x4 ordered dithering + optional 16-bit RGB555 quantization
+    float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (uGsDitherStrength / 31.0);
+    outColor = clamp(outColor + dither, 0.0, 1.0);
+    if (uGs16BitQuantize == 1) {
+        outColor = floor(outColor * 31.0 + 0.5) / 31.0;
+    }
+
+    FragColor = vec4(outColor, outAlpha);
+}
+)";
+
+// Shadow of the Colossus PS2 Fur Shell Shader
+inline constexpr const char* kOgreFurVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec2 uGsResolution;
+uniform float uShellLayer;   // [0..1]
+uniform float uFurLength;    // meters
+uniform float uFurDroop;
+
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vWorldNormal;
+out float vShellLayer;
+
+void main() {
+    vec3 N = normalize(aNormal);
+    vec3 worldN = normalize(mat3(transpose(inverse(uModel))) * N);
+    vec4 worldPos = uModel * vec4(aPos, 1.0);
+
+    // Extrude shell along normal + subtle gravity droop on outer layers (SotC shell technique)
+    worldPos.xyz += worldN * (uShellLayer * uFurLength);
+    worldPos.z -= (uShellLayer * uShellLayer) * uFurLength * uFurDroop;
+
+    vLocalPos = aPos;
+    vLocalNormal = N;
+    vWorldNormal = worldN;
+    vShellLayer = uShellLayer;
+
+    vec4 clip = uViewProj * worldPos;
+    vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+    vec2 ndc = clip.xy / clip.w;
+    ndc = floor(ndc * snapGrid + 0.5) / snapGrid;
+    clip.xy = ndc * clip.w;
+    gl_Position = clip;
+}
+)";
+
+inline constexpr const char* kOgreFurFragmentShader = R"(
+#version 330 core
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vWorldNormal;
+in float vShellLayer;
+
+uniform vec3 uRootColor;
+uniform vec3 uTipColor;
+uniform float uFurDensity;
+uniform vec2 uUvOffset;
+uniform vec2 uUvScale;
+uniform float uUvRotRad;
+uniform float uRainFog;
+uniform float uRainWetness;
+uniform int uWireframe;
+uniform vec3 uWireframeColor;
+
+out vec4 FragColor;
+
+float Hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+}
+
+vec2 ComputeTriplanarUV(vec3 p, vec3 n) {
+    vec3 an = abs(n);
+    if (an.z >= an.x && an.z >= an.y) return p.xy;
+    if (an.x >= an.y) return p.yz;
+    return p.xz;
+}
+
+void main() {
+    vec2 sc = vec2(abs(uUvScale.x) < 1e-4 ? 1.0 : uUvScale.x, abs(uUvScale.y) < 1e-4 ? 1.0 : uUvScale.y);
+    vec2 rawUv = ComputeTriplanarUV(vLocalPos, vLocalNormal) / sc;
+    float c = cos(uUvRotRad);
+    float s = sin(uUvRotRad);
+    vec2 uv = (vec2(c * rawUv.x - s * rawUv.y, s * rawUv.x + c * rawUv.y) - uUvOffset) * uFurDensity;
+    float strand = Hash21(floor(uv));
+    float taper = 1.0 - vShellLayer * 0.85;
+    if (vShellLayer > 0.01 && strand > taper) {
+        discard; // PS2 GS Alpha Test (ATST) fur strand cutout
+    }
+    if (uWireframe == 1) {
+        FragColor = vec4(uWireframeColor, 1.0);
+        return;
+    }
+
+    vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
+    float ndl = 0.45 + 0.55 * max(dot(normalize(vWorldNormal), keyDir), 0.0);
+    float rootAo = mix(0.38, 1.0, vShellLayer);
+    vec3 col = mix(uRootColor, uTipColor, vShellLayer) * ndl * rootAo;
+    col = floor(clamp(col, 0.0, 1.0) * 31.0 + 0.5) / 31.0;
+    FragColor = vec4(col, 1.0);
+}
+)";
+
+// Equirectangular Sky Dome Shader (HDRI / Simil-HDRI)
+inline constexpr const char* kOgreSkyVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform vec3 uCameraPos;
+out vec3 vDir;
+void main() {
+    vDir = aPos;
+    vec4 pos = uViewProj * vec4(uCameraPos + aPos * 120.0, 1.0);
+    gl_Position = pos.xyww;
+}
+)";
+
+inline constexpr const char* kOgreSkyFragmentShader = R"(
+#version 330 core
+in vec3 vDir;
+uniform sampler2D uEnvTex;
+uniform float uExposure;
+uniform float uRotRad;
+out vec4 FragColor;
+
+void main() {
+    vec3 d = normalize(vDir);
+    float ca = cos(uRotRad);
+    float sa = sin(uRotRad);
+    vec3 r = vec3(ca * d.x - sa * d.y, sa * d.x + ca * d.y, d.z);
+    float u = atan(r.y, r.x) / 6.2831853 + 0.5;
+    float v = asin(clamp(r.z, -1.0, 1.0)) / 3.14159265 + 0.5;
+    vec3 hdr = texture(uEnvTex, vec2(u, v)).rgb * uExposure;
+    vec3 col = hdr / (1.0 + hdr);
+    col = floor(clamp(col, 0.0, 1.0) * 31.0 + 0.5) / 31.0;
+    FragColor = vec4(col, 1.0);
+}
+)";
+
+// PS2 GS Quarter-Res Pseudo-HDR Bloom Extract & Warm Blur Pass (SotC / PoP T2T)
+inline constexpr const char* kOgreBloomFragmentShader = R"(
+#version 330 core
+in vec2 vUv;
+uniform sampler2D uGsTexture;
+uniform vec2 uGsResolution;
+uniform float uBloomThreshold;
+uniform float uBloomTintWarmth;
+out vec4 FragColor;
+
+void main() {
+    vec2 texel = 1.0 / max(uGsResolution, vec2(1.0));
+    vec3 sum = vec3(0.0);
+    float totalW = 0.0;
+    float thLo = max(uBloomThreshold - 0.18, 0.10);
+    float thHi = uBloomThreshold + 0.36;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            float w = 1.0 / (1.0 + float(x * x + y * y) * 0.42);
+            vec3 c = texture(uGsTexture, vUv + vec2(float(x), float(y)) * texel * 1.85).rgb;
+            float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            float mask = smoothstep(thLo, thHi, luma);
+            sum += c * mask * w;
+            totalW += w;
+        }
+    }
+    vec3 bloomCol = sum / max(totalW, 1.0);
+    vec3 warmTint = mix(vec3(1.0), vec3(1.22, 0.96, 0.68), clamp(uBloomTintWarmth, 0.0, 1.0));
+    FragColor = vec4(bloomCol * warmTint, 1.0);
+}
+)";
+
+// Analog RCA Composite Video + PS2 GS Defocus Blur + Bloom + CRT 448i Scanlines Post-Processing
+inline constexpr const char* kOgreCrtVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec2 aNdc;
+out vec2 vUv;
+void main() {
+    vUv = aNdc * 0.5 + 0.5;
+    gl_Position = vec4(aNdc, 0.0, 1.0);
+}
+)";
+
+inline constexpr const char* kOgreCrtFragmentShader = R"(
+#version 330 core
+in vec2 vUv;
+
+uniform sampler2D uGsTexture;
+uniform sampler2D uBloomTexture;
+uniform sampler2D uHistoryTexture;
+uniform vec2 uGsResolution;
+uniform vec2 uOutputResolution;
+uniform float uTime;
+uniform float uBloomIntensity;
+uniform float uBlurIntensity;
+uniform float uMotionBlur;
+uniform vec2 uMotionVec;
+uniform int uHasHistory;
+uniform float uInterlaceScanlines;
+uniform float uCrtCurvature;
+uniform float uRcaChroma;
+
+out vec4 FragColor;
+
+vec3 RgbToYiq(vec3 c) {
+    return vec3(
+         0.299 * c.r + 0.587 * c.g + 0.114 * c.b,
+         0.596 * c.r - 0.274 * c.g - 0.322 * c.b,
+         0.211 * c.r - 0.523 * c.g + 0.312 * c.b
+    );
+}
+
+vec3 YiqToRgb(vec3 yiq) {
+    return vec3(
+        yiq.x + 0.956 * yiq.y + 0.621 * yiq.z,
+        yiq.x - 0.272 * yiq.y - 0.647 * yiq.z,
+        yiq.x - 1.106 * yiq.y + 1.703 * yiq.z
+    );
+}
+
+float Hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+vec3 SampleGsWithDefocus(vec2 uv, vec2 texel) {
+    vec3 center = texture(uGsTexture, uv).rgb;
+    if (uBlurIntensity <= 0.005) return center;
+    float r = uBlurIntensity * 2.25;
+    vec3 blur = center * 0.28;
+    blur += texture(uGsTexture, uv + vec2( r * texel.x,  0.0)).rgb * 0.18;
+    blur += texture(uGsTexture, uv + vec2(-r * texel.x,  0.0)).rgb * 0.18;
+    blur += texture(uGsTexture, uv + vec2( 0.0,  r * texel.y)).rgb * 0.18;
+    blur += texture(uGsTexture, uv + vec2( 0.0, -r * texel.y)).rgb * 0.18;
+    return mix(center, blur, clamp(uBlurIntensity, 0.0, 1.0));
+}
+
+void main() {
+    vec2 centered = vUv * 2.0 - 1.0;
+    float curveScale = clamp(uCrtCurvature, 0.0, 0.45) * 4.0;
+    vec2 offset = (centered.yx / 6.8) * curveScale;
+    vec2 curvedUv = (centered + centered * offset * offset) * 0.5 + 0.5;
+
+    if (curvedUv.x < 0.0 || curvedUv.x > 1.0 || curvedUv.y < 0.0 || curvedUv.y > 1.0) {
+        FragColor = vec4(0.02, 0.02, 0.025, 1.0);
+        return;
+    }
+
+    vec2 texel = 1.0 / max(uGsResolution, vec2(1.0));
+    float lineJitter = (Hash12(vec2(floor(curvedUv.y * uGsResolution.y), floor(uTime * 30.0))) - 0.5) * 0.18 * uInterlaceScanlines * texel.x;
+    vec2 uv = vec2(curvedUv.x + lineJitter, curvedUv.y);
+
+    vec3 gsSample = SampleGsWithDefocus(uv, texel);
+    if (uMotionBlur > 0.01 && uHasHistory == 1) {
+        vec2 radialVel = (curvedUv - vec2(0.5)) * (length(uMotionVec) * 0.14 + 0.008) * uMotionBlur;
+        vec2 vel = clamp(uMotionVec * 0.45 + radialVel, vec2(-0.08), vec2(0.08));
+        vec3 hist0 = texture(uHistoryTexture, clamp(uv - vel * 0.35, 0.002, 0.998)).rgb;
+        vec3 hist1 = texture(uHistoryTexture, clamp(uv - vel * 0.72, 0.002, 0.998)).rgb;
+        vec3 hist2 = texture(uHistoryTexture, clamp(uv - vel * 1.10, 0.002, 0.998)).rgb;
+        vec3 accumHist = hist0 * 0.45 + hist1 * 0.35 + hist2 * 0.20;
+        gsSample = mix(gsSample, accumHist, clamp(uMotionBlur * 0.72, 0.0, 0.75));
+    }
+
+    float lumaCenter = RgbToYiq(gsSample).x;
+    float lumaLeft   = RgbToYiq(SampleGsWithDefocus(uv - vec2(texel.x * 0.6, 0.0), texel)).x;
+    float lumaRight  = RgbToYiq(SampleGsWithDefocus(uv + vec2(texel.x * 0.6, 0.0), texel)).x;
+    float Y = mix(lumaCenter, lumaCenter * 0.72 + (lumaLeft + lumaRight) * 0.14, clamp(uRcaChroma * 4.0, 0.0, 1.0));
+
+    vec2 iq = vec2(0.0);
+    if (uRcaChroma > 0.005) {
+        const float kWeights[5] = float[5](0.12, 0.22, 0.32, 0.22, 0.12);
+        for (int i = -2; i <= 2; ++i) {
+            vec2 sampleUv = uv + vec2((float(i) * (1.2 + uRcaChroma * 2.0) + 0.35) * texel.x, 0.0);
+            iq += RgbToYiq(SampleGsWithDefocus(sampleUv, texel)).yz * kWeights[i + 2];
+        }
+    } else {
+        iq = RgbToYiq(gsSample).yz;
+    }
+
+    vec3 color = clamp(YiqToRgb(vec3(Y, iq * (1.0 + uRcaChroma * 0.45))), 0.0, 1.0);
+
+    // PS2 GS additive Bloom composite
+    if (uBloomIntensity > 0.005) {
+        vec3 bloom = texture(uBloomTexture, uv).rgb * (uBloomIntensity * 1.15);
+        color = clamp(color + bloom, 0.0, 1.0);
+    }
+
+    if (uInterlaceScanlines > 0.01) {
+        float interlacePhase = mod(floor(uTime * 59.94), 2.0) * 0.28;
+        float scanPhase = (curvedUv.y * uGsResolution.y + interlacePhase) * 6.2831853;
+        float scanline = 1.0 - (0.16 * uInterlaceScanlines) * (1.0 - cos(scanPhase));
+        color *= scanline;
+    }
+
+    float triad = mod(floor(gl_FragCoord.x), 3.0);
+    vec3 mask = mix(vec3(0.95), vec3(1.06), vec3(float(triad == 0.0), float(triad == 1.0), float(triad == 2.0)));
+    color *= mix(vec3(1.0), mask, 0.35 * clamp(uInterlaceScanlines * 1.2 + uCrtCurvature * 2.0, 0.0, 1.0));
+
+    float grain = (Hash12(gl_FragCoord.xy + fract(uTime * 17.3) * 100.0) - 0.5) * 0.018;
+    float vigAmt = clamp(uCrtCurvature * 2.0 + 0.18, 0.15, 0.55);
+    float vig = 1.0 - dot(centered * vigAmt, centered * vigAmt);
+    color = clamp((color + grain) * clamp(vig, 0.62, 1.0), 0.0, 1.0);
+
+    FragColor = vec4(color, 1.0);
+}
+)";
+
+inline constexpr const char* kOutlineVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform vec2 uViewportSize;
+uniform float uOutlinePixels;
+void main() {
+    vec4 clipPos = uViewProj * uModel * vec4(aPos, 1.0);
+    if (uOutlinePixels > 0.0) {
+        mat3 nMat = transpose(inverse(mat3(uModel)));
+        vec3 worldN = normalize(nMat * aNormal);
+        vec4 clipN = uViewProj * vec4(worldN, 0.0);
+        vec2 dir2 = clipN.xy;
+        float len2 = length(dir2);
+        if (len2 > 1e-5) {
+            dir2 /= len2;
+            vec2 ndcStep = (uOutlinePixels * 2.0) / max(uViewportSize, vec2(1.0));
+            clipPos.xy += dir2 * ndcStep * clipPos.w;
+        }
+    }
+    gl_Position = clipPos;
+}
+)";
+
+inline constexpr const char* kInstancedOutlineVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 2) in mat4 aInstanceMatrix;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+uniform vec2 uViewportSize;
+uniform float uOutlinePixels;
+void main() {
+    mat4 instModel = uModel * aInstanceMatrix;
+    vec4 clipPos = uViewProj * instModel * vec4(aPos * uLocalScale, 1.0);
+    if (uOutlinePixels > 0.0) {
+        mat3 nMat = transpose(inverse(mat3(instModel)));
+        vec3 worldN = normalize(nMat * aNormal);
+        vec4 clipN = uViewProj * vec4(worldN, 0.0);
+        vec2 dir2 = clipN.xy;
+        float len2 = length(dir2);
+        if (len2 > 1e-5) {
+            dir2 /= len2;
+            vec2 ndcStep = (uOutlinePixels * 2.0) / max(uViewportSize, vec2(1.0));
+            clipPos.xy += dir2 * ndcStep * clipPos.w;
+        }
+    }
+    gl_Position = clipPos;
+}
+)";
+
+inline constexpr const char* kOutlineFragmentShader = R"(
+#version 330 core
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() {
+    FragColor = uColor;
+}
+)";
+
+inline constexpr const char* kGridVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec2 aNdc;
+uniform mat4 uInvViewProj;
+out vec3 vNearPoint;
+out vec3 vFarPoint;
+vec3 UnprojectPoint(float x, float y, float z) {
+    vec4 p = uInvViewProj * vec4(x, y, z, 1.0);
+    return p.xyz / p.w;
+}
+void main() {
+    vNearPoint = UnprojectPoint(aNdc.x, aNdc.y, -1.0);
+    vFarPoint  = UnprojectPoint(aNdc.x, aNdc.y,  1.0);
+    gl_Position = vec4(aNdc, 0.0, 1.0);
+}
+)";
+
+inline constexpr const char* kGridFragmentShader = R"(
+#version 330 core
+in vec3 vNearPoint;
+in vec3 vFarPoint;
+uniform mat4 uViewProj;
+uniform vec3 uCameraPos;
+out vec4 FragColor;
+
+float GridLine(vec2 coord, float scale, float lineWidth) {
+    vec2 scaled = coord * scale;
+    vec2 deriv = fwidth(scaled);
+    vec2 grid = abs(fract(scaled - 0.5) - 0.5) / max(deriv * lineWidth, vec2(1e-5));
+    float line = min(grid.x, grid.y);
+    return 1.0 - min(line, 1.0);
+}
+
+void main() {
+    float denom = vFarPoint.z - vNearPoint.z;
+    if (abs(denom) < 1e-6) discard;
+    float t = -vNearPoint.z / denom;
+    if (t <= 0.0) discard;
+
+    vec3 worldPos = vNearPoint + t * (vFarPoint - vNearPoint);
+    vec4 clipPos = uViewProj * vec4(worldPos, 1.0);
+    float ndcDepth = clipPos.z / clipPos.w;
+    if (ndcDepth > 1.0 || ndcDepth < -1.0) discard;
+    gl_FragDepth = ndcDepth * 0.5 + 0.5;
+
+    float minor = GridLine(worldPos.xy, 1.0, 1.0);
+    float major = GridLine(worldPos.xy, 0.2, 1.35);
+
+    vec3 color = mix(vec3(0.25, 0.27, 0.32), vec3(0.38, 0.41, 0.48), major);
+    float alpha = max(minor * 0.26, major * 0.52);
+
+    vec2 axisDeriv = fwidth(worldPos.xy);
+    float xAxisMask = 1.0 - min(abs(worldPos.y) / max(axisDeriv.y * 1.6, 1e-5), 1.0);
+    float yAxisMask = 1.0 - min(abs(worldPos.x) / max(axisDeriv.x * 1.6, 1e-5), 1.0);
+
+    if (xAxisMask > 0.0) {
+        color = mix(color, vec3(0.86, 0.30, 0.32), xAxisMask);
+        alpha = max(alpha, xAxisMask * 0.85);
+    }
+    if (yAxisMask > 0.0) {
+        color = mix(color, vec3(0.32, 0.78, 0.36), yAxisMask);
+        alpha = max(alpha, yAxisMask * 0.85);
+    }
+
+    float dist = length(worldPos.xy - uCameraPos.xy);
+    float distFade = 1.0 - smoothstep(28.0, 110.0, dist);
+    vec3 rayDir = normalize(vFarPoint - vNearPoint);
+    float angleFade = smoothstep(0.02, 0.14, abs(rayDir.z));
+
+    alpha *= distFade * angleFade;
+    if (alpha <= 0.005) discard;
+
+    FragColor = vec4(color, alpha);
+}
+)";
+
+inline constexpr const char* kLineVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+void main() {
+    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
+}
+)";
+
+inline constexpr const char* kLineFragmentShader = R"(
+#version 330 core
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() {
+    FragColor = uColor;
+}
+)";
+
+inline constexpr const char* kRainDepthVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+void main() {
+    float s = (abs(uLocalScale) < 1e-4) ? 1.0 : uLocalScale;
+    gl_Position = uViewProj * uModel * vec4(aPos * s, 1.0);
+}
+)";
+
+inline constexpr const char* kRainInstancedDepthVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 2) in mat4 aInstanceMatrix;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform float uLocalScale;
+void main() {
+    float s = (abs(uLocalScale) < 1e-4) ? 1.0 : uLocalScale;
+    gl_Position = uViewProj * (uModel * aInstanceMatrix) * vec4(aPos * s, 1.0);
+}
+)";
+
+inline constexpr const char* kRainDepthFragmentShader = R"(
+#version 330 core
+void main() {}
+)";
+
+inline constexpr const char* kRainVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+uniform mat4 uViewProj;
+uniform mat4 uRainViewProj;
+uniform mat4 uInvRainViewProj;
+uniform sampler2D uRainDepthTex;
+uniform int uHasRainOcclusion;
+uniform int uPlaceOnRoof;
+out vec3 vWorldPos;
+void main() {
+    vec3 wp = aPos;
+    if (uPlaceOnRoof == 1 && uHasRainOcclusion == 1) {
+        vec4 rc = uRainViewProj * vec4(wp.xy, 0.0, 1.0);
+        vec2 ruv = (rc.xy / max(rc.w, 1e-5)) * 0.5 + 0.5;
+        if (ruv.x >= 0.0 && ruv.x <= 1.0 && ruv.y >= 0.0 && ruv.y <= 1.0) {
+            float d = texture(uRainDepthTex, ruv).r;
+            if (d < 0.999) {
+                vec4 rw = uInvRainViewProj * vec4(ruv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+                rw /= max(rw.w, 1e-5);
+                wp = vec3(rw.x, rw.y, rw.z + 0.03);
+            }
+        }
+    }
+    vWorldPos = wp;
+    gl_Position = uViewProj * vec4(wp, 1.0);
+}
+)";
+
+inline constexpr const char* kRainFragmentShader = R"(
+#version 330 core
+in vec3 vWorldPos;
+uniform sampler2D uRainDepthTex;
+uniform mat4 uRainViewProj;
+uniform int uHasRainOcclusion;
+uniform int uPlaceOnRoof;
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() {
+    if (uPlaceOnRoof == 0 && uHasRainOcclusion == 1) {
+        vec4 clip = uRainViewProj * vec4(vWorldPos, 1.0);
+        vec3 uvd = (clip.xyz / max(clip.w, 1e-5)) * 0.5 + 0.5;
+        if (uvd.x >= 0.0 && uvd.x <= 1.0 && uvd.y >= 0.0 && uvd.y <= 1.0 &&
+            uvd.z >= 0.0 && uvd.z <= 1.0) {
+            float occDepth = texture(uRainDepthTex, uvd.xy).r;
+            if (uvd.z > occDepth + 0.0025) {
+                discard;
+            }
+        }
+    }
+    FragColor = uColor;
+}
+)";
+
+inline constexpr const char* kCursorVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec2 aOffsetPx;
+layout (location = 1) in vec4 aColor;
+uniform mat4 uViewProj;
+uniform vec3 uWorldPos;
+uniform vec2 uViewportSize;
+out vec4 vColor;
+void main() {
+    vec4 clipCenter = uViewProj * vec4(uWorldPos, 1.0);
+    if (clipCenter.w <= 0.001) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vColor = vec4(0.0);
+        return;
+    }
+    vec2 ndcOffset = (aOffsetPx * 2.0) / max(uViewportSize, vec2(1.0));
+    gl_Position = vec4(clipCenter.xy + ndcOffset * clipCenter.w, clipCenter.z, clipCenter.w);
+    vColor = aColor;
+}
+)";
+
+inline constexpr const char* kCursorFragmentShader = R"(
+#version 330 core
+in vec4 vColor;
+uniform float uAlphaScale;
+out vec4 FragColor;
+void main() {
+    FragColor = vec4(vColor.rgb, vColor.a * uAlphaScale);
+}
+)";
+
+// PS2 Multi-Blade Curved Grass Clump Instanced Shader
+inline constexpr const char* kGrassVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aBladeLocal; // Clump-local offset & normalized height [0..1]
+layout (location = 1) in vec3 aInstancePos; // world base XYZ
+layout (location = 2) in vec4 aInstanceParams; // x=height, y=width, z=yaw, w=tint
+
+uniform mat4 uViewProj;
+uniform vec3 uCameraPos;
+uniform vec2 uGsResolution;
+uniform int uOgreMode;
+uniform float uTime;
+uniform float uWindStrength;
+uniform float uWindSpeed;
+
+out float vHeightFrac;
+out float vTint;
+out float vFog;
+
+void main() {
+    float h = aInstanceParams.x;
+    float w = aInstanceParams.y;
+    float yaw = aInstanceParams.z;
+    float c = cos(yaw);
+    float s = sin(yaw);
+
+    // Slight per-tuft scale variety from tint so clumps overlap naturally without uniform rows
+    float clumpScale = 0.85 + 0.35 * aInstanceParams.w;
+    vec3 scaled = vec3(aBladeLocal.x * w * 1.65 * clumpScale, aBladeLocal.y * w * 1.65 * clumpScale, aBladeLocal.z * h * clumpScale);
+    vec3 rotP = vec3(c * scaled.x - s * scaled.y, s * scaled.x + c * scaled.y, scaled.z);
+
+    // Classic PS2 vertex-animated grass sway (strongest at blade tip)
+    float tipW = aBladeLocal.z * aBladeLocal.z;
+    float phase = uTime * uWindSpeed + aInstancePos.x * 0.55 + aInstancePos.y * 0.42;
+    vec2 sway = vec2(sin(phase), cos(phase * 0.73)) * (uWindStrength * 0.36 * tipW);
+    vec3 worldPos = aInstancePos + rotP + vec3(sway.x, sway.y, 0.0);
+
+    vHeightFrac = clamp(aBladeLocal.z, 0.0, 1.0);
+    vTint = aInstanceParams.w;
+    float dist = length(uCameraPos - worldPos);
+    vFog = clamp((dist - 22.0) / 72.0, 0.0, 1.0);
+
+    vec4 clip = uViewProj * vec4(worldPos, 1.0);
+    if (uOgreMode == 1) {
+        vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
+        vec2 ndc = clip.xy / clip.w;
+        ndc = floor(ndc * snapGrid + 0.5) / snapGrid;
+        clip.xy = ndc * clip.w;
+    }
+    gl_Position = clip;
+}
+)";
+
+inline constexpr const char* kGrassFragmentShader = R"(
+#version 330 core
+in float vHeightFrac;
+in float vTint;
+in float vFog;
+
+uniform vec3 uBaseColor;
+uniform vec3 uTipColor;
+uniform int uOgreMode;
+uniform float uRainFog;
+
+out vec4 FragColor;
+
+float Bayer4x4(ivec2 p) {
+    const int kBayer[16] = int[16](
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    );
+    int idx = (p.y & 3) * 4 + (p.x & 3);
+    return (float(kBayer[idx]) / 16.0) - 0.5;
+}
+
+void main() {
+    float rootAo = mix(0.46, 1.04, sqrt(clamp(vHeightFrac, 0.0, 1.0)));
+    vec3 col = mix(uBaseColor * (0.76 + 0.36 * vTint), uTipColor * (0.86 + 0.30 * vTint), pow(vHeightFrac, 0.85)) * rootAo;
+    col *= (1.0 - uRainFog * 0.22);
+    if (uOgreMode == 1) {
+        vec3 fogCol = mix(vec3(0.065, 0.070, 0.095), vec3(0.16, 0.19, 0.24), clamp(uRainFog, 0.0, 1.0));
+        col = mix(col, fogCol, vFog);
+        float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (1.0 / 31.0);
+        col = clamp(col + dither, 0.0, 1.0);
+        col = floor(col * 31.0 + 0.5) / 31.0;
+    }
+    FragColor = vec4(col, 1.0);
+}
+)";
+
+inline constexpr const char* kOgreGodRayVertexShader = R"(
+#version 330 core
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+
+out vec3 vLocalPos;
+out vec3 vLocalNormal;
+out vec3 vWorldPos;
+
+void main() {
+    vLocalPos = aPos;
+    vLocalNormal = aNormal;
+    vec4 wp = uModel * vec4(aPos, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = uViewProj * wp;
+}
+)";
+
+inline constexpr const char* kOgreGodRayFragmentShader = R"(
+#version 330 core
+in vec3 vLocalPos;
+in vec3 vLocalNormal;
+in vec3 vWorldPos;
+
+uniform vec3 uCameraLocalPos;
+uniform vec3 uHalfExtents;
+uniform vec3 uLightDirLocal;
+uniform vec3 uGodRayColor;
+uniform float uIntensity;
+uniform float uBeamDensity;
+uniform float uEdgeSoftness;
+uniform float uDustSpeed;
+uniform float uTime;
+uniform int uOgreMode;
+
+out vec4 FragColor;
+
+float Bayer4x4(ivec2 p) {
+    const int kBayer[16] = int[16](
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    );
+    int idx = (p.y & 3) * 4 + (p.x & 3);
+    return (float(kBayer[idx]) / 16.0) - 0.5;
+}
+
+float Hash12(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+void main() {
+    vec3 rayDir = normalize(uLightDirLocal);
+    vec3 viewDir = normalize(uCameraLocalPos - vLocalPos);
+    float facing = abs(dot(normalize(vLocalNormal), viewDir));
+    // Smooth grazing fade eliminates planar card popping (classic PS2 light-shaft trick)
+    float planeFade = smoothstep(0.05, 0.55, facing);
+
+    // Soft 3D volume feathering so box faces dissolve seamlessly
+    vec3 margin = max(vec3(uEdgeSoftness), vec3(0.06));
+    vec3 edge3 = smoothstep(vec3(0.0), margin, 1.0 - abs(vLocalPos));
+    float boxFade = edge3.x * edge3.y * edge3.z;
+
+    // Project onto plane perpendicular to light shaft vector in world meters
+    vec3 worldPt = vLocalPos * max(uHalfExtents, vec3(0.25));
+    vec3 rayScaled = normalize(rayDir * max(uHalfExtents, vec3(0.25)));
+    float alongBeam = dot(vLocalPos, rayDir); // +1 toward light source, -1 away
+    float beamHeightFade = smoothstep(-1.05, 0.72, alongBeam) * mix(0.45, 1.0, (alongBeam * 0.5 + 0.5));
+
+    // Build orthonormal basis perpendicular to rayScaled
+    vec3 upHint = (abs(rayScaled.z) < 0.90) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangentA = normalize(cross(upHint, rayScaled));
+    vec3 tangentB = normalize(cross(rayScaled, tangentA));
+    float u = dot(worldPt, tangentA);
+    float v = dot(worldPt, tangentB);
+
+    // Multi-frequency PS2 cathedral/window light-shaft flutes
+    float drift = uTime * (0.22 + 0.35 * uDustSpeed);
+    float flute1 = 0.5 + 0.5 * sin(u * 2.4 + v * 1.15 + drift * 0.55);
+    float flute2 = 0.5 + 0.5 * sin(u * 5.2 - v * 3.7 - drift * 0.40 + 1.3);
+    float flute3 = 0.5 + 0.5 * cos(length(vec2(u * 1.3, v * 1.3)) * 3.1 + u * 1.8);
+    float shafts = mix(0.32, 1.0, pow(flute1 * 0.55 + flute2 * 0.30 + flute3 * 0.15, 0.9 + uBeamDensity * 1.7));
+
+    // Subtle drifting PS2 dust motes suspended in the shaft
+    float dustCoord = alongBeam * 5.0 + uTime * max(uDustSpeed, 0.05) * 0.85;
+    float dCell = Hash12(floor(vec2(u * 4.5 + dustCoord * 0.3, v * 4.5 - dustCoord * 0.45)));
+    float dustMote = smoothstep(0.92, 0.995, dCell) * (0.5 + 0.5 * sin(uTime * 3.5 + dCell * 28.0));
+
+    float density = boxFade * planeFade * beamHeightFade * (shafts + dustMote * 0.45 * uDustSpeed);
+    vec3 shaftRgb = uGodRayColor * (0.78 + 0.35 * flute1 + 0.35 * dustMote) * uIntensity;
+    float alpha = clamp(density * uIntensity * 0.165, 0.0, 0.55);
+
+    if (uOgreMode == 1) {
+        float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (1.0 / 31.0);
+        shaftRgb = clamp(shaftRgb + vec3(dither * 0.65), 0.0, 2.5);
+    }
+    FragColor = vec4(shaftRgb * alpha, alpha);
+}
+)";
+
+} // namespace oge::render_detail

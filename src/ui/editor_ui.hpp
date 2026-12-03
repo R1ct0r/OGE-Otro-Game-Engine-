@@ -190,6 +190,29 @@ private:
         float topY,
         UIActions& actions
     );
+
+    // References to DrawPegoAndAudioPanel's parameters, handed to each inspector tab.
+    struct InspectorTabContext {
+        Scene& scene;
+        SceneObject*& selectedObject;
+        const OgreMaterialLibrary& materials;
+        const TextureManager& textures;
+        RenderMode& renderMode;
+        float& ogreBloomIntensity;
+        float& ogreBlurIntensity;
+        float& topY;
+        UIActions& actions;
+    };
+    // One function per inspector tab (src/ui/inspector/tab_*.cpp).
+    void DrawInspectorTabPego(InspectorTabContext& ctx);
+    void DrawInspectorTabAudio(InspectorTabContext& ctx);
+    void DrawInspectorTabCharacter(InspectorTabContext& ctx);
+    void DrawInspectorTabEnvironment(InspectorTabContext& ctx);
+    void DrawInspectorTabFego(InspectorTabContext& ctx);
+    void DrawInspectorTabBoge(InspectorTabContext& ctx);
+    void DrawInspectorTabOgre(InspectorTabContext& ctx);
+    void DrawInspectorTabNpcs(InspectorTabContext& ctx);
+
     void DrawMaterialNodeEditor(
         const Scene& scene,
         const SceneObject* selectedObject,

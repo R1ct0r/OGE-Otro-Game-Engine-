@@ -195,6 +195,11 @@ add_library(OGE_Core STATIC
     src/render/shader.cpp
     src/render/renderer.hpp
     src/render/renderer.cpp
+    src/render/renderer_internal.hpp
+    src/render/renderer_shaders.hpp
+    src/render/renderer_objects.cpp
+    src/render/renderer_environment.cpp
+    src/render/renderer_frame.cpp
     src/runtime/game_pack.hpp
     src/runtime/game_pack.cpp
     src/runtime/game_runner.hpp
@@ -253,11 +258,23 @@ add_library(OGE_EditorLib STATIC
     src/export/game_exporter.cpp
     src/ui/editor_ui.hpp
     src/ui/editor_ui.cpp
+    src/ui/editor_ui_internal.hpp
+    src/ui/editor_ui_node_editor.cpp
+    src/ui/inspector/tab_pego.cpp
+    src/ui/inspector/tab_audio.cpp
+    src/ui/inspector/tab_character.cpp
+    src/ui/inspector/tab_environment.cpp
+    src/ui/inspector/tab_fego.cpp
+    src/ui/inspector/tab_boge.cpp
+    src/ui/inspector/tab_ogre.cpp
+    src/ui/inspector/tab_npcs.cpp
     src/editor/app_state.hpp
     src/editor/editor_actions.hpp
     src/editor/editor_transform.cpp
     src/editor/editor_input.cpp
     src/editor/editor_bake.cpp
+    src/editor/editor_ui_actions.hpp
+    src/editor/editor_ui_actions.cpp
 )
 
 target_link_libraries(OGE_EditorLib PUBLIC
