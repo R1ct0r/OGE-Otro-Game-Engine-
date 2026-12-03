@@ -94,6 +94,7 @@ private:
     struct MeshBuffer {
         GLuint vao = 0;
         GLuint vbo = 0;
+        GLuint uvVbo = 0;          // Optional per-vertex UVs (attribute 7)
         GLsizei vertexCount = 0;
     };
 
@@ -112,6 +113,7 @@ private:
         GLuint vao = 0;
         GLuint vbo = 0;
         GLuint ebo = 0;
+        GLuint uvVbo = 0;
         uint64_t builtRevision = 0;
         uint32_t builtMeshAssetId = 0;
         ShapeType builtShape = ShapeType::Box;
@@ -130,6 +132,12 @@ private:
     void EnsureOgreFramebuffer(int targetWidth, int targetHeight);
     void DestroyOgreFramebuffer();
     void RenderRainOcclusionMap(const glm::vec3& camPos, const Scene& scene);
+    /// Renders the OGRE real-time shadow depth map for the first Sun/Spot light with Cast Shadows.
+    void RenderOgreShadowMap(const Camera& camera, const Scene& scene, const OgreMaterialLibrary& materials);
+    void EnsureShadowMap(int resolution);
+    void DestroyShadowMap();
+    /// Uploads shadow-map uniforms/texture (unit 5) to an OGRE shader (disables shadows when not ready).
+    void BindShadowUniforms(const Shader& shader, const Scene& scene) const;
 
     void CreateUnitMeshes();
     void CreateGridGeometry();
@@ -305,6 +313,15 @@ private:
     glm::mat4 rainViewProj_{1.0f};
     glm::mat4 invRainViewProj_{1.0f};
     bool rainOcclusionReady_ = false;
+
+    GLuint shadowFbo_ = 0;
+    GLuint shadowTex_ = 0;
+    int shadowRes_ = 0;
+    glm::mat4 shadowViewProj_{1.0f};
+    glm::vec4 shadowLightVec_{0.0f, 0.0f, 1.0f, 0.0f};
+    float shadowBias_ = 0.0005f;
+    int shadowLightIndex_ = -1;
+    bool shadowReady_ = false;
 
     int lastCulledCount_ = 0;
     int lastDrawnCount_ = 0;

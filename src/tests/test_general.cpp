@@ -109,6 +109,18 @@ int RunBlendImportVerification(const std::string& blendPath) {
     }
     if (!allFromBlend) return 1;
 
+    // UV import (OGEB "UVS1" block): every mesh with an active UV map must keep one UV per vertex
+    size_t uvMeshes = 0;
+    for (const auto& a : scene.meshAssets) {
+        if (!a.uvs.empty() && a.uvs.size() == a.vertices.size()) ++uvMeshes;
+    }
+    std::cout << "[OGE] .blend: " << scene.objects.size() << " objetos, " << scene.meshAssets.size()
+              << " mallas, " << uvMeshes << " con UV\n";
+    if (uvMeshes == 0) {
+        std::cerr << "[OGE] Blend import: ninguna malla trajo coordenadas UV\n";
+        return 1;
+    }
+
     // Verify non-destructive .blend live merge preserves OGE PEGO physics & Material IDs while updating/adding/removing
     {
         oge::PhysicsWorld::InitializeEngineGlobals();

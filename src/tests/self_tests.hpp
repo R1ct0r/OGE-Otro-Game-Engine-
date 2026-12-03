@@ -18,5 +18,7 @@ int RunCharacterDemoGenerator(const std::string& outputPath);
 int RunBogeDestructionDemoGenerator(const std::string& outputPath);
 int RunCharacterAlsSelfTest();
 int RunBogeCalibrationBenchmark();
+int RunOgreDemosSelfTest();
+int RunOgreDemoFilesGenerator(const std::string& outputFolder);
 
 } // namespace oge_editor

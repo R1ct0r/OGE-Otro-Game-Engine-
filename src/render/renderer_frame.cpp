@@ -17,6 +17,29 @@ namespace oge {
 
 using namespace render_detail;
 
+namespace {
+
+/// True when the object is drawn with real per-vertex UVs (skinned characters, or meshes imported with UVs).
+bool ObjectUsesMeshUv(const Scene& scene, const SceneObject& obj) {
+    if (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) return true;
+    if (obj.shape != ShapeType::Mesh || !obj.softBodyDeformedVertices.empty() ||
+        (obj.boge.enabled && obj.boge.runtimeFractured)) {
+        return false;
+    }
+    uint32_t assetId = obj.meshAssetId;
+    if (!obj.instanceFrames.empty()) {
+        const InstanceFrame* iframe = obj.FindInstanceFrame(obj.evaluatedFrame);
+        if (iframe == nullptr) return false;
+        assetId = iframe->prototypeAssetId;
+    } else if (const MeshFrame* mf = obj.FindMeshFrame(obj.evaluatedFrame)) {
+        assetId = mf->meshAssetId;
+    }
+    const MeshAsset* asset = scene.FindMeshAsset(assetId);
+    return asset != nullptr && !asset->uvs.empty() && asset->uvs.size() == asset->vertices.size();
+}
+
+} // namespace
+
 void Renderer::RenderWorldContents(
     const Camera& camera,
     int targetWidth,
@@ -34,7 +57,15 @@ void Renderer::RenderWorldContents(
         selectedObjectId = 0;
     }
     if (ogreMode) {
-        glClearColor(0.065f, 0.070f, 0.095f, 1.0f);
+        // PS2 games cleared the frame to the fog colour so distant geometry melts into the horizon.
+        // Blend the old dark backdrop toward the (exposed + tone-mapped) fog colour by the fog density.
+        const OgreRenderSettings& fogOg = scene.ogreSettings;
+        auto aces = [](float x) { return std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f); };
+        const glm::vec3 fogLin = fogOg.fogColor * 0.85f * fogOg.exposure * fogOg.colorGradeTint;
+        const glm::vec3 fogOut(aces(fogLin.r), aces(fogLin.g), aces(fogLin.b));
+        const float fogMix = std::clamp(fogOg.fogDensity, 0.0f, 1.0f) * 0.85f;
+        const glm::vec3 bg = glm::mix(glm::vec3(0.065f, 0.070f, 0.095f), fogOut, fogMix);
+        glClearColor(bg.r, bg.g, bg.b, 1.0f);
     } else {
         glClearColor(0.114f, 0.122f, 0.141f, 1.0f);
     }
@@ -76,11 +107,12 @@ void Renderer::RenderWorldContents(
         sh.SetVec2("uGsResolution", gsRes);
         sh.SetFloat("uVertexSnapJitter", og.vertexSnapJitter);
         sh.SetFloat("uFogStartMeters", og.fogStartMeters);
+        sh.SetFloat("uFogRangeMeters", std::max(og.fogRangeMeters, 1.0f));
         sh.SetFloat("uTime", elapsedSeconds);
         sh.SetVec2("uUvOffset", obj.uvOffset);
         sh.SetVec2("uUvScale", obj.uvScale);
         sh.SetFloat("uUvRotRad", obj.uvRotationRad);
-        sh.SetInt("uUseMeshUv", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
+        sh.SetInt("uUseMeshUv", ObjectUsesMeshUv(scene, obj) ? 1 : 0);
         const bool rainEnvActive = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
         sh.SetFloat("uRainFog", rainEnvActive ? scene.rain.fogInfluence : 0.0f);
         sh.SetFloat("uRainWetness", rainEnvActive ? scene.rain.wetnessGloss : 0.0f);
@@ -95,6 +127,7 @@ void Renderer::RenderWorldContents(
         sh.SetInt("uGs16BitQuantize", og.gs16BitQuantize ? 1 : 0);
 
         UploadLightsToShader(sh, scene);
+        BindShadowUniforms(sh, scene);
 
         if (!surf.hasCustomSurface) {
             const glm::vec3 color = (obj.id == selectedObjectId) ? glm::min(obj.color + glm::vec3(0.07f), glm::vec3(1.0f)) : obj.color;
@@ -187,7 +220,7 @@ void Renderer::RenderWorldContents(
         sh.SetVec3("uCameraPos", camPos);
         sh.SetFloat("uAlpha", 1.0f);
         sh.SetInt("uUseVertColor", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
-        sh.SetInt("uUseMeshUv", (obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc) ? 1 : 0);
+        sh.SetInt("uUseMeshUv", ObjectUsesMeshUv(scene, obj) ? 1 : 0);
         UploadLightsToShader(sh, scene);
         const GLuint colorGl = (nSurf.hasCustomSurface && nSurf.colorTexId != 0) ? textures.GetGlTexture(nSurf.colorTexId) : 0;
         if (colorGl != 0) {
@@ -356,6 +389,22 @@ void Renderer::RenderWorldContents(
             ogreFurShader_.SetInt("uWireframe", wireframe ? 1 : 0);
             ogreFurShader_.SetVec3("uWireframeColor", wireColorFor(obj, isSelected));
             ogreFurShader_.SetVec2("uGsResolution", gsRes);
+            ogreFurShader_.SetVec3("uCameraPos", camPos);
+            ogreFurShader_.SetFloat("uFogStartMeters", og.fogStartMeters);
+            ogreFurShader_.SetFloat("uFogRangeMeters", std::max(og.fogRangeMeters, 1.0f));
+            ogreFurShader_.SetFloat("uShadowContrast", og.shadowContrast);
+            ogreFurShader_.SetFloat("uExposure", og.exposure);
+            ogreFurShader_.SetFloat("uFogDensity", og.fogDensity);
+            ogreFurShader_.SetVec3("uFogColor", og.fogColor);
+            ogreFurShader_.SetVec3("uColorGradeTint", og.colorGradeTint);
+            ogreFurShader_.SetFloat("uGsDitherStrength", og.gsDitherStrength);
+            ogreFurShader_.SetInt("uGs16BitQuantize", og.gs16BitQuantize ? 1 : 0);
+            {
+                const bool rainEnv = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
+                ogreFurShader_.SetFloat("uRainFog", rainEnv ? scene.rain.fogInfluence : 0.0f);
+                ogreFurShader_.SetFloat("uRainWetness", rainEnv ? scene.rain.wetnessGloss : 0.0f);
+            }
+            UploadLightsToShader(ogreFurShader_, scene);
             ogreFurShader_.SetVec3("uRootColor", surf.color);
             ogreFurShader_.SetVec3("uTipColor", surf.secondaryColor);
             ogreFurShader_.SetFloat("uFurLength", surf.paramA);
@@ -623,6 +672,7 @@ void Renderer::RenderScene(
     }
 
     RenderRainOcclusionMap(camera.Position(), scene);
+    shadowReady_ = false;
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, fullFramebufferWidth, fullFramebufferHeight);
@@ -663,6 +713,8 @@ void Renderer::RenderScene(
             motionVec = (curNdc - prevNdc) * 0.5f;
         }
     }
+
+    RenderOgreShadowMap(camera, scene, materials);
 
     glBindFramebuffer(GL_FRAMEBUFFER, ogreFbo_);
     glViewport(0, 0, gsW, gsH);

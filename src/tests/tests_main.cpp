@@ -36,6 +36,7 @@ void PrintHelp() {
         "OGE_Tests - autopruebas del motor OGE\n\n"
         "  --all                              Ejecuta toda la bateria y muestra un resumen\n"
         "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
+        "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
         "  --verify-pego-audio                Fisicas PEGO + audio\n"
         "  --verify-character                 Personaje ALS, NPC, BOGE, FEGO, entorno (usa Blender)\n"
         "  --verify-boge-calibration          Banco de 13 escenarios BOGE normal vs precalculado\n"
@@ -45,7 +46,8 @@ void PrintHelp() {
         "  --verify-export <salida.exe>       Exporta un juego standalone\n"
         "  --generate-demo <salida.oge>       Genera la demo de fisicas\n"
         "  --generate-character-demo <.oge>   Genera la demo de personaje\n"
-        "  --generate-boge-demo <.oge>        Genera la demo de destruccion\n";
+        "  --generate-boge-demo <.oge>        Genera la demo de destruccion\n"
+        "  --generate-ogre-demos <carpeta>    Genera los 4 proyectos de demo OGRE (.oge)\n";
 }
 
 #ifdef _WIN32
@@ -83,22 +85,27 @@ int RunChild(const std::vector<std::string>& args) {
 
 int RunAll() {
 #ifdef _WIN32
+    // Each entry runs one or more steps (child processes) in order; it fails at the first failing step.
     struct Entry {
         std::string label;
-        std::vector<std::string> args;
+        std::vector<std::vector<std::string>> steps;
     };
-    const std::string tempExport = oge::PathToUtf8(
-        std::filesystem::temp_directory_path() / "oge_tests_export_check.exe");
+    const auto tempDir = std::filesystem::temp_directory_path();
+    const std::string tempExport = oge::PathToUtf8(tempDir / "oge_tests_export_check.exe");
+    // Physics / destruction scenes are generated fresh from code (no dependency on demo files)
+    const std::string tempPhysics = oge::PathToUtf8(tempDir / "oge_tests_demo_fisicas.oge");
+    const std::string tempBoge = oge::PathToUtf8(tempDir / "oge_tests_demo_boge.oge");
     const std::vector<Entry> suite = {
-        {"OGRE (materiales, horneado, video)", {"--verify-ogre"}},
-        {"PEGO + Audio", {"--verify-pego-audio"}},
-        {"Demo fisicas (demo_fisicas.oge)", {"--verify-demo", oge::ProjectPathUtf8("demo_scenes/demo_fisicas.oge")}},
-        {"Demo destruccion (demo_destruccion_boge.oge)", {"--verify-demo", oge::ProjectPathUtf8("demo_scenes/demo_destruccion_boge.oge")}},
-        {"Importacion .blend (demo_blender.blend)", {"--verify-blend", oge::ProjectPathUtf8("demo_scenes/demo_blender.blend")}},
-        {"EXR (kloppenheim_02_puresky_1k.exr)", {"--verify-exr", oge::ProjectPathUtf8("demo_hdri/kloppenheim_02_puresky_1k.exr")}},
-        {"Exportar juego .exe", {"--verify-export", tempExport}},
-        {"Personaje / NPC / BOGE / FEGO / Entorno", {"--verify-character"}},
-        {"Calibracion BOGE (13 escenarios)", {"--verify-boge-calibration"}},
+        {"OGRE (materiales, horneado, video)", {{"--verify-ogre"}}},
+        {"Demos OGRE (guardado + render con sombras)", {{"--verify-ogre-demos"}}},
+        {"PEGO + Audio", {{"--verify-pego-audio"}}},
+        {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
+        {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
+        {"Importacion .blend con UV (demo_blender_uv.blend)", {{"--verify-blend", oge::ProjectPathUtf8("demo_scenes/demo_blender_uv.blend")}}},
+        {"EXR (kloppenheim_02_puresky_1k.exr)", {{"--verify-exr", oge::ProjectPathUtf8("demo_hdri/kloppenheim_02_puresky_1k.exr")}}},
+        {"Exportar juego .exe", {{"--verify-export", tempExport}}},
+        {"Personaje / NPC / BOGE / FEGO / Entorno", {{"--verify-character"}}},
+        {"Calibracion BOGE (13 escenarios)", {{"--verify-boge-calibration"}}},
     };
 
     struct Result {
@@ -110,12 +117,18 @@ int RunAll() {
     for (const auto& e : suite) {
         std::cout << "\n==================== " << e.label << " ====================\n" << std::flush;
         const auto t0 = std::chrono::steady_clock::now();
-        const int code = RunChild(e.args);
+        int code = 0;
+        for (const auto& step : e.steps) {
+            code = RunChild(step);
+            if (code != 0) break;
+        }
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         results.push_back({e.label, code, secs});
     }
     std::error_code ec;
-    std::filesystem::remove(std::filesystem::temp_directory_path() / "oge_tests_export_check.exe", ec);
+    std::filesystem::remove(tempDir / "oge_tests_export_check.exe", ec);
+    std::filesystem::remove(tempDir / "oge_tests_demo_fisicas.oge", ec);
+    std::filesystem::remove(tempDir / "oge_tests_demo_boge.oge", ec);
 
     int failed = 0;
     std::cout << "\n==================== RESUMEN ====================\n";
@@ -153,6 +166,8 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-boge-calibration") return RunBogeCalibrationBenchmark();
     if (cmd == "--verify-character") return RunCharacterAlsSelfTest();
     if (cmd == "--verify-ogre") return RunLightBakeAndMaterialSelfTest();
+    if (cmd == "--verify-ogre-demos") return RunOgreDemosSelfTest();
+    if (hasArg && cmd == "--generate-ogre-demos") return RunOgreDemoFilesGenerator(arg);
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);
     if (hasArg && cmd == "--verify-blend") return RunBlendImportVerification(arg);

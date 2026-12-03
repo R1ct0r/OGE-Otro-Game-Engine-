@@ -32,6 +32,12 @@ inline std::vector<SocketLayout> GetNodeInputs(OgreNodeType type, bool isEnviron
             {3, "Normal",       IM_COL32(135, 135, 240, 255)},
             {4, "Hornear Luz",  IM_COL32(255, 178, 84, 255)},
         };
+    case OgreNodeType::Metal:
+        return {
+            {0, "Color",        IM_COL32(235, 200, 75, 255)},
+            {2, "Rugosidad",    IM_COL32(160, 165, 175, 255)},
+            {3, "Normal",       IM_COL32(135, 135, 240, 255)},
+        };
     case OgreNodeType::Emissive:
         return {{0, "Color / Video", IM_COL32(235, 200, 75, 255)}};
     default:

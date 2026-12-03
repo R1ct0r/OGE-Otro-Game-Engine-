@@ -2,6 +2,7 @@
 // Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
 
 #include "render/renderer.hpp"
+#include <string>
 
 #include "animation/scene_evaluator.hpp"
 #include "environment/env_systems.hpp"
@@ -25,9 +26,19 @@ Renderer::~Renderer() {
 bool Renderer::Initialize() {
     if (!litShader_.CompileFromSource(kLitVertexShader, kLitFragmentShader)) return false;
     if (!instancedLitShader_.CompileFromSource(kInstancedLitVertexShader, kLitFragmentShader)) return false;
-    if (!ogreLitShader_.CompileFromSource(kOgreLitVertexShader, kOgreLitFragmentShader)) return false;
-    if (!ogreInstancedLitShader_.CompileFromSource(kOgreInstancedLitVertexShader, kOgreLitFragmentShader)) return false;
-    if (!ogreFurShader_.CompileFromSource(kOgreFurVertexShader, kOgreFurFragmentShader)) return false;
+    // OGRE vertex shaders share one VU1 lighting model, injected at "#pragma oge_lighting"
+    auto withOgreLighting = [](const char* src) {
+        std::string out(src);
+        const std::string marker = "#pragma oge_lighting";
+        const size_t at = out.find(marker);
+        if (at != std::string::npos) {
+            out.replace(at, marker.size(), kOgreLightingGlsl);
+        }
+        return out;
+    };
+    if (!ogreLitShader_.CompileFromSource(withOgreLighting(kOgreLitVertexShader), kOgreLitFragmentShader)) return false;
+    if (!ogreInstancedLitShader_.CompileFromSource(withOgreLighting(kOgreInstancedLitVertexShader), kOgreLitFragmentShader)) return false;
+    if (!ogreFurShader_.CompileFromSource(withOgreLighting(kOgreFurVertexShader), kOgreFurFragmentShader)) return false;
     if (!ogreGodRayShader_.CompileFromSource(kOgreGodRayVertexShader, kOgreGodRayFragmentShader)) return false;
     if (!ogreSkyShader_.CompileFromSource(kOgreSkyVertexShader, kOgreSkyFragmentShader)) return false;
     if (!ogreBloomShader_.CompileFromSource(kOgreCrtVertexShader, kOgreBloomFragmentShader)) return false;
@@ -131,6 +142,7 @@ void Renderer::ClearDynamicAssets() {
         for (auto& [id, m] : map) {
             if (m.vao) glDeleteVertexArrays(1, &m.vao);
             if (m.vbo) glDeleteBuffers(1, &m.vbo);
+            if (m.uvVbo) glDeleteBuffers(1, &m.uvVbo);
         }
         map.clear();
     };
@@ -141,6 +153,7 @@ void Renderer::ClearDynamicAssets() {
         if (m.vao) glDeleteVertexArrays(1, &m.vao);
         if (m.vbo) glDeleteBuffers(1, &m.vbo);
         if (m.ebo) glDeleteBuffers(1, &m.ebo);
+        if (m.uvVbo) glDeleteBuffers(1, &m.uvVbo);
     }
     multiSlotMeshes_.clear();
 }
@@ -272,6 +285,18 @@ void Renderer::UploadSceneAssets(const Scene& scene) {
             glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(0));
             glEnableVertexAttribArray(1);
             glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+            if (asset.uvs.size() == asset.vertices.size()) {
+                glGenBuffers(1, &buf.uvVbo);
+                glBindBuffer(GL_ARRAY_BUFFER, buf.uvVbo);
+                glBufferData(
+                    GL_ARRAY_BUFFER,
+                    static_cast<GLsizeiptr>(asset.uvs.size() * sizeof(glm::vec2)),
+                    asset.uvs.data(),
+                    GL_STATIC_DRAW
+                );
+                glEnableVertexAttribArray(7);
+                glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(glm::vec2), nullptr);
+            }
             glBindVertexArray(0);
             dynamicMeshes_[asset.id] = buf;
         }
@@ -344,6 +369,7 @@ void Renderer::Shutdown() {
     ClearDynamicAssets();
     ClearBakedLighting();
     DestroyOgreFramebuffer();
+    DestroyShadowMap();
     if (rainDepthFbo_) { glDeleteFramebuffers(1, &rainDepthFbo_); rainDepthFbo_ = 0; }
     if (rainDepthTex_) { glDeleteTextures(1, &rainDepthTex_); rainDepthTex_ = 0; }
     rainOcclusionReady_ = false;
@@ -638,9 +664,16 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
             obj.light.rangeMeters,
             spotCosOuter
         ));
+        // Inner cone from Spot Blend (same falloff the LightBaker uses)
+        const float innerHalfDeg = obj.light.spotAngleDeg * 0.5f * (1.0f - std::clamp(obj.light.spotBlend, 0.0f, 1.0f));
+        std::snprintf(nameBuf, sizeof(nameBuf), "uLightSpotInner[%d]", count);
+        shader.SetFloat(nameBuf, std::cos(glm::radians(innerHalfDeg)));
         ++count;
     }
     shader.SetInt("uLightCount", count);
+    shader.SetVec3("uAmbientSky", scene.ogreSettings.ambientSkyColor);
+    shader.SetVec3("uAmbientGround", scene.ogreSettings.ambientGroundColor);
+    shader.SetInt("uShadowLightIndex", shadowReady_ ? shadowLightIndex_ : -1);
 }
 
 } // namespace oge

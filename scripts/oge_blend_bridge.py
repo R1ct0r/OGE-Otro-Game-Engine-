@@ -160,10 +160,41 @@ def get_object_color(obj):
     return (float(c[0]), float(c[1]), float(c[2]))
 
 
+# UVs per extracted triangle list, keyed by id() of the list (lists stay alive in the asset table).
+_TRI_UVS = {}
+
+
 def extract_mesh_triangles(mesh):
     tri_verts = []
     if mesh is None or len(mesh.polygons) == 0:
         return tri_verts
+    mesh.calc_loop_triangles()
+    verts = mesh.vertices
+    polys = mesh.polygons
+    uv_layer = None
+    try:
+        if mesh.uv_layers is not None and len(mesh.uv_layers) > 0:
+            uv_layer = mesh.uv_layers.active or mesh.uv_layers[0]
+    except Exception:
+        uv_layer = None
+    uvs = [] if uv_layer is not None else None
+    for tri in mesh.loop_triangles:
+        poly = polys[tri.polygon_index]
+        use_smooth = poly.use_smooth
+        flat_n = poly.normal
+        for corner, vi in enumerate(tri.vertices):
+            v = verts[vi]
+            n = v.normal if use_smooth else flat_n
+            tri_verts.append((
+                float(v.co.x), float(v.co.y), float(v.co.z),
+                float(n.x), float(n.y), float(n.z),
+            ))
+            if uvs is not None:
+                uv = uv_layer.data[tri.loops[corner]].uv
+                uvs.append((float(uv[0]), float(uv[1])))
+    if uvs is not None and len(uvs) == len(tri_verts):
+        _TRI_UVS[id(tri_verts)] = (tri_verts, uvs)  # keep the list alive so its id() is never reused
+    return tri_verts
     mesh.calc_loop_triangles()
     verts = mesh.vertices
     polys = mesh.polygons
@@ -664,6 +695,19 @@ def export_blend_to_ogeb(output_path: str):
             buf += struct.pack("<3?3?3f3f", *use_min, *use_max, *min_v, *max_v)
             buf += struct.pack("<ff??", path_offset_factor, path_offset_frames, use_fixed_loc, follow_orient)
             buf += struct.pack("<16f", *child_inv_cols)
+
+    # Optional trailing UV block (read by OGE >= v22; older OGE builds ignore trailing bytes)
+    buf += b"UVS1"
+    buf += struct.pack("<I", len(assets))
+    for tri_verts, _segs, _path, _closed in assets:
+        entry = _TRI_UVS.get(id(tri_verts)) if tri_verts else None
+        uvs = entry[1] if (entry is not None and entry[0] is tri_verts) else None
+        if uvs and len(uvs) == len(tri_verts):
+            buf += struct.pack("<I", len(uvs))
+            flat = [x for uv in uvs for x in uv]
+            buf += struct.pack(f"<{len(flat)}f", *flat)
+        else:
+            buf += struct.pack("<I", 0)
 
     with open(output_path, "wb") as f:
         f.write(buf)

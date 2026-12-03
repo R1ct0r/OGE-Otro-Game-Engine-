@@ -24,6 +24,7 @@
 #include "runtime/game_runner.hpp"
 #include "scene/camera.hpp"
 #include "scene/demo_scene.hpp"
+#include "scene/ogre_demo_scenes.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/scene.hpp"
 #include "ui/editor_ui.hpp"
@@ -1067,15 +1068,38 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
         state.textures.Shutdown();
         state.audio.Shutdown();
         state.audio.Initialize();
-        const std::string demoPath = oge::ProjectPathUtf8("demo_scenes/demo_destruccion_boge.oge");
-        state.LoadSceneIntoEngine(oge::CreateBogeDestructionDemoScene(), false, demoPath);
-        std::string saveErr;
-        if (!std::filesystem::exists(demoPath)) {
-            std::filesystem::create_directories(oge::ProjectPathUtf8("demo_scenes"));
-            oge::SaveOgeScene(demoPath, state.scene, &saveErr);
-        }
+        // Generated in memory: it no longer writes files into demo_scenes/ (Ctrl+S asks where to save)
+        state.LoadSceneIntoEngine(oge::CreateBogeDestructionDemoScene(), false, "");
         state.statusMessage = "Demo Destruccion BOGE + PEGO cargada (pulsa P para probar o edita el Outliner)";
         state.statusIsError = false;
+        lastTime = glfwGetTime();
+    } else if (actions.loadOgreDemoIndex >= 0) {
+        const int demoIdx = actions.loadOgreDemoIndex;
+        oge::GameBundle demo;
+        std::string demoErr;
+        // Open the demo file shipped in demo_scenes/ (instant); rebuild it from code if it is missing or damaged
+        const std::string demoPath = oge::ProjectPathUtf8(std::string("demo_scenes/") + oge::OgreDemoFileName(demoIdx));
+        std::error_code demoEc;
+        bool demoReady = std::filesystem::exists(oge::ProjectPath(std::string("demo_scenes/") + oge::OgreDemoFileName(demoIdx)), demoEc) &&
+                         oge::LoadOgeProject(demoPath, demo, &demoErr);
+        if (!demoReady) {
+            demoReady = oge::CreateOgreDemoBundle(demoIdx, demo, &demoErr);
+        }
+        if (demoReady) {
+            state.PushCurrentUndoSnapshot("Abrir Demo OGRE", true);
+            // Empty save path: Ctrl+S asks where to save, so the original demo file is never overwritten
+            state.LoadProjectIntoEngine(std::move(demo), "");
+            bool animated = false;
+            for (const auto& o : state.scene.objects) {
+                if (!o.animationChannels.empty()) animated = true;
+            }
+            state.scene.timeline.isPlaying = animated;
+            state.statusMessage = std::string("Demo OGRE cargada: ") + oge::OgreDemoTitle(demoIdx);
+            state.statusIsError = false;
+        } else {
+            state.statusMessage = demoErr;
+            state.statusIsError = true;
+        }
         lastTime = glfwGetTime();
     } else if (actions.importSceneRequested) {
         std::string chosenPath;

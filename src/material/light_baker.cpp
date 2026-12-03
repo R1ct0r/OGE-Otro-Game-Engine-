@@ -149,6 +149,34 @@ std::vector<LocalVert> BuildLocalTrianglesForObject(const Scene& scene, const Sc
     return verts;
 }
 
+bool FirstHitDistance(
+    const Scene& scene,
+    uint32_t selfId,
+    const glm::vec3& origin,
+    const glm::vec3& dir,
+    float maxDist,
+    float& outDist
+) {
+    bool found = false;
+    outDist = maxDist;
+    for (const auto& other : scene.objects) {
+        if (other.id == selfId || other.shape == ShapeType::Light ||
+            other.shape == ShapeType::Curve || other.shape == ShapeType::Empty ||
+            other.shape == ShapeType::Fluid || other.shape == ShapeType::Trigger ||
+            other.shape == ShapeType::Audio || other.shape == ShapeType::GodRay) {
+            continue;
+        }
+        float hitDist = 0.0f;
+        if (IntersectRaySceneObject(origin, dir, scene, other, hitDist)) {
+            if (hitDist > 0.005f && hitDist < outDist) {
+                outDist = hitDist;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
 bool IsOccludedByScene(
     const Scene& scene,
     uint32_t selfId,
@@ -207,29 +235,37 @@ std::vector<glm::vec3> LightBaker::BakeObjectVertices(const Scene& scene, const 
 
         float aoFactor = 1.0f;
         if (aoStrength > 0.01f) {
-            static constexpr glm::vec3 kHemiDirs[6] = {
-                {0.0f, 0.0f, 1.0f},
-                {0.58f, 0.0f, 0.81f},
-                {-0.58f, 0.0f, 0.81f},
-                {0.0f, 0.58f, 0.81f},
-                {0.0f, -0.58f, 0.81f},
-                {0.41f, 0.41f, 0.81f}
-            };
-            int hits = 0;
+            // Cosine-weighted hemisphere (golden-angle spiral), rotated per position so neighbouring vertices
+            // sample different directions instead of producing identical banding. Hits are weighted by
+            // distance: near occluders (creases, contact points) darken more than distant ones.
+            constexpr int kAoRays = 12;
+            constexpr float kAoMaxDist = 1.75f;
+            // Rotation hashed from the (quantised) position: vertices shared by several triangles get the
+            // exact same rays, so no seams appear between faces.
+            const glm::vec3 q = glm::floor(worldPos * 256.0f + 0.5f);
+            const float h = std::sin(q.x * 12.9898f + q.y * 78.233f + q.z * 37.719f) * 43758.5453f;
+            const float rot = (h - std::floor(h)) * kTwoPi;
+            float occlusion = 0.0f;
             const glm::vec3 aoOrigin = worldPos + N * 0.03f;
-            for (const glm::vec3& hd : kHemiDirs) {
+            for (int r = 0; r < kAoRays; ++r) {
+                const float u = (static_cast<float>(r) + 0.5f) / static_cast<float>(kAoRays);
+                const float radius = std::sqrt(u);
+                const float phi = static_cast<float>(r) * 2.399963f + rot;
+                const glm::vec3 hd(radius * std::cos(phi), radius * std::sin(phi), std::sqrt(std::max(1.0f - u, 0.0f)));
                 const glm::vec3 rayDir = glm::normalize(nT * hd.x + nB * hd.y + N * hd.z);
-                if (IsOccludedByScene(scene, obj.id, aoOrigin, rayDir, 1.75f)) {
-                    ++hits;
+                float hitDist = 0.0f;
+                if (FirstHitDistance(scene, obj.id, aoOrigin, rayDir, kAoMaxDist, hitDist)) {
+                    occlusion += 1.0f - 0.5f * (hitDist / kAoMaxDist);
                 }
             }
-            aoFactor = 1.0f - (static_cast<float>(hits) / 6.0f) * aoStrength;
+            aoFactor = 1.0f - std::clamp(occlusion / static_cast<float>(kAoRays), 0.0f, 1.0f) * aoStrength;
         }
-
-        // PS2-style hemisphere ambient + indirect ground/sky bounce modulated by AO
+        // PS2-style hemisphere ambient (same sky/ground colours as the real-time VU1 path) + bounce boost, modulated by AO
         const float hemi = N.z * 0.5f + 0.5f;
-        const glm::vec3 groundCol(0.11f + 0.06f * bounceIntensity, 0.11f + 0.05f * bounceIntensity, 0.14f);
-        const glm::vec3 skyCol(0.22f + 0.08f * bounceIntensity, 0.25f + 0.08f * bounceIntensity, 0.31f + 0.09f * bounceIntensity);
+        const float ambientScale = 0.82f + 0.25f * bounceIntensity;
+        const glm::vec3 groundCol = scene.ogreSettings.ambientGroundColor * ambientScale +
+            glm::vec3(0.02f, 0.015f, 0.0f) * bounceIntensity;
+        const glm::vec3 skyCol = scene.ogreSettings.ambientSkyColor * ambientScale;
         glm::vec3 accum = glm::mix(groundCol, skyCol, hemi) * aoFactor;
 
         for (const SceneObject* lObj : lights) {
@@ -255,9 +291,12 @@ std::vector<glm::vec3> LightBaker::BakeObjectVertices(const Scene& scene, const 
                 if (l.type == LightType::Spot) {
                     const float cosTheta = glm::dot(-toLight, lightForward);
                     const float outerCos = std::cos(glm::radians(l.spotAngleDeg * 0.5f));
-                    const float innerCos = std::cos(glm::radians(l.spotAngleDeg * 0.5f * (1.0f - l.spotBlend)));
-                    const float spotFactor = std::clamp((cosTheta - outerCos) / std::max(innerCos - outerCos, 0.001f), 0.0f, 1.0f);
-                    attenuation *= spotFactor;
+                    const float innerCos = std::max(
+                        std::cos(glm::radians(l.spotAngleDeg * 0.5f * (1.0f - std::clamp(l.spotBlend, 0.0f, 1.0f)))),
+                        outerCos + 0.001f);
+                    // Smoothstep cone, identical to the real-time OGRE shader
+                    const float t = std::clamp((cosTheta - outerCos) / (innerCos - outerCos), 0.0f, 1.0f);
+                    attenuation *= t * t * (3.0f - 2.0f * t);
                 } else if (l.type == LightType::Area) {
                     const float facing = std::max(glm::dot(-toLight, lightForward), 0.0f);
                     attenuation *= facing;

@@ -154,6 +154,7 @@ struct MeshVertex {
 struct MeshAsset {
     uint32_t id = 0;
     std::vector<MeshVertex> vertices;      // Triangles for ShapeType::Mesh
+    std::vector<glm::vec2> uvs;            // Optional per-vertex UVs (same count as vertices; empty = triplanar mapping)
     std::vector<glm::vec3> curveSegments;  // Line segment pairs (v0, v1, ...) for ShapeType::Curve
     std::vector<glm::vec3> curvePath;      // Ordered path points for FollowPath constraint
     bool curveClosed = false;
@@ -829,6 +830,16 @@ struct OgreRenderSettings {
     float bakeAoStrength = 0.45f;
     float bakeBounceIntensity = 0.30f;
     float bakeSoftness = 0.35f;
+
+    // 5. VU1 hemisphere ambient, fog range & real-time shadow map (v22)
+    glm::vec3 ambientSkyColor{0.30f, 0.30f, 0.36f};
+    glm::vec3 ambientGroundColor{0.15f, 0.15f, 0.20f};
+    float fogRangeMeters = 68.0f;          // Distance from fog start to full fog
+    bool realtimeShadows = true;           // Shadow map for the first Sun/Spot light with castShadows
+    int shadowMapResolution = 512;         // PS2-like low-res depth map (256..2048)
+    float shadowStrength = 0.80f;          // 0 = no darkening, 1 = only ambient remains in shadow
+    float shadowSoftness = 0.50f;          // Dithered PCF radius
+    float shadowDistanceMeters = 40.0f;    // Sun shadow coverage radius around the camera
 };
 
 inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset preset) {

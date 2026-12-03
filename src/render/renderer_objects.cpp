@@ -263,6 +263,21 @@ const Renderer::MultiSlotMeshBuffer* Renderer::EnsureMultiSlotMesh(const Scene& 
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(MeshVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+    const MeshAsset* uvAsset = (obj.shape == ShapeType::Mesh) ? scene.FindMeshAsset(effectiveAssetId) : nullptr;
+    if (uvAsset != nullptr && uvAsset->uvs.size() == tris.size()) {
+        if (buf.uvVbo == 0) glGenBuffers(1, &buf.uvVbo);
+        glBindBuffer(GL_ARRAY_BUFFER, buf.uvVbo);
+        glBufferData(
+            GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(uvAsset->uvs.size() * sizeof(glm::vec2)),
+            uvAsset->uvs.data(),
+            GL_STATIC_DRAW
+        );
+        glEnableVertexAttribArray(7);
+        glVertexAttribPointer(7, 2, GL_FLOAT, GL_FALSE, sizeof(glm::vec2), nullptr);
+    } else {
+        glDisableVertexAttribArray(7);
+    }
     glBindVertexArray(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 

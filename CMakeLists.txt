@@ -168,6 +168,8 @@ add_library(OGE_Core STATIC
     src/scene/oge_format.cpp
     src/scene/demo_scene.hpp
     src/scene/demo_scene.cpp
+    src/scene/ogre_demo_scenes.hpp
+    src/scene/ogre_demo_scenes.cpp
     src/animation/scene_evaluator.hpp
     src/animation/scene_evaluator.cpp
     src/character/character_data.hpp
@@ -199,6 +201,7 @@ add_library(OGE_Core STATIC
     src/render/renderer_shaders.hpp
     src/render/renderer_objects.cpp
     src/render/renderer_environment.cpp
+    src/render/renderer_shadows.cpp
     src/render/renderer_frame.cpp
     src/runtime/game_pack.hpp
     src/runtime/game_pack.cpp
@@ -305,6 +308,7 @@ add_executable(OGE_Tests
     src/tests/tests_main.cpp
     src/tests/test_general.cpp
     src/tests/test_ogre.cpp
+    src/tests/test_ogre_demos.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

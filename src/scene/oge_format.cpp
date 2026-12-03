@@ -50,6 +50,7 @@ constexpr uint32_t kFormatVersionV18 = 18; // v17 + BogeDestructibleData prebake
 constexpr uint32_t kFormatVersionV19 = 19; // v18 + GodRayData + NpcCompanionData + TriggerData::animTriggerLoop
 constexpr uint32_t kFormatVersionV20 = 20; // v19 + TriggerData::matchTargetShape
 constexpr uint32_t kFormatVersionV21 = 21; // v20 + Character SkinnedVertex::uv + submeshes + sourceTexturePath + morphTargets
+constexpr uint32_t kFormatVersionV22 = 22; // v21 + OGRE ambient/fog range/real-time shadows + MeshAsset UVs
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -1195,6 +1196,42 @@ bool ParseV2OrV3Payload(
             }
         }
     }
+    if (version >= kFormatVersionV22) {
+        auto& og = parsed.ogreSettings;
+        uint8_t shadowsRaw = 1;
+        int32_t shadowRes = 512;
+        uint32_t uvAssetN = 0;
+        if (!reader.ReadVec3(og.ambientSkyColor) ||
+            !reader.ReadVec3(og.ambientGroundColor) ||
+            !reader.ReadPod(og.fogRangeMeters) ||
+            !reader.ReadPod(shadowsRaw) ||
+            !reader.ReadPod(shadowRes) ||
+            !reader.ReadPod(og.shadowStrength) ||
+            !reader.ReadPod(og.shadowSoftness) ||
+            !reader.ReadPod(og.shadowDistanceMeters) ||
+            !reader.ReadPod(uvAssetN) || uvAssetN > 1000000u) {
+            SetError(outError, "Datos v22 de OGRE (ambiente/sombras/UV) corruptos.");
+            return false;
+        }
+        og.realtimeShadows = (shadowsRaw != 0);
+        og.shadowMapResolution = std::clamp(static_cast<int>(shadowRes), 256, 2048);
+        og.fogRangeMeters = std::max(og.fogRangeMeters, 1.0f);
+        for (uint32_t a = 0; a < uvAssetN; ++a) {
+            uint32_t uvN = 0;
+            if (!reader.ReadPod(uvN) || uvN > 50000000u) {
+                SetError(outError, "Datos v22 de UV de malla corruptos.");
+                return false;
+            }
+            std::vector<glm::vec2> uvs(uvN);
+            if (uvN > 0 && !reader.ReadBytes(uvs.data(), uvN * sizeof(glm::vec2))) {
+                SetError(outError, "Datos v22 de UV de malla truncados.");
+                return false;
+            }
+            if (a < parsed.meshAssets.size() && uvs.size() == parsed.meshAssets[a].vertices.size()) {
+                parsed.meshAssets[a].uvs = std::move(uvs);
+            }
+        }
+    }
     return true;
 }
 
@@ -1708,11 +1745,32 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
         }
     }
 
+    // v22: OGRE ambient / fog range / real-time shadows + MeshAsset UVs
+    {
+        const auto& og = scene.ogreSettings;
+        payload.WriteVec3(og.ambientSkyColor);
+        payload.WriteVec3(og.ambientGroundColor);
+        payload.WritePod(og.fogRangeMeters);
+        payload.WritePod(static_cast<uint8_t>(og.realtimeShadows ? 1 : 0));
+        payload.WritePod(static_cast<int32_t>(og.shadowMapResolution));
+        payload.WritePod(og.shadowStrength);
+        payload.WritePod(og.shadowSoftness);
+        payload.WritePod(og.shadowDistanceMeters);
+        payload.WritePod(static_cast<uint32_t>(scene.meshAssets.size()));
+        for (const auto& asset : scene.meshAssets) {
+            const bool validUv = !asset.uvs.empty() && asset.uvs.size() == asset.vertices.size();
+            payload.WritePod(static_cast<uint32_t>(validUv ? asset.uvs.size() : 0));
+            if (validUv) {
+                payload.WriteBytes(asset.uvs.data(), asset.uvs.size() * sizeof(glm::vec2));
+            }
+        }
+    }
+
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV21;
+    header.formatVersion = kFormatVersionV22;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -1767,7 +1825,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV18 &&
         header.formatVersion != kFormatVersionV19 &&
         header.formatVersion != kFormatVersionV20 &&
-        header.formatVersion != kFormatVersionV21) {
+        header.formatVersion != kFormatVersionV21 &&
+        header.formatVersion != kFormatVersionV22) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -1904,7 +1963,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV21) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV22) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

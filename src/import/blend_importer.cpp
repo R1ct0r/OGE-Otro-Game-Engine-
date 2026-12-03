@@ -191,6 +191,8 @@ public:
         return true;
     }
 
+    size_t Remaining() const { return size_ - offset_; }
+
 private:
     const uint8_t* data_ = nullptr;
     size_t size_ = 0;
@@ -526,6 +528,23 @@ bool ImportBlendScene(const std::string& blendFilePath, Scene& outScene, std::st
         nameToId[obj.name] = obj.id;
         parsed.objects.push_back(std::move(obj));
         rawLinks.push_back(std::move(links));
+    }
+
+    // Optional trailing "UVS1" block (bridge >= OGE v22): per-asset UVs aligned with triangle vertices.
+    if (reader.Remaining() >= 8) {
+        char uvTag[4]{};
+        uint32_t uvAssetCount = 0;
+        if (reader.ReadBytes(uvTag, 4) && std::memcmp(uvTag, "UVS1", 4) == 0 && reader.ReadPod(uvAssetCount)) {
+            for (uint32_t a = 0; a < uvAssetCount; ++a) {
+                uint32_t uvCount = 0;
+                if (!reader.ReadPod(uvCount)) break;
+                std::vector<glm::vec2> uvs(uvCount);
+                if (uvCount > 0 && !reader.ReadBytes(uvs.data(), uvCount * sizeof(glm::vec2))) break;
+                if (a < parsed.meshAssets.size() && uvCount == parsed.meshAssets[a].vertices.size()) {
+                    parsed.meshAssets[a].uvs = std::move(uvs);
+                }
+            }
+        }
     }
 
     for (size_t i = 0; i < parsed.objects.size(); ++i) {

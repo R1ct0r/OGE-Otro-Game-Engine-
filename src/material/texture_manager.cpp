@@ -1182,6 +1182,48 @@ std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
     return results;
 }
 
+bool TextureManager::LoadHdriCpu(const std::string& filePath, LoadedTexture& outTexture, std::string* outError) {
+    std::vector<uint8_t> rawBytes;
+    if (!ReadFileBytes(filePath, rawBytes)) {
+        if (outError) *outError = "No se pudo leer la imagen de entorno.";
+        return false;
+    }
+    const std::filesystem::path fsPath(Utf8ToWide(filePath));
+    const std::string ext = LowercaseString(fsPath.extension().string());
+    int w = 0, h = 0, ps2W = 0, ps2H = 0;
+    std::vector<float> packed;
+    if (ext == ".exr") {
+        float* exrPixels = nullptr;
+        const char* errMsg = nullptr;
+        const int ret = LoadEXRFromMemory(&exrPixels, &w, &h, rawBytes.data(), rawBytes.size(), &errMsg);
+        if (ret != TINYEXR_SUCCESS || !exrPixels) {
+            if (errMsg) FreeEXRErrorMessage(errMsg);
+            if (outError) *outError = "No se pudo decodificar el archivo .exr.";
+            return false;
+        }
+        packed = CompressHdrToPs2(exrPixels, w, h, true, ps2W, ps2H);
+        free(exrPixels);
+    } else {
+        stbi_set_flip_vertically_on_load(1);
+        int ch = 0;
+        float* hdrPixels = stbi_loadf_from_memory(rawBytes.data(), static_cast<int>(rawBytes.size()), &w, &h, &ch, 4);
+        if (!hdrPixels) {
+            if (outError) *outError = "No se pudo decodificar la imagen HDRI.";
+            return false;
+        }
+        packed = CompressHdrToPs2(hdrPixels, w, h, false, ps2W, ps2H);
+        stbi_image_free(hdrPixels);
+    }
+    outTexture = LoadedTexture{};
+    outTexture.width = ps2W;
+    outTexture.height = ps2H;
+    outTexture.isHdri = true;
+    outTexture.sourcePath = filePath;
+    outTexture.displayName = fsPath.filename().string();
+    outTexture.rgba32fPixels = std::move(packed);
+    return !outTexture.rgba32fPixels.empty();
+}
+
 uint32_t TextureManager::LoadEnvironmentHdri(
     const std::string& filePath,
     float similHdriBoost,

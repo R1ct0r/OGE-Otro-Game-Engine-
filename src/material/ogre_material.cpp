@@ -213,6 +213,21 @@ EvaluatedOgreSurface OgreMaterialLibrary::EvaluateSurface(uint32_t materialId) c
         out.clearCoat = surfaceNode->clearCoat;
         out.rimBoost = surfaceNode->rimBoost;
         out.detailGrit = surfaceNode->detailGrit;
+        out.normalStrength = surfaceNode->normalStrength;
+        // Textured metal (GT4 / MGS3 style patterned, brushed or worn metal)
+        for (const auto& l : graph->links) {
+            if (l.toNodeId != surfaceNode->id) continue;
+            const OgreNode* src = graph->FindNode(l.fromNodeId);
+            if (!src || src->type != OgreNodeType::TextureImage || src->textureId == 0) continue;
+            if (l.toSocket == 0) {
+                out.colorTexId = src->textureId;
+                if (src->isVideo) out.hasVideo = true;
+            } else if (l.toSocket == 2) {
+                out.roughnessTexId = src->textureId;
+            } else if (l.toSocket == 3) {
+                out.normalTexId = src->textureId;
+            }
+        }
         break;
 
     case OgreNodeType::Glass:

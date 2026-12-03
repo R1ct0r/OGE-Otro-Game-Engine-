@@ -39,6 +39,7 @@ inline constexpr const char* kInstancedLitVertexShader = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in mat4 aInstanceMatrix;
+layout (location = 7) in vec2 aTexCoord;
 
 uniform mat4 uViewProj;
 uniform mat4 uModel;
@@ -59,7 +60,7 @@ void main() {
     vLocalPos = aPos;
     vLocalNormal = normalize(aNormal);
     vVertColor = vec3(1.0);
-    vTexCoord = vec2(0.0);
+    vTexCoord = aTexCoord;
     gl_Position = uViewProj * worldPos;
 }
 )";
@@ -176,6 +177,85 @@ void main() {
 )";
 
 // OGRE PS2 Emotion Engine + Graphics Synthesizer Shaders (supporting all OGRE material types)
+// Shared OGRE Emotion Engine VU1 lighting chunk (injected into OGRE vertex shaders at "#pragma oge_lighting").
+// PS2 titles lit per vertex on VU1: hemisphere ambient + N lights clamped and summed, then the GS modulated
+// the texture by that vertex colour. Here the light marked for the shadow map is kept apart so the pixel
+// stage can attenuate only that light, and the dominant light direction feeds specular / clear coat / glints.
+inline constexpr const char* kOgreLightingGlsl = R"(
+uniform int uLightCount;
+uniform vec3 uLightPos[8];
+uniform vec3 uLightDir[8];
+uniform vec3 uLightColor[8];
+uniform vec4 uLightParams[8];     // x=type (0 point, 1 sun, 2 spot, 3 area), y=intensity, z=range, w=spot outer cos
+uniform float uLightSpotInner[8]; // spot inner cos (from Spot Blend)
+uniform vec3 uAmbientSky;
+uniform vec3 uAmbientGround;
+uniform int uShadowLightIndex;    // -1 = no shadow-mapped light
+
+const vec3 kOgreDefaultKeyDir = vec3(0.5550, -0.4843, 0.8274);
+
+float OgreLightAttenuation(int i, vec3 worldPos, out vec3 L) {
+    int lType = int(uLightParams[i].x + 0.5);
+    float intensity = uLightParams[i].y;
+    if (lType == 1) {
+        L = normalize(-uLightDir[i]);
+        return intensity * 0.16;
+    }
+    float rangeM = max(uLightParams[i].z, 0.5);
+    vec3 diff = uLightPos[i] - worldPos;
+    float dist = length(diff);
+    L = dist > 1e-4 ? (diff / dist) : vec3(0.0, 0.0, 1.0);
+    float rNorm = clamp(1.0 - dist / rangeM, 0.0, 1.0);
+    float atten = (intensity / (1.0 + 0.22 * dist * dist)) * (rNorm * rNorm);
+    if (lType == 2) {
+        float cosT = dot(-L, normalize(uLightDir[i]));
+        float outerC = uLightParams[i].w;
+        float innerC = max(uLightSpotInner[i], outerC + 0.001);
+        atten *= smoothstep(outerC, innerC, cosT);
+    } else if (lType == 3) {
+        atten *= max(dot(-L, normalize(uLightDir[i])), 0.0);
+    }
+    return atten;
+}
+
+void ComputeEmotionEngineLighting(
+    vec3 worldPos, vec3 N,
+    out vec3 baseLight, out vec3 shadowLight, out vec3 keyDir, out vec3 keyColor
+) {
+    float hemi = N.z * 0.5 + 0.5;
+    baseLight = mix(uAmbientGround, uAmbientSky, hemi);
+    shadowLight = vec3(0.0);
+
+    if (uLightCount == 0) {
+        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
+        baseLight += max(dot(N, kOgreDefaultKeyDir), 0.0) * vec3(0.88, 0.84, 0.75);
+        baseLight += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
+        keyDir = kOgreDefaultKeyDir;
+        keyColor = vec3(1.0);
+        return;
+    }
+
+    vec3 keyAccum = vec3(0.0);
+    vec3 colorAccum = vec3(0.0);
+    for (int i = 0; i < uLightCount && i < 8; ++i) {
+        vec3 L;
+        float atten = OgreLightAttenuation(i, worldPos, L);
+        if (atten <= 1e-5) continue;
+        vec3 contrib = uLightColor[i] * (max(dot(N, L), 0.0) * atten);
+        if (i == uShadowLightIndex) {
+            shadowLight += contrib;
+        } else {
+            baseLight += contrib;
+        }
+        float w = atten * dot(uLightColor[i], vec3(0.299, 0.587, 0.114));
+        keyAccum += L * w;
+        colorAccum += uLightColor[i] * atten;
+    }
+    keyDir = (length(keyAccum) > 1e-4) ? normalize(keyAccum) : kOgreDefaultKeyDir;
+    keyColor = colorAccum;
+}
+)";
+
 inline constexpr const char* kOgreLitVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
@@ -190,62 +270,24 @@ uniform vec3 uCameraPos;
 uniform vec2 uGsResolution;
 uniform float uVertexSnapJitter;
 uniform float uFogStartMeters;
+uniform float uFogRangeMeters;
 uniform int uUseBakedLight;
-uniform int uLightCount;
-uniform vec3 uLightPos[8];
-uniform vec3 uLightDir[8];
-uniform vec3 uLightColor[8];
-uniform vec4 uLightParams[8];
+uniform mat4 uShadowViewProj;
+
+#pragma oge_lighting
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
 out vec3 vLocalPos;
 out vec3 vLocalNormal;
 out vec3 vVertexLight;
+out vec3 vShadowLight;
+out vec3 vKeyDir;
+out vec3 vKeyColor;
+out vec4 vShadowCoord;
 out vec3 vVertColor;
 out vec2 vTexCoord;
 out float vFogFactor;
-
-vec3 ComputeEmotionEngineLighting(vec3 worldPos, vec3 N) {
-    float hemi = N.z * 0.5 + 0.5;
-    vec3 accum = mix(vec3(0.15, 0.15, 0.20), vec3(0.30, 0.30, 0.36), hemi);
-
-    if (uLightCount == 0) {
-        vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
-        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
-        accum += max(dot(N, keyDir), 0.0) * vec3(0.88, 0.84, 0.75);
-        accum += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
-        return accum;
-    }
-
-    for (int i = 0; i < uLightCount && i < 8; ++i) {
-        int lType = int(uLightParams[i].x + 0.5);
-        float intensity = uLightParams[i].y;
-        float rangeM = max(uLightParams[i].z, 0.5);
-        vec3 L;
-        float atten = 1.0;
-
-        if (lType == 1) {
-            L = normalize(-uLightDir[i]);
-            atten = intensity * 0.16;
-        } else {
-            vec3 diff = uLightPos[i] - worldPos;
-            float dist = length(diff);
-            L = dist > 1e-4 ? (diff / dist) : vec3(0.0, 0.0, 1.0);
-            float rNorm = clamp(1.0 - dist / rangeM, 0.0, 1.0);
-            atten = (intensity / (1.0 + 0.22 * dist * dist)) * (rNorm * rNorm);
-            if (lType == 2) {
-                float cosT = dot(-L, normalize(uLightDir[i]));
-                float outerC = uLightParams[i].w;
-                atten *= smoothstep(outerC, min(outerC + 0.12, 0.999), cosT);
-            } else if (lType == 3) {
-                atten *= max(dot(-L, normalize(uLightDir[i])), 0.0);
-            }
-        }
-        accum += uLightColor[i] * (max(dot(N, L), 0.0) * atten);
-    }
-    return accum;
-}
 
 void main() {
     vec4 worldPos = uModel * vec4(aPos, 1.0);
@@ -257,15 +299,22 @@ void main() {
     vLocalNormal = normalize(aNormal);
     vVertColor = aColor;
     vTexCoord = aTexCoord;
+    vShadowCoord = uShadowViewProj * worldPos;
 
+    vec3 baseLight;
+    vec3 shadowLight;
+    ComputeEmotionEngineLighting(worldPos.xyz, N, baseLight, shadowLight, vKeyDir, vKeyColor);
     if (uUseBakedLight == 1) {
+        // Baked vertex colours already contain every light and its raytraced shadows
         vVertexLight = aBakedLight;
+        vShadowLight = vec3(0.0);
     } else {
-        vVertexLight = ComputeEmotionEngineLighting(worldPos.xyz, N);
+        vVertexLight = baseLight;
+        vShadowLight = shadowLight;
     }
 
     float dist = length(uCameraPos - worldPos.xyz);
-    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
+    vFogFactor = clamp((dist - uFogStartMeters) / max(uFogRangeMeters, 1.0), 0.0, 1.0);
 
     vec4 clip = uViewProj * worldPos;
     if (uVertexSnapJitter > 0.005) {
@@ -284,6 +333,7 @@ inline constexpr const char* kOgreInstancedLitVertexShader = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in mat4 aInstanceMatrix;
+layout (location = 7) in vec2 aTexCoord;
 
 uniform mat4 uViewProj;
 uniform mat4 uModel;
@@ -292,17 +342,20 @@ uniform vec3 uCameraPos;
 uniform vec2 uGsResolution;
 uniform float uVertexSnapJitter;
 uniform float uFogStartMeters;
-uniform int uLightCount;
-uniform vec3 uLightPos[8];
-uniform vec3 uLightDir[8];
-uniform vec3 uLightColor[8];
-uniform vec4 uLightParams[8];
+uniform float uFogRangeMeters;
+uniform mat4 uShadowViewProj;
+
+#pragma oge_lighting
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
 out vec3 vLocalPos;
 out vec3 vLocalNormal;
 out vec3 vVertexLight;
+out vec3 vShadowLight;
+out vec3 vKeyDir;
+out vec3 vKeyColor;
+out vec4 vShadowCoord;
 out vec3 vVertColor;
 out vec2 vTexCoord;
 out float vFogFactor;
@@ -317,29 +370,14 @@ void main() {
     vLocalPos = aPos;
     vLocalNormal = normalize(aNormal);
     vVertColor = vec3(1.0);
-    vTexCoord = vec2(0.0);
+    vTexCoord = aTexCoord;
+    vShadowCoord = uShadowViewProj * worldPos;
 
-    float hemi = N.z * 0.5 + 0.5;
-    vec3 accum = mix(vec3(0.15, 0.15, 0.20), vec3(0.30, 0.30, 0.36), hemi);
-    if (uLightCount == 0) {
-        vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
-        vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
-        accum += max(dot(N, keyDir), 0.0) * vec3(0.88, 0.84, 0.75);
-        accum += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
-    } else {
-        for (int i = 0; i < uLightCount && i < 8; ++i) {
-            int lType = int(uLightParams[i].x + 0.5);
-            float intensity = uLightParams[i].y;
-            float rangeM = max(uLightParams[i].z, 0.5);
-            vec3 L = (lType == 1) ? normalize(-uLightDir[i]) : normalize(uLightPos[i] - worldPos.xyz);
-            float atten = (lType == 1) ? intensity * 0.16 : (intensity / (1.0 + 0.22 * dot(uLightPos[i] - worldPos.xyz, uLightPos[i] - worldPos.xyz)));
-            accum += uLightColor[i] * (max(dot(N, L), 0.0) * atten);
-        }
-    }
-    vVertexLight = accum;
+    // Same VU1 light model as single meshes (range falloff + spot cone), so instances match their neighbours
+    ComputeEmotionEngineLighting(worldPos.xyz, N, vVertexLight, vShadowLight, vKeyDir, vKeyColor);
 
     float dist = length(uCameraPos - worldPos.xyz);
-    vFogFactor = clamp((dist - uFogStartMeters) / 68.0, 0.0, 1.0);
+    vFogFactor = clamp((dist - uFogStartMeters) / max(uFogRangeMeters, 1.0), 0.0, 1.0);
 
     vec4 clip = uViewProj * worldPos;
     if (uVertexSnapJitter > 0.005) {
@@ -360,6 +398,10 @@ in vec3 vWorldNormal;
 in vec3 vLocalPos;
 in vec3 vLocalNormal;
 in vec3 vVertexLight;
+in vec3 vShadowLight;
+in vec3 vKeyDir;
+in vec3 vKeyColor;
+in vec4 vShadowCoord;
 in vec3 vVertColor;
 in vec2 vTexCoord;
 in float vFogFactor;
@@ -422,6 +464,15 @@ uniform sampler2D uRoughTex;
 uniform sampler2D uNormalTex;
 uniform sampler2D uEnvTex;
 
+// Real-time shadow map (first Sun/Spot light with Cast Shadows)
+uniform int uShadowEnabled;
+uniform sampler2DShadow uShadowMap;
+uniform vec2 uShadowTexel;
+uniform float uShadowStrength;
+uniform float uShadowSoftness;
+uniform float uShadowBias;
+uniform vec4 uShadowLightVec; // xyz = direction to light (w=0) or light position (w=1)
+
 out vec4 FragColor;
 
 float Bayer4x4(ivec2 p) {
@@ -469,6 +520,49 @@ vec3 SampleEnvMap(vec3 dir) {
     return mix(ground, mix(horizon, zenith, smoothstep(0.45, 0.95, sky)), smoothstep(0.35, 0.55, sky));
 }
 
+// Dithered 4-tap PCF on a low-res depth map: the ordered Bayer rotation mimics the GS DTHE look
+// instead of the smooth blur of modern filtering, keeping shadow edges PS2-crisp.
+float SampleShadowVisibility(vec3 N) {
+    if (uShadowEnabled != 1 || vShadowCoord.w <= 1e-5) return 1.0;
+    vec3 p = vShadowCoord.xyz / vShadowCoord.w * 0.5 + 0.5;
+    if (p.z >= 1.0 || p.x <= 0.0 || p.y <= 0.0 || p.x >= 1.0 || p.y >= 1.0) return 1.0;
+    vec3 toLight = (uShadowLightVec.w > 0.5) ? normalize(uShadowLightVec.xyz - vWorldPos) : normalize(uShadowLightVec.xyz);
+    float ndl = clamp(dot(N, toLight), 0.0, 1.0);
+    if (ndl <= 0.0) return 1.0; // Back-facing to the light: already unlit by N.L, avoid acne
+    float bias = uShadowBias * (1.0 + 3.0 * (1.0 - ndl));
+    float ang = (Bayer4x4(ivec2(gl_FragCoord.xy)) + 0.5) * 6.2831853;
+    float c = cos(ang);
+    float s = sin(ang);
+    vec2 radius = uShadowTexel * (0.75 + uShadowSoftness * 2.5);
+    vec2 taps[4] = vec2[4](vec2(-0.7, -0.35), vec2(0.35, -0.7), vec2(0.7, 0.35), vec2(-0.35, 0.7));
+    float lit = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = vec2(c * taps[i].x - s * taps[i].y, s * taps[i].x + c * taps[i].y) * radius;
+        lit += texture(uShadowMap, vec3(p.xy + o, p.z - bias));
+    }
+    return lit * 0.25;
+}
+
+// Tangent frame from screen-space derivatives (no stored tangents needed), so tangent-space normal maps
+// follow the real surface orientation and UV direction on any mesh.
+vec3 PerturbNormal(vec3 N, vec2 uv, vec3 nMap, float strength) {
+    vec3 dp1 = dFdx(vWorldPos);
+    vec3 dp2 = dFdy(vWorldPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, N);
+    vec3 dp1perp = cross(N, dp1);
+    vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float maxLen = max(dot(T, T), dot(B, B));
+    if (maxLen < 1e-12) {
+        return normalize(N + vec3(nMap.x, nMap.y, 0.0) * strength * 0.75);
+    }
+    float invmax = inversesqrt(maxLen);
+    vec3 tsN = vec3(nMap.xy * strength, max(nMap.z, 0.05));
+    return normalize(T * invmax * tsN.x + B * invmax * tsN.y + N * tsN.z);
+}
+
 float Hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -496,7 +590,19 @@ void main() {
     vec2 rawUv = (uUseMeshUv == 1) ? vTexCoord : ComputeTriplanarUV(vLocalPos, vLocalNormal);
     vec2 uv = ApplyUvTransform(rawUv);
 
-    vec3 outColor = uBaseColor * vVertexLight;
+    // Split VU1 lighting: everything except the shadow-mapped light, plus that light attenuated by the map
+    float shadowVis = (uUseBakedLight == 1) ? 1.0 : SampleShadowVisibility(N);
+    float shadowMul = mix(1.0, shadowVis, clamp(uShadowStrength, 0.0, 1.0));
+    vec3 vertexLight = vVertexLight + vShadowLight * shadowMul;
+    float keyLum = dot(vKeyColor, vec3(0.299, 0.587, 0.114));
+    float shadowShare = clamp(dot(vShadowLight, vec3(0.333)) / max(dot(vertexLight + vShadowLight * (1.0 - shadowMul), vec3(0.333)), 1e-3) * 1.5, 0.0, 1.0);
+    float specShadow = mix(1.0, shadowMul, shadowShare);
+    vec3 keyDir = normalize(vKeyDir);
+    // Highlight strength follows the real dominant light (capped like a GS 8-bit channel at 2x overbright)
+    float keyStrength = clamp(keyLum, 0.0, 1.25) * specShadow;
+    vec3 keyTint = mix(vec3(1.0), vKeyColor / max(max(vKeyColor.r, max(vKeyColor.g, vKeyColor.b)), 1e-3), 0.5);
+
+    vec3 outColor = uBaseColor * vertexLight;
     float outAlpha = 1.0;
 
     if (uSurfaceType <= 1 || uSurfaceType == 6) {
@@ -534,35 +640,33 @@ void main() {
         vec3 effN = N;
         if (uHasNormalTex == 1) {
             vec3 nMap = texture(uNormalTex, uv, uTexLodBias).xyz * 2.0 - 1.0;
-            effN = normalize(N + vec3(nMap.x, nMap.y, 0.0) * uNormalStrength * 0.75);
+            effN = PerturbNormal(N, uv, nMap, uNormalStrength);
         }
 
-        vec3 contrastLight = pow(max(vVertexLight, vec3(0.01)), vec3(uShadowContrast));
+        vec3 contrastLight = pow(max(vertexLight, vec3(0.01)), vec3(uShadowContrast));
         if (uUseBakedLight == 1) {
             outColor = albedo * contrastLight;
         } else {
-            vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
             vec3 H = normalize(keyDir + V);
             float specPow = mix(64.0, 6.0, rough);
             float specScale = uGsSpecular * (1.0 - rough * 0.6) + uRainWetness * 0.28;
-            float spec = pow(max(dot(effN, H), 0.0), specPow) * specScale;
+            float spec = pow(max(dot(effN, H), 0.0), specPow) * specScale * keyStrength;
             float normalMod = (uHasNormalTex == 1) ? (0.7 + 0.35 * max(dot(effN, keyDir), 0.0)) : 1.0;
 
             // Tekken 5 / PoP wrap diffuse softening shadow terminator for skin & cloth warmth
             float wrapNdl = max((dot(effN, keyDir) + uWrapDiffuse) / (1.0 + uWrapDiffuse), 0.0);
             vec3 wrapFill = albedo * (wrapNdl * uWrapDiffuse * 0.42);
-            outColor = albedo * contrastLight * (1.0 - uRainFog * 0.22) * normalMod + wrapFill + vec3(spec);
+            outColor = albedo * contrastLight * (1.0 - uRainFog * 0.22) * normalMod + wrapFill * specShadow + keyTint * spec;
         }
 
         // Gran Turismo 4 / Wet Clear-Coat dual-lobe sharp varnish + env sheen
         if (uClearCoat > 0.01) {
-            vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
             vec3 H = normalize(keyDir + V);
             vec3 R = reflect(-V, effN);
             float fresnelCoat = pow(1.0 - max(dot(effN, V), 0.0), 4.0);
-            float coatSpec = pow(max(dot(effN, H), 0.0), 112.0) * (uClearCoat * 1.15);
+            float coatSpec = pow(max(dot(effN, H), 0.0), 112.0) * (uClearCoat * 1.15) * keyStrength;
             vec3 coatEnv = SampleEnvMap(R) * (fresnelCoat * uClearCoat * 0.62);
-            outColor += vec3(coatSpec) + coatEnv;
+            outColor += keyTint * coatSpec + coatEnv;
         }
 
         // God of War II / Tekken 5 Emotion Engine Fresnel rim highlight
@@ -571,21 +675,36 @@ void main() {
             outColor += mix(vec3(0.75, 0.84, 1.0), uBaseColor + vec3(0.28), 0.45) * (rim * 0.55);
         }
     } else if (uSurfaceType == 2) {
-        // Metal: PS2 Sphere/Env Mapping + Fresnel + Anisotropic shine
-        vec3 R = reflect(-V, N);
+        // Metal: PS2 Sphere/Env Mapping + Fresnel + Anisotropic shine (+ optional color/roughness/normal textures)
+        vec3 metalColor = uBaseColor;
+        if (uHasColorTex == 1) {
+            metalColor *= texture(uColorTex, uv, uTexLodBias).rgb;
+        }
+        float metalRough = uRoughness;
+        if (uHasRoughTex == 1) {
+            metalRough = clamp(metalRough * texture(uRoughTex, uv, uTexLodBias).r * 1.4, 0.03, 1.0);
+        }
+        vec3 mN = N;
+        if (uHasNormalTex == 1) {
+            vec3 nMap = texture(uNormalTex, uv, uTexLodBias).xyz * 2.0 - 1.0;
+            mN = PerturbNormal(N, uv, nMap, uNormalStrength);
+        }
+        vec3 R = reflect(-V, mN);
         vec3 envCol = SampleEnvMap(R);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        vec3 tint = mix(vec3(1.0), uBaseColor, uMetallic);
-        float roughBlur = mix(1.0, 0.45, uRoughness);
+        float fresnel = pow(1.0 - max(dot(mN, V), 0.0), 3.0);
+        vec3 tint = mix(vec3(1.0), metalColor, uMetallic);
+        float roughBlur = mix(1.0, 0.45, metalRough);
         vec3 specEnv = envCol * tint * uGsSpecular * roughBlur;
-        float aniso = pow(1.0 - abs(dot(N, V)), 2.5) * uParamC * 0.25;
-        outColor = uBaseColor * vVertexLight * (1.0 - uMetallic * 0.65) + specEnv + tint * (fresnel * 0.35 + aniso);
+        float aniso = pow(1.0 - abs(dot(mN, V)), 2.5) * uParamC * 0.25;
+        vec3 Hm = normalize(keyDir + V);
+        float metalSpec = pow(max(dot(mN, Hm), 0.0), mix(96.0, 10.0, metalRough)) * uGsSpecular * keyStrength;
+        outColor = metalColor * vertexLight * (1.0 - uMetallic * 0.65) + specEnv + tint * (fresnel * 0.35 + aniso) + tint * keyTint * metalSpec;
     } else if (uSurfaceType == 3) {
         // Glass: PS2 GS translucent Fresnel + env reflection
         vec3 R = reflect(-V, N);
         vec3 envCol = SampleEnvMap(R);
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8) * uParamB;
-        float spec = pow(max(dot(R, normalize(vec3(0.55, -0.48, 0.82))), 0.0), 42.0) * 0.85;
+        float spec = pow(max(dot(R, keyDir), 0.0), 42.0) * 0.85 * max(keyStrength, 0.35);
         outColor = mix(uBaseColor * 0.55, envCol * uBaseColor, 0.65) + vec3(spec + fresnel * 0.5);
         outAlpha = clamp(uAlpha + fresnel * 0.65, 0.08, 0.96);
     } else if (uSurfaceType == 4) {
@@ -602,8 +721,8 @@ void main() {
         vec3 envCol = SampleEnvMap(R);
         float fresnel = pow(1.0 - max(dot(wN, V), 0.0), 3.0);
         vec3 waterCol = mix(uBaseColor, uSecondaryColor, clamp(fresnel + (n1 * 0.4), 0.0, 1.0));
-        float glint = pow(max(dot(R, normalize(vec3(0.55, -0.48, 0.82))), 0.0), 36.0) * uGsSpecular;
-        outColor = mix(waterCol * vVertexLight, envCol, fresnel * 0.55) + vec3(glint);
+        float glint = pow(max(dot(R, keyDir), 0.0), 36.0) * uGsSpecular * max(keyStrength, 0.35);
+        outColor = mix(waterCol * vertexLight, envCol, fresnel * 0.55) + keyTint * glint;
         outAlpha = clamp(uAlpha + fresnel * 0.3, 0.25, 0.98);
     } else if (uSurfaceType == 5) {
         // Emissive: PS2 GS overbright self-lit + Color/Video texture support
@@ -620,14 +739,15 @@ void main() {
         float thickness = pow(facing, max(uParamB, 0.2));
         float turb = 0.7 + 0.6 * ValueNoise(vWorldPos.xy * 1.2 + vec2(uTime * 0.25, vWorldPos.z * 0.8));
         float dens = clamp(thickness * uParamA * mix(1.0, turb, uParamC), 0.0, 0.95);
-        outColor = uBaseColor * (0.45 + 0.55 * vVertexLight);
+        outColor = uBaseColor * (0.45 + 0.55 * vertexLight);
         outAlpha = dens;
     }
     if (uAlphaMode == 2 && (uSurfaceType == 2 || uSurfaceType == 5)) {
         outAlpha = clamp(uAlpha, 0.0, 1.0);
     }
 
-    vec3 fogColor = mix(uFogColor * 0.22, uFogColor * 0.45, clamp(uRainFog, 0.0, 1.0));
+    // The chosen fog colour is used as-is (rain makes the haze slightly brighter and greyer)
+    vec3 fogColor = mix(uFogColor * 0.85, mix(uFogColor, vec3(dot(uFogColor, vec3(0.333))), 0.4), clamp(uRainFog, 0.0, 1.0));
     float effFog = clamp((vFogFactor * uFogDensity) + uRainFog * 0.42 * clamp(length(uCameraPos - vWorldPos) / 38.0, 0.0, 1.0), 0.0, 0.90);
     if (uSurfaceType != 5) {
         outColor = mix(outColor, fogColor, effFog);
@@ -649,6 +769,9 @@ void main() {
 )";
 
 // Shadow of the Colossus PS2 Fur Shell Shader
+// SotC drew 6-8 alpha-tested shells offset along the normal; colour came from the per-vertex lighting
+// (with baked AO) and the shells darkened toward the root. The shells here use the same VU1 light model,
+// fog and GS output stage as every other OGRE surface so fur sits correctly in the scene lighting.
 inline constexpr const char* kOgreFurVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
@@ -657,14 +780,22 @@ layout (location = 1) in vec3 aNormal;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform vec2 uGsResolution;
+uniform vec3 uCameraPos;
 uniform float uShellLayer;   // [0..1]
 uniform float uFurLength;    // meters
 uniform float uFurDroop;
+uniform float uFogStartMeters;
+uniform float uFogRangeMeters;
+
+#pragma oge_lighting
 
 out vec3 vLocalPos;
 out vec3 vLocalNormal;
 out vec3 vWorldNormal;
+out vec3 vVertexLight;
+out vec3 vKeyDir;
 out float vShellLayer;
+out float vFogFactor;
 
 void main() {
     vec3 N = normalize(aNormal);
@@ -675,10 +806,18 @@ void main() {
     worldPos.xyz += worldN * (uShellLayer * uFurLength);
     worldPos.z -= (uShellLayer * uShellLayer) * uFurLength * uFurDroop;
 
+    vec3 baseLight;
+    vec3 shadowLight;
+    vec3 keyColor;
+    ComputeEmotionEngineLighting(worldPos.xyz, worldN, baseLight, shadowLight, vKeyDir, keyColor);
+    vVertexLight = baseLight + shadowLight;
+
     vLocalPos = aPos;
     vLocalNormal = N;
     vWorldNormal = worldN;
     vShellLayer = uShellLayer;
+    float dist = length(uCameraPos - worldPos.xyz);
+    vFogFactor = clamp((dist - uFogStartMeters) / max(uFogRangeMeters, 1.0), 0.0, 1.0);
 
     vec4 clip = uViewProj * worldPos;
     vec2 snapGrid = max(uGsResolution, vec2(320.0, 224.0)) * 0.5;
@@ -694,7 +833,10 @@ inline constexpr const char* kOgreFurFragmentShader = R"(
 in vec3 vLocalPos;
 in vec3 vLocalNormal;
 in vec3 vWorldNormal;
+in vec3 vVertexLight;
+in vec3 vKeyDir;
 in float vShellLayer;
+in float vFogFactor;
 
 uniform vec3 uRootColor;
 uniform vec3 uTipColor;
@@ -706,6 +848,13 @@ uniform float uRainFog;
 uniform float uRainWetness;
 uniform int uWireframe;
 uniform vec3 uWireframeColor;
+uniform float uShadowContrast;
+uniform float uExposure;
+uniform float uFogDensity;
+uniform vec3 uFogColor;
+uniform vec3 uColorGradeTint;
+uniform float uGsDitherStrength;
+uniform int uGs16BitQuantize;
 
 out vec4 FragColor;
 
@@ -713,6 +862,17 @@ float Hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
     p += dot(p, p + 34.5);
     return fract(p.x * p.y);
+}
+
+float Bayer4x4(ivec2 p) {
+    const int kBayer[16] = int[16](
+         0,  8,  2, 10,
+        12,  4, 14,  6,
+         3, 11,  1,  9,
+        15,  7, 13,  5
+    );
+    int idx = (p.y & 3) * 4 + (p.x & 3);
+    return (float(kBayer[idx]) / 16.0) - 0.5;
 }
 
 vec2 ComputeTriplanarUV(vec3 p, vec3 n) {
@@ -738,11 +898,24 @@ void main() {
         return;
     }
 
-    vec3 keyDir = normalize(vec3(0.55, -0.48, 0.82));
-    float ndl = 0.45 + 0.55 * max(dot(normalize(vWorldNormal), keyDir), 0.0);
+    // Per-strand tone variation + root occlusion (SotC baked AO in vertex colours) + soft wrap toward the key light
+    float strandTone = 0.88 + 0.24 * Hash21(floor(uv) + vec2(17.0, 3.0));
     float rootAo = mix(0.38, 1.0, vShellLayer);
-    vec3 col = mix(uRootColor, uTipColor, vShellLayer) * ndl * rootAo;
-    col = floor(clamp(col, 0.0, 1.0) * 31.0 + 0.5) / 31.0;
+    float wrap = 0.80 + 0.20 * clamp(dot(normalize(vWorldNormal), normalize(vKeyDir)) * 0.5 + 0.5, 0.0, 1.0);
+    vec3 light = pow(max(vVertexLight, vec3(0.01)), vec3(uShadowContrast));
+    vec3 col = mix(uRootColor, uTipColor, vShellLayer) * strandTone * rootAo * wrap * light;
+    col *= 1.0 - uRainWetness * 0.25 * (1.0 - vShellLayer); // wet fur clumps darker near the root
+
+    // The chosen fog colour is used as-is (rain makes the haze slightly brighter and greyer)
+    vec3 fogColor = mix(uFogColor * 0.85, mix(uFogColor, vec3(dot(uFogColor, vec3(0.333))), 0.4), clamp(uRainFog, 0.0, 1.0));
+    col = mix(col, fogColor, clamp(vFogFactor * uFogDensity, 0.0, 0.90));
+
+    col = col * uExposure * uColorGradeTint;
+    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+    col = clamp(col + Bayer4x4(ivec2(gl_FragCoord.xy)) * (uGsDitherStrength / 31.0), 0.0, 1.0);
+    if (uGs16BitQuantize == 1) {
+        col = floor(col * 31.0 + 0.5) / 31.0;
+    }
     FragColor = vec4(col, 1.0);
 }
 )";

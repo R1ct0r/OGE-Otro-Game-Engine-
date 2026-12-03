@@ -92,6 +92,7 @@ struct UIActions {
     bool ogreApplyTextureSettingsRequested = false;
     bool ogreBakeAllSceneRequested = false;
     bool addGodRayBoxRequested = false;
+    int loadOgreDemoIndex = -1; // 0..kOgreDemoCount-1 = load that built-in OGRE demo
 
     // NPC Companion panel actions
     bool importNpcFbxRequested = false;

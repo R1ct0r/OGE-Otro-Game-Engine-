@@ -133,6 +133,23 @@ int main(int argc, char** argv) {
         return dlgOk ? 0 : 1;
     }
 
+    // "OGE.exe proyecto.oge": open a project passed on the command line (e.g. double-click / drag onto the exe)
+    if (argc >= 2 && argv[1][0] != '-') {
+        const std::filesystem::path argPath(argv[1]);
+        std::error_code argEc;
+        if (std::filesystem::is_regular_file(argPath, argEc) && argPath.extension() == ".oge") {
+            const std::string projectPath = oge::PathToUtf8(std::filesystem::absolute(argPath, argEc));
+            oge::GameBundle startupProject;
+            std::string loadError;
+            if (oge::LoadOgeProject(projectPath, startupProject, &loadError)) {
+                state.LoadProjectIntoEngine(std::move(startupProject), projectPath);
+            } else {
+                state.statusMessage = loadError;
+                state.statusIsError = true;
+            }
+        }
+    }
+
     double lastTime = glfwGetTime();
 
     while (!glfwWindowShouldClose(window)) {

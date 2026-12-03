@@ -18,6 +18,7 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
+#include "scene/ogre_demo_scenes.hpp"
 
 namespace oge {
 
@@ -183,8 +184,17 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         if (ImGui::SliderFloat("Niebla Inicio", &og.fogStartMeters, 4.0f, 100.0f, "%.1f m")) markCustom();
         ImGui::SetNextItemWidth(145.0f);
         if (ImGui::SliderFloat("Densidad Niebla", &og.fogDensity, 0.0f, 2.0f, "%.2f")) markCustom();
+        ImGui::SetNextItemWidth(145.0f);
+        if (ImGui::SliderFloat("Niebla Alcance", &og.fogRangeMeters, 5.0f, 300.0f, "%.0f m")) markCustom();
         if (ImGui::ColorEdit3("Color Niebla", &og.fogColor.x, ImGuiColorEditFlags_NoInputs)) markCustom();
         if (ImGui::ColorEdit3("Grado Color", &og.colorGradeTint.x, ImGuiColorEditFlags_NoInputs)) markCustom();
+
+        ImGui::Separator();
+        ImGui::TextColored(ImVec4(0.55f, 0.80f, 1.0f, 1.0f), "Ambiente Hemisférico (VU1)");
+        if (ImGui::ColorEdit3("Cielo##OgreAmbSky", &og.ambientSkyColor.x, ImGuiColorEditFlags_NoInputs)) markCustom();
+        ImGui::SameLine();
+        if (ImGui::ColorEdit3("Suelo##OgreAmbGround", &og.ambientGroundColor.x, ImGuiColorEditFlags_NoInputs)) markCustom();
+        hint("Luz de relleno que llega desde arriba (cielo) y desde abajo (rebote del suelo).");
 
         ImGui::Separator();
         ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.40f, 1.0f), "LightBaker PS2 (AO + Rebote)");
@@ -200,6 +210,40 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         }
         ImGui::PopStyleColor();
         hint("Precalcula AO hemisférica, penumbra 5-tap y radiosity bounce en las mallas.");
+    }
+
+    if (ImGui::CollapsingHeader("Sombras en Tiempo Real", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox("Activar sombras dinámicas", &og.realtimeShadows)) markCustom();
+        if (og.realtimeShadows) {
+            const char* resLabels[] = {"256 (PS2 crudo)", "512 (PS2)", "1024 (Nítido)", "2048 (Alta)"};
+            int resIdx = og.shadowMapResolution <= 256 ? 0 : og.shadowMapResolution <= 512 ? 1 : og.shadowMapResolution <= 1024 ? 2 : 3;
+            ImGui::SetNextItemWidth(145.0f);
+            if (ImGui::Combo("Resolución##OgreShadowRes", &resIdx, resLabels, 4)) {
+                og.shadowMapResolution = 256 << resIdx;
+                markCustom();
+            }
+            ImGui::SetNextItemWidth(145.0f);
+            if (ImGui::SliderFloat("Intensidad##OgreShadow", &og.shadowStrength, 0.0f, 1.0f, "%.2f")) markCustom();
+            ImGui::SetNextItemWidth(145.0f);
+            if (ImGui::SliderFloat("Suavidad##OgreShadow", &og.shadowSoftness, 0.0f, 1.0f, "%.2f")) markCustom();
+            ImGui::SetNextItemWidth(145.0f);
+            if (ImGui::SliderFloat("Alcance Sol##OgreShadow", &og.shadowDistanceMeters, 5.0f, 150.0f, "%.0f m")) markCustom();
+        }
+        hint("La primera luz Sol o Foco con 'Proyectar Sombras' genera la sombra. Los objetos con luz horneada ya tienen sus sombras precalculadas.");
+    }
+
+    if (ImGui::CollapsingHeader("Demos OGRE", ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (int i = 0; i < kOgreDemoCount; ++i) {
+            char label[96];
+            std::snprintf(label, sizeof(label), "%d. %s##OgreDemo%d", i + 1, OgreDemoTitle(i), i);
+            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
+                actions.loadOgreDemoIndex = i;
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", OgreDemoDescription(i));
+            }
+        }
+        hint("Escenas de muestra generadas al instante. Reemplazan la escena actual: guarda tu trabajo antes de abrir una.");
     }
 
     if (ImGui::CollapsingHeader("5. GodRays Volumétricos (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {

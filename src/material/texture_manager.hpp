@@ -101,6 +101,9 @@ public:
         bool flipVertically = false
     );
 
+    /// Decodes an .exr/.hdr panorama on the CPU (no GPU upload) into a PS2-compressed HDRI texture entry.
+    static bool LoadHdriCpu(const std::string& filePath, LoadedTexture& outTexture, std::string* outError = nullptr);
+
     /// Saves top-to-bottom RGBA8 pixels to an uncompressed 32-bit TGA file cleanly.
     static bool SaveRgba8AsTga(
         const std::string& filePath,

@@ -287,19 +287,20 @@ int RunCharacterAlsSelfTest() {
     std::filesystem::remove(tempCharOge, ecDel);
 
     // 7. Test read-only in-memory import of an animation folder onto a character loaded from a
-    // saved project, plus UTF-8 accented folder path. Uses the repo's demo_personaje.oge (which
-    // always contains a character) instead of a personal work scene that may change.
+    // saved project. The project is generated here (the ALS character demo saved to a temp .oge),
+    // so the test never depends on a demo file that may be replaced.
     bool scene1aImportOk = true;
-    const std::string charProjectPath = oge::ProjectPathUtf8("demo_scenes/demo_personaje.oge");
-    if (!std::filesystem::exists(charProjectPath) ||
-        !std::filesystem::exists(oge::ProjectPathUtf8("character_and_animations"))) {
+    if (!std::filesystem::exists(oge::ProjectPathUtf8("character_and_animations"))) {
         oge::test::Skip("scene1aImportOk (animaciones sobre personaje de un .oge guardado)",
-                        "falta demo_scenes/demo_personaje.oge o character_and_animations");
+                        "falta la carpeta character_and_animations");
     } else {
+        const std::filesystem::path charProject = std::filesystem::temp_directory_path() / "oge_char_project_test.oge";
+        const std::string charProjectPath = oge::PathToUtf8(charProject);
         oge::Scene s1a;
         std::string err1a;
         int cnt1a = 0;
-        const bool loaded1a = oge::LoadOgeScene(charProjectPath, s1a, &err1a);
+        const bool loaded1a = oge::SaveOgeScene(charProjectPath, oge::CreateCharacterAlsDemoScene(), &err1a) &&
+                              oge::LoadOgeScene(charProjectPath, s1a, &err1a);
         if (loaded1a && s1a.characterAssets.empty()) err1a = "el proyecto no contiene ningun personaje";
         scene1aImportOk = loaded1a &&
                           !s1a.characterAssets.empty() &&
@@ -309,7 +310,9 @@ int RunCharacterAlsSelfTest() {
                               cnt1a,
                               &err1a) &&
                           cnt1a > 0;
-        if (!scene1aImportOk) std::cerr << "[OGE] scene1aImport (demo_personaje.oge) error: " << err1a << "\n";
+        if (!scene1aImportOk) std::cerr << "[OGE] scene1aImport (personaje guardado) error: " << err1a << "\n";
+        std::error_code ec1a;
+        std::filesystem::remove(charProject, ec1a);
     }
 
     bool utf8FolderImportOk = true;
