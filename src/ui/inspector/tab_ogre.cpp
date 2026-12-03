@@ -18,7 +18,6 @@
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
 #include "ui/editor_ui_internal.hpp"
-#include "scene/ogre_demo_scenes.hpp"
 
 namespace oge {
 
@@ -230,20 +229,6 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
             if (ImGui::SliderFloat("Alcance Sol##OgreShadow", &og.shadowDistanceMeters, 5.0f, 150.0f, "%.0f m")) markCustom();
         }
         hint("La primera luz Sol o Foco con 'Proyectar Sombras' genera la sombra. Los objetos con luz horneada ya tienen sus sombras precalculadas.");
-    }
-
-    if (ImGui::CollapsingHeader("Demos OGRE", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (int i = 0; i < kOgreDemoCount; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%d. %s##OgreDemo%d", i + 1, OgreDemoTitle(i), i);
-            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
-                actions.loadOgreDemoIndex = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", OgreDemoDescription(i));
-            }
-        }
-        hint("Escenas de muestra generadas al instante. Reemplazan la escena actual: guarda tu trabajo antes de abrir una.");
     }
 
     if (ImGui::CollapsingHeader("5. GodRays Volumétricos (PS2)", ImGuiTreeNodeFlags_DefaultOpen)) {

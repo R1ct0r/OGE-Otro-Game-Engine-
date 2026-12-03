@@ -6,7 +6,6 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
-#include "scene/pego_demo_scenes.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -185,20 +184,6 @@ void EditorUI::DrawInspectorTabAudio(InspectorTabContext& ctx) {
         }
     } else if (audioCount > 0) {
         hint("Selecciona una fuente de audio en la lista superior o en el espacio 3D.");
-    }
-
-    if (ImGui::CollapsingHeader("Demos Sonido", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (int i = 0; i < kSoundDemoCount; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%d. %s##SoundDemo%d", i + 1, SoundDemoTitle(i), i);
-            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
-                actions.loadSoundDemoIndex = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", SoundDemoDescription(i));
-            }
-        }
-        hint("Escena de muestra de sonido. Reemplaza la escena actual: guarda tu trabajo antes. Pulsa P para jugar.");
     }
     ImGui::EndTabItem();
 }

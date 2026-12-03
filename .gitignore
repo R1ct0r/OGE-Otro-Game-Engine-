@@ -21,3 +21,6 @@ __pycache__/
 
 # Blender auto-backups
 *.blend1
+
+# ZEGO: ZOZO ppf-contact-solver Windows bundle (~1 GB unpacked, downloaded locally)
+zego_solver/

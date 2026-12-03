@@ -6,7 +6,6 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
-#include "scene/pego_demo_scenes.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -153,20 +152,6 @@ void EditorUI::DrawInspectorTabEnvironment(InspectorTabContext& ctx) {
             ImGui::SliderFloat("Margen Culling", &gr.cullingMarginMeters, 0.4f, 4.0f, "%.2f m");
         }
         hint("El pasto se aparta solo al pasar el personaje, los NPC y los objetos dinamicos (cajas, pelotas).");
-    }
-
-    if (ImGui::CollapsingHeader("Demos Entorno", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (int i = 0; i < kEnvironmentDemoCount; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%d. %s##EnvDemo%d", i + 1, EnvironmentDemoTitle(i), i);
-            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
-                actions.loadEnvironmentDemoIndex = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", EnvironmentDemoDescription(i));
-            }
-        }
-        hint("Escenas de muestra de lluvia y pasto. Reemplazan la escena actual: guarda tu trabajo antes. Pulsa P para jugar.");
     }
     ImGui::EndTabItem();
 }

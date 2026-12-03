@@ -6,7 +6,6 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
-#include "scene/pego_demo_scenes.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -194,20 +193,6 @@ void EditorUI::DrawInspectorTabCharacter(InspectorTabContext& ctx) {
             }
         }
         ImGui::EndChild();
-    }
-
-    if (ImGui::CollapsingHeader("Demos Personaje", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (int i = 0; i < kCharacterDemoCount; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%d. %s##CharDemo%d", i + 1, CharacterDemoTitle(i), i);
-            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
-                actions.loadCharacterDemoIndex = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", CharacterDemoDescription(i));
-            }
-        }
-        hint("Escenas para probar el personaje y el companero NPC. Reemplazan la escena actual: guarda tu trabajo antes. Pulsa P para jugar.");
     }
     ImGui::EndTabItem();
 }

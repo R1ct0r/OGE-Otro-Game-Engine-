@@ -6,7 +6,6 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
-#include "scene/pego_demo_scenes.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -536,20 +535,6 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 }
             }
         }
-    }
-
-    if (ImGui::CollapsingHeader("Demos PEGO", ImGuiTreeNodeFlags_DefaultOpen)) {
-        for (int i = 0; i < kPegoDemoCount; ++i) {
-            char label[96];
-            std::snprintf(label, sizeof(label), "%d. %s##PegoDemo%d", i + 1, PegoDemoTitle(i), i);
-            if (ImGui::Button(label, ImVec2(-1.0f, 24.0f))) {
-                actions.loadPegoDemoIndex = i;
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", PegoDemoDescription(i));
-            }
-        }
-        hint("Escenas de muestra de fisicas y triggers. Reemplazan la escena actual: guarda tu trabajo antes de abrir una. Pulsa P para jugar.");
     }
     ImGui::EndTabItem();
 }
