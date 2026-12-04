@@ -21,7 +21,7 @@ namespace {
 
 constexpr int kMeshCount = kTerrainAssetCount * kTerrainAssetVariants;
 constexpr float kPlantDistance = 115.0f;
-constexpr float kTreeDetailDistance = 70.0f;
+constexpr float kTreeDetailNear = 65.0f, kTreeDetailFar = 105.0f; // The two versions of a tree blend in between
 
 const char* kFinishGlsl = R"(
 uniform int uOgreMode;
@@ -170,6 +170,14 @@ uniform float uTime;
 uniform float uWind;
 uniform int uPusherCount;
 uniform vec4 uPushers[8];
+uniform vec3 uTails[8];       // Where each one was a moment ago: plants rise again behind it
+uniform float uTall;
+uniform float uFlex;          // Largest lean, radians
+uniform float uReach;
+uniform int uGrow;            // Grass grows with the distance, the rest dissolves
+uniform int uLod;             // 1 near version, 2 far version
+uniform vec2 uLodBand;
+uniform int uOneHaze;
 uniform vec3 uGroundTint;
 uniform vec3 uLeafTint;
 uniform float uLeafTurn;
@@ -183,26 +191,48 @@ out vec3 vSun;
 out float vUp;
 out float vFogDist;
 out vec4 vShadowCoord;
+flat out vec2 vKeep;
+out float vNear;
+out vec3 vToEye;
 float Hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
     float c = cos(iYawTint.x), s = sin(iYawTint.x);
     mat2 r = mat2(c, s, -s, c);
     float far = distance(uCameraPos, iPosScale.xyz);
-    float scale = iPosScale.w * (1.0 - smoothstep(uFade.x, uFade.y, far));
+    float gone = smoothstep(uFade.x, uFade.y, far);
+    float scale = iPosScale.w * (uGrow == 1 ? 1.0 - gone : 1.0);
+    float other = uLod == 0 ? 0.0 : smoothstep(uLodBand.x, uLodBand.y, far);
+    vKeep = vec2(uLod == 2 ? 1.0 - other : 0.0, uGrow == 1 ? 1.0 : min(1.0 - gone, uLod == 1 ? 1.0 - other : 1.0));
     vec3 local = aPos;
     local.z *= uHeight;
     vec3 p = vec3(r * local.xy, local.z) * scale + iPosScale.xyz;
     vec3 N = normalize(vec3(r * aNormal.xy, aNormal.z));
     if (aMisc.y > 0.0) {
         float phase = uTime * 1.7 + dot(iPosScale.xy, vec2(0.23, 0.17)) + dot(aPos, vec3(0.6));
-        p.xy += vec2(0.8, 0.45) * (sin(phase) + 0.4 * sin(phase * 2.7)) * aMisc.y * uWind * 0.55;
-        for (int i = 0; i < uPusherCount; ++i) {
-            vec2 d = iPosScale.xy - uPushers[i].xy;
-            float l = length(d), k = 1.0 - clamp(l / max(uPushers[i].w + 0.25, 0.1), 0.0, 1.0);
-            if (abs(iPosScale.z - uPushers[i].z) < 1.0) {
-                p.xy += (l > 1e-3 ? d / l : vec2(1.0, 0.0)) * k * min(aMisc.y * 2.2, 0.7);
-                p.z -= k * aMisc.y * 0.7;
+        p.xy += vec2(0.8, 0.45) * (sin(phase) + 0.4 * sin(phase * 2.7)) * aMisc.y * uWind * 0.55 * clamp(aPos.z / uTall, 0.0, 1.0);
+        if (uFlex > 0.0) {
+            vec2 lean = vec2(0.0);
+            float stir = 0.0, rise = clamp(aPos.z / uTall, 0.0, 1.0);
+            for (int i = 0; i < uPusherCount; ++i) {
+                vec2 path = uTails[i].xy - uPushers[i].xy, d = iPosScale.xy - uPushers[i].xy;
+                float len = length(path), t = clamp(dot(d, path) / max(len * len, 1e-4), 0.0, 1.0);
+                d -= path * t;
+                float l = length(d), r = uPushers[i].w + 0.2 + uReach * iPosScale.w;
+                float k = (1.0 - smoothstep(0.1 * r, r, l)) * (1.0 - smoothstep(0.5, 1.5, abs(iPosScale.z - uPushers[i].z)));
+                // Aside and forward, never jumping from one side to the other. Behind, it springs back.
+                lean += (d / (l + 0.15) - path / (len + 0.4) * 0.7) * k * (1.0 - t) * mix(1.0, cos(t * 8.0), 0.35);
+                stir += k * clamp(len, 0.0, 1.0);
+                if (uReach > 0.5) { // Leaves of a bush give way around the body
+                    vec2 v = p.xy - uPushers[i].xy;
+                    float o = length(v), in_ = max(uPushers[i].w * 0.9 - o, 0.0);
+                    p.xy += v / max(o, 0.05) * in_ * 0.75 * step(p.z - uPushers[i].z, 2.0);
+                }
             }
+            float m = length(lean), angle = uFlex * m / (0.35 + m) * 1.35 * (0.45 + 0.55 * rise);
+            float h = max(local.z, 0.0) * scale;
+            p.xy += lean / max(m, 1e-3) * sin(angle) * h;
+            p.z -= (1.0 - cos(angle)) * h;
+            p.xy += vec2(sin(uTime * 13.0 + aPos.z * 7.0 + iPosScale.x), cos(uTime * 11.0 + aPos.x * 7.0)) * min(stir, 1.0) * rise * 0.03;
         }
     }
     vec3 tint = iYawTint.yzw;
@@ -222,7 +252,9 @@ void main() {
     vColor = tint * aMisc.x;
     vUp = N.z;
     vUv = aUv;
-    vFogDist = distance(uCameraPos, p);
+    vFogDist = uOneHaze == 1 ? far : distance(uCameraPos, p); // One haze for the whole plant: no floating pieces
+    vToEye = uCameraPos - p;
+    vNear = aMisc.z > 0.5 ? distance(uCameraPos, p) : 1e3;
     vShadowCoord = uShadowViewProj * vec4(p, 1.0);
     gl_Position = uViewProj * vec4(p, 1.0);
 }
@@ -237,6 +269,10 @@ in vec3 vSun;
 in float vUp;
 in float vFogDist;
 in vec4 vShadowCoord;
+flat in vec2 vKeep;
+in float vNear;
+in vec3 vToEye;
+uniform int uCrown;
 uniform sampler2D uAtlas;
 uniform int uDepthOnly;
 uniform vec3 uHaze;
@@ -250,6 +286,14 @@ void main() {
     vec4 t = texture(uAtlas, vUv);
     if (t.a < 0.42) discard;
     if (uDepthOnly == 1) { FragColor = vec4(1.0); return; }
+    float grain = Bayer4x4(ivec2(gl_FragCoord.xy)) + 0.53125;
+    float keep = smoothstep(0.3, 1.5, vNear); // Leaves touching the camera dissolve
+    if (uCrown == 1 && vNear < 999.0) { // A bunch of leaves seen edge-on would look like a spike
+        vec3 face = cross(dFdx(vToEye), dFdy(vToEye));
+        keep = min(keep, smoothstep(0.10, 0.32, abs(dot(face, vToEye)) / max(length(face) * length(vToEye), 1e-9)));
+    }
+    if (clamp((t.g - 0.25) * 1.7, 0.02, 0.98) > keep) discard; // Leaf by leaf, not in dots
+    if (grain < vKeep.x || grain > vKeep.y) discard;
     vec3 col = t.rgb * vColor;
     col = mix(col, vec3(0.86, 0.90, 0.95), uSnow * smoothstep(0.35, 0.85, vUp) * 0.85);
     col *= (1.0 - 0.25 * uWet) * (vLight + vSun * SunVisible(vShadowCoord));
@@ -350,6 +394,7 @@ uniform vec3 uSkyTop;
 uniform vec3 uHaze;
 uniform vec3 uSunDir;
 uniform float uCloud;
+uniform float uVeil;
 uniform float uTime;
 out vec4 FragColor;
 #pragma finish
@@ -372,6 +417,7 @@ void main() {
     float lit = smoothstep(-0.12, 0.16, shape - Fbm(p + uSunDir.xy * 0.16));
     vec3 cloud = mix(mix(uSkyTop, uHaze, 0.65) * 0.86, min(uHaze * 1.16 + 0.05, vec3(1.0)), lit);
     col = mix(col, cloud, body * smoothstep(0.03 + low, 0.22 + low * 1.6, up) * 0.9);
+    col = mix(col, uHaze, uVeil * (1.0 - 0.2 * up));
     FragColor = vec4(Finish(col), 1.0);
 }
 )";
@@ -448,6 +494,8 @@ struct TerrainRenderData {
     std::unordered_map<uint32_t, GpuMesh> bridges;
     std::array<std::vector<TerrainInstance>, kMeshCount * 2> batches;
     std::vector<TerrainInstance> merged;
+    std::vector<std::pair<glm::vec3, glm::vec3>> bodies; // Position and tail of what pushes the plants
+    float lastTime = 0.0f;
     uint32_t frame = 0;
 
     bool Initialize() {
@@ -603,6 +651,7 @@ void Renderer::BindTerrainShader(const Shader& sh, const Scene& scene, const glm
     sh.SetFloat("uWet", a.wet);
     sh.SetFloat("uWind", a.wind);
     sh.SetFloat("uCloud", a.cloud);
+    sh.SetFloat("uVeil", a.veil);
     sh.SetInt("uDepthOnly", 0);
     UploadLightsToShader(sh, scene);
     BindShadowUniforms(sh, scene);
@@ -653,6 +702,20 @@ void Renderer::DrawTerrainGround(const glm::mat4& viewProj, const Scene& scene, 
     glBindVertexArray(0);
 }
 
+/// How far a plant leans when something walks through it, and its own radius.
+static glm::vec2 PlantFlex(TerrainAsset a) {
+    switch (a) {
+    case TerrainAsset::Grass: return {1.15f, 0.0f};
+    case TerrainAsset::Flower: return {0.95f, 0.1f};
+    case TerrainAsset::Reed: return {0.75f, 0.15f};
+    case TerrainAsset::Fern: return {0.6f, 0.4f};
+    case TerrainAsset::DryBush: return {0.45f, 0.3f};
+    case TerrainAsset::Mushroom: return {0.25f, 0.0f};
+    case TerrainAsset::Bush: return {0.22f, 0.6f};
+    default: return {0.0f, 0.0f};
+    }
+}
+
 void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool withPlants) {
     TerrainRenderData& d = *terrain_;
     const TerrainWorld& world = *scene.terrainWorld;
@@ -663,6 +726,8 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
     glBindTexture(GL_TEXTURE_2D, d.atlas);
     sh.SetInt("uAtlas", 0);
     sh.SetVec3("uCameraPos", eye);
+    sh.SetInt("uOneHaze", 1);
+    sh.SetVec2("uLodBand", glm::vec2(kTreeDetailNear, kTreeDetailFar));
 
     for (auto& b : d.batches) b.clear();
     auto visible = [&](const TerrainCell& c) {
@@ -680,7 +745,10 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
             for (const auto& i : g.items) {
                 const float dist = glm::length(i.pos - eye);
                 if (dist > (plant ? kPlantDistance : maxDistance)) continue;
-                d.batches[id + (tree && dist > kTreeDetailDistance ? kMeshCount : 0)].push_back(i);
+                // Shadows use one version; on screen both are drawn while one dissolves into the other
+                const float swap = withPlants ? kTreeDetailFar : 0.5f * (kTreeDetailNear + kTreeDetailFar);
+                if (!tree || dist < swap) d.batches[id].push_back(i);
+                if (tree && (withPlants ? dist > kTreeDetailNear : dist >= swap)) d.batches[id + kMeshCount].push_back(i);
             }
         }
     }
@@ -739,6 +807,13 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
         const float reach = grass ? set.grassDistance : (asset >= TerrainAsset::Bush || asset == TerrainAsset::RockSmall) ? kPlantDistance : set.treeDistance;
         sh.SetVec2("uFade", glm::vec2(reach * 0.86f, reach));
         sh.SetFloat("uHeight", grass ? set.grassHeight : 1.0f);
+        sh.SetInt("uGrow", grass ? 1 : 0);
+        sh.SetInt("uCrown", asset <= TerrainAsset::Cactus || asset == TerrainAsset::Bush ? 1 : 0);
+        sh.SetInt("uLod", asset <= TerrainAsset::Cactus ? (i < kMeshCount ? 1 : 2) : 0);
+        sh.SetFloat("uTall", std::max(TerrainAssetLibrary::Instance().Get(asset, static_cast<int>(id % kTerrainAssetVariants)).height, 0.1f));
+        const glm::vec2 flex = PlantFlex(asset);
+        sh.SetFloat("uFlex", flex.x);
+        sh.SetFloat("uReach", flex.y);
         const GpuMesh& m = i < kMeshCount ? d.nearMesh[id] : d.farMesh[id];
         glBindVertexArray(m.vao);
         glBindBuffer(GL_ARRAY_BUFFER, d.instanceVbo);
@@ -748,6 +823,11 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
     }
     sh.SetVec2("uFade", glm::vec2(1e8f, 2e8f));
     sh.SetFloat("uHeight", 1.0f);
+    sh.SetInt("uLod", 0);
+    sh.SetInt("uGrow", 0);
+    sh.SetInt("uCrown", 0);
+    sh.SetInt("uOneHaze", 0);
+    sh.SetFloat("uFlex", 0.0f);
     for (const auto& c : world.Cells()) {
         if (c->bridgeMesh.empty() || !visible(*c)) continue;
         const GpuMesh& m = d.Bridge(*c);
@@ -768,13 +848,31 @@ void Renderer::DrawTerrain(const glm::mat4& viewProj, const glm::vec3& camPos, c
     DrawTerrainGround(viewProj, scene, camPos, 1e9f);
     BindTerrainShader(terrain_->prop, scene, viewProj, camPos, ogreMode, time);
     std::vector<glm::vec4> pushers;
+    std::vector<std::pair<glm::vec3, glm::vec3>> bodies;
     CollectGrassPushers(scene, camPos, pushers);
     terrain_->prop.SetInt("uPusherCount", static_cast<int>(pushers.size()));
     for (size_t i = 0; i < pushers.size(); ++i) {
         char name[24];
         std::snprintf(name, sizeof(name), "uPushers[%d]", static_cast<int>(i));
         terrain_->prop.SetVec4(name, pushers[i]);
+        // Each body drags a tail that catches up with it
+        const glm::vec3 p(pushers[i]);
+        glm::vec3 tail = p;
+        float best = 1.5f;
+        for (const auto& old : terrain_->bodies) {
+            if (glm::distance(old.first, p) < best) {
+                best = glm::distance(old.first, p);
+                tail = old.second;
+            }
+        }
+        tail += (p - tail) * (1.0f - std::exp(-std::clamp(time - terrain_->lastTime, 0.0f, 0.1f) * 3.2f));
+        if (const float len = glm::distance(tail, p); len > 3.0f) tail = p + (tail - p) * (3.0f / len);
+        bodies.emplace_back(p, tail);
+        std::snprintf(name, sizeof(name), "uTails[%d]", static_cast<int>(i));
+        terrain_->prop.SetVec3(name, tail);
     }
+    terrain_->bodies.swap(bodies);
+    terrain_->lastTime = time;
     DrawTerrainProps(viewProj, scene, camPos, scene.terrainWorld->Settings().treeDistance, true);
 }
 

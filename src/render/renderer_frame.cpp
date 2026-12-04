@@ -779,6 +779,13 @@ void Renderer::RenderScene(
             motionVec = (curNdc - prevNdc) * 0.5f;
         }
     }
+    // On open terrain a quick turn would show the previous image as ghost trees instead of a blur
+    float trail = 1.0f;
+    if (scene.terrainWorld && hasPrevOgreViewProj_) {
+        const glm::vec3 eye = camera.Position();
+        const glm::vec4 ahead = prevOgreViewProj_ * glm::vec4(eye + glm::normalize(camera.Target() - eye) * 500.0f, 1.0f);
+        trail = ahead.w > 1e-3f ? 1.0f - glm::smoothstep(0.008f, 0.035f, glm::length(glm::vec2(ahead) / ahead.w) * 0.5f) : 0.0f;
+    }
 
     RenderOgreShadowMap(camera, scene, materials);
 
@@ -826,7 +833,7 @@ void Renderer::RenderScene(
     ogreCompositeShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
     ogreCompositeShader_.SetFloat("uBloomIntensity", effBloom);
     ogreCompositeShader_.SetFloat("uBlurIntensity", std::max(ogreBlurIntensity, og.defocusBlur));
-    ogreCompositeShader_.SetFloat("uMotionBlur", og.motionBlurAmount);
+    ogreCompositeShader_.SetFloat("uMotionBlur", og.motionBlurAmount * trail);
     ogreCompositeShader_.SetVec2("uMotionVec", motionVec);
     ogreCompositeShader_.SetInt("uHasHistory", (hasPrevOgreViewProj_ && ogreHistoryTex_ != 0) ? 1 : 0);
     ogreCompositeShader_.SetFloat("uRcaChroma", og.rcaCompositeChroma);

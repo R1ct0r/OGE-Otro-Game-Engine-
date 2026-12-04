@@ -30,6 +30,7 @@ int RunTerrainSelfTest();
 int GenerateTerrainDemo(const std::string& path);
 int ListTerrainPlaces(int seed);
 int RunTerrainShots(const std::string& listPath);
+int RunTerrainFilm(const std::string& spec);
 int RunAddonsSelfTest(const std::string& savePath = std::string());
 } // namespace oge_editor
 

@@ -84,7 +84,7 @@ struct TerrainCameraShot {
 
 } // namespace
 
-/// Prints where the bridges, waterfalls and lakes of a seed are.
+/// Prints where the bridges, waterfalls and some plants and rocks of a seed are.
 int ListTerrainPlaces(int seed) {
     oge::Scene s;
     s.terrain.enabled = true;
@@ -97,6 +97,13 @@ int ListTerrainPlaces(int seed) {
                 const auto r = g.PathEdge(x, y, d);
                 if (r) for (const auto& b : r->bridges) std::cout << "puente " << b.a.x << " " << b.a.y << " -> " << b.b.x << " " << b.b.y << "\n";
             }
+        }
+    }
+    int seen[oge::kTerrainAssetCount] = {};
+    for (int c = 0; c < 16; ++c) {
+        const auto cell = s.terrainWorld->ChunkObjects(c % 4 - 2, c / 4 - 2, true);
+        for (const auto& k : cell->groups) {
+            if (!k.items.empty() && seen[static_cast<int>(k.asset)]++ < 4) std::cout << "objeto " << static_cast<int>(k.asset) << " en " << k.items[0].pos.x << " " << k.items[0].pos.y << "\n";
         }
     }
     for (float y = -700.0f; y < 700.0f; y += 3.0f) {
@@ -131,6 +138,67 @@ int RunTerrainShots(const std::string& listPath) {
         out << "P6\n" << kW << " " << kH << "\n255\n";
         for (int r = kH - 1; r >= 0; --r) out.write(reinterpret_cast<const char*>(px.data()) + static_cast<size_t>(r) * kW * 3, kW * 3);
         std::cout << file << "  " << ms << " ms/cuadro, " << shot.renderer.LastFrameDrawnCount() << " dibujos, suelo " << z << "\n";
+    }
+    scene.terrainWorld.reset();
+    shot.Close();
+    return 0;
+}
+
+/// Films a run with everything at its shortest (view, season, weather), to look for jumps between frames.
+/// spec: "prefix seed x y yaw speed seconds every season weather auto camDistance"
+int RunTerrainFilm(const std::string& spec) {
+    std::istringstream in(spec);
+    std::string prefix;
+    oge::Scene scene;
+    TerrainCameraShot shot;
+    if (!shot.Open() || !oge::CreateTerrainDemoScene(scene)) return 1;
+    std::erase_if(scene.objects, [](const oge::SceneObject& o) { return o.shape == oge::ShapeType::Light; });
+    float x = 0, y = 0, yaw = 0, speed = 5, seconds = 5, dist = 5;
+    int every = 10, automatic = 0;
+    in >> prefix >> scene.terrain.seed >> x >> y >> yaw >> speed >> seconds >> every >> scene.terrain.season >> scene.terrain.weather >> automatic >> dist;
+    scene.terrain.viewDistance = 300.0f;
+    scene.terrain.treeDistance = 230.0f;
+    scene.terrain.grassDistance = 100.0f;
+    scene.terrain.seasonAuto = scene.terrain.weatherAuto = automatic != 0;
+    scene.terrain.seasonMinutes = scene.terrain.weatherMinutes = 0.5f;
+    oge::SyncTerrain(scene);
+    shot.renderer.UploadSceneAssets(scene);
+    oge::SceneObject* hero = nullptr;
+    for (auto& o : scene.objects) {
+        if (o.shape == oge::ShapeType::Character) hero = &o;
+    }
+    oge::Camera cam;
+    const oge::ViewportRect vp{0, 0, kW, kH};
+    const oge::TransformGuideOverlay guide{};
+    const int frames = static_cast<int>(seconds * 60.0f);
+    for (int f = -60; f < frames; ++f) {
+        const float t = static_cast<float>(f + 60) / 60.0f;
+        cam.FrameScene({x, y, scene.terrainWorld->HeightAt({x, y}) + 1.2f}, dist, yaw, 0.25f);
+        if (f >= 0) {
+            const glm::vec2 ahead = glm::normalize(glm::vec2(cam.Forward())) * speed / 60.0f;
+            x += ahead.x;
+            y += ahead.y;
+        }
+        const glm::vec3 feet(x, y, scene.terrainWorld->HeightAt({x, y}));
+        if (hero) {
+            hero->position = feet;
+            hero->rotation = glm::angleAxis(std::atan2(cam.Forward().y, cam.Forward().x) + 1.5708f, glm::vec3(0, 0, 1));
+        }
+        cam.FrameScene(feet + glm::vec3(0, 0, 1.2f), dist, yaw, 0.25f);
+        cam.SetFarPlane(550.0f);
+        auto draw = [&] { shot.renderer.RenderScene(cam, kW, kH, vp, scene, shot.materials, shot.textures, 0, oge::RenderMode::OGRE, t, 0.3f, 0.0f, guide, true); };
+        draw();
+        for (int i = 0; i < 400 && f == -60 && scene.terrainWorld->Busy(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            draw();
+        }
+        if (f < 0 || f % every) continue;
+        std::vector<uint8_t> px(static_cast<size_t>(kW * kH * 3));
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(0, 0, kW, kH, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+        std::ofstream out(prefix + std::to_string(1000 + f / every) + ".ppm", std::ios::binary);
+        out << "P6\n" << kW << " " << kH << "\n255\n";
+        for (int r = kH - 1; r >= 0; --r) out.write(reinterpret_cast<const char*>(px.data()) + static_cast<size_t>(r) * kW * 3, kW * 3);
     }
     scene.terrainWorld.reset();
     shot.Close();

@@ -110,6 +110,7 @@ void TerrainWorld::ApplyLook(const TerrainSettings& settings) {
     if (settings == applied_) return;
     applied_ = settings;
     settings_ = settings;
+    weatherSlot_ = -1;
     ClampTerrainSettings(settings_);
 }
 
@@ -266,9 +267,11 @@ void TerrainWorld::Select(int level, int ix, int iy, const glm::vec3& eye) {
 
 void TerrainWorld::Update(const glm::vec3& eye, float timeSeconds, bool playing) {
     UpdateAtmosphere(timeSeconds, playing);
-    if (frame_ % 30 == 0 && playing && settings_.weatherAuto) {
+    const int slot = playing && settings_.weatherAuto ? static_cast<int>(playClock_ / (settings_.weatherMinutes * 60.0f)) : -1;
+    const bool choose = slot >= 0 && slot != weatherSlot_; // Once per period: another biome does not change it halfway
+    weatherSlot_ = slot;
+    if (choose) {
         const TerrainSample here = generator_->Sample(glm::vec2(eye));
-        const int slot = static_cast<int>(playClock_ / (settings_.weatherMinutes * 60.0f));
         const float r = Hash01(slot, 17, generator_->Seed());
         const float dry = Smooth(0.35f, 0.15f, here.humidity);
         int w = r < 0.42f + 0.3f * dry ? 0 : r < 0.66f + 0.25f * dry ? 1 : r < 0.84f + 0.14f * dry ? 2 : r < 0.92f ? 3 : 4;
@@ -790,14 +793,14 @@ void TerrainWorld::UpdateAtmosphere(float timeSeconds, bool playing) {
         {{1.00f, 1.00f, 1.00f}, {1.00f, 1.00f, 1.00f}, {1.04f, 1.01f, 0.94f}, 0.0f, 0.0f, 0.0f},
         {{1.16f, 0.94f, 0.76f}, {1.00f, 1.00f, 1.00f}, {1.04f, 0.97f, 0.86f}, 1.0f, 0.15f, 0.0f},
         {{0.96f, 0.92f, 0.90f}, {0.90f, 0.86f, 0.80f}, {0.92f, 0.96f, 1.06f}, 1.0f, 1.0f, 0.72f}};
-    struct WeatherLook { glm::vec3 top, horizon, light; float cloud, rain, snowfall, wet, view; };
+    struct WeatherLook { glm::vec3 top, horizon, light; float cloud, rain, snowfall, wet, view, reach, veil; }; // view: part of the view distance, at least reach meters
     static const WeatherLook kWeather[kTerrainWeatherCount] = {
-        {{0.24f, 0.44f, 0.72f}, {0.78f, 0.80f, 0.72f}, {1.00f, 1.00f, 1.00f}, 0.34f, 0.0f, 0.0f, 0.0f, 1.00f},
-        {{0.42f, 0.50f, 0.60f}, {0.70f, 0.72f, 0.70f}, {0.84f, 0.86f, 0.90f}, 0.72f, 0.0f, 0.0f, 0.0f, 0.85f},
-        {{0.34f, 0.39f, 0.45f}, {0.52f, 0.56f, 0.58f}, {0.66f, 0.70f, 0.76f}, 0.92f, 0.6f, 0.0f, 0.8f, 0.55f},
-        {{0.18f, 0.21f, 0.27f}, {0.34f, 0.38f, 0.42f}, {0.48f, 0.53f, 0.62f}, 1.00f, 1.0f, 0.0f, 1.0f, 0.42f},
-        {{0.60f, 0.64f, 0.66f}, {0.70f, 0.73f, 0.73f}, {0.80f, 0.83f, 0.86f}, 0.90f, 0.0f, 0.0f, 0.25f, 0.075f},
-        {{0.58f, 0.63f, 0.70f}, {0.78f, 0.82f, 0.87f}, {0.82f, 0.87f, 0.95f}, 0.90f, 0.0f, 0.8f, 0.0f, 0.45f}};
+        {{0.24f, 0.44f, 0.72f}, {0.78f, 0.80f, 0.72f}, {1.00f, 1.00f, 1.00f}, 0.34f, 0.0f, 0.0f, 0.0f, 1.00f, 0.0f, 0.0f},
+        {{0.42f, 0.50f, 0.60f}, {0.70f, 0.72f, 0.70f}, {0.84f, 0.86f, 0.90f}, 0.72f, 0.0f, 0.0f, 0.0f, 0.85f, 300.0f, 0.0f},
+        {{0.34f, 0.39f, 0.45f}, {0.52f, 0.56f, 0.58f}, {0.66f, 0.70f, 0.76f}, 0.92f, 0.6f, 0.0f, 0.8f, 0.55f, 260.0f, 0.1f},
+        {{0.18f, 0.21f, 0.27f}, {0.34f, 0.38f, 0.42f}, {0.48f, 0.53f, 0.62f}, 1.00f, 1.0f, 0.0f, 1.0f, 0.42f, 220.0f, 0.1f},
+        {{0.60f, 0.64f, 0.66f}, {0.70f, 0.73f, 0.73f}, {0.80f, 0.83f, 0.86f}, 0.90f, 0.0f, 0.0f, 0.25f, 0.075f, 110.0f, 1.0f},
+        {{0.58f, 0.63f, 0.70f}, {0.78f, 0.82f, 0.87f}, {0.82f, 0.87f, 0.95f}, 0.90f, 0.0f, 0.8f, 0.0f, 0.45f, 220.0f, 0.5f}};
 
     TerrainAtmosphere a;
     a.skyTop = a.skyHorizon = a.lightTint = a.groundTint = a.leafTint = glm::vec3(0.0f);
@@ -812,9 +815,9 @@ void TerrainWorld::UpdateAtmosphere(float timeSeconds, bool playing) {
         a.snow += kSeason[i].snow * sw[i];
     }
     float sum = 0.0f, view = 0.0f;
-    for (float w : weather_) sum += w;
+    for (float w : weather_) sum += Smooth(0.0f, 1.0f, w);
     for (size_t i = 0; i < weather_.size(); ++i) {
-        const float w = weather_[i] / std::max(sum, 1e-4f);
+        const float w = Smooth(0.0f, 1.0f, weather_[i]) / std::max(sum, 1e-4f);
         a.skyTop += kWeather[i].top * w;
         a.skyHorizon += kWeather[i].horizon * w;
         a.lightTint += kWeather[i].light * w;
@@ -822,12 +825,14 @@ void TerrainWorld::UpdateAtmosphere(float timeSeconds, bool playing) {
         a.rain += kWeather[i].rain * w;
         a.snowfall += kWeather[i].snowfall * w;
         a.wet += kWeather[i].wet * w;
-        view += kWeather[i].view * w;
+        a.veil += kWeather[i].veil * w;
+        // Blended as a proportion: the fog closes in at an even pace
+        view += std::log(std::min(std::max(settings_.viewDistance * kWeather[i].view, kWeather[i].reach), settings_.viewDistance)) * w;
     }
     a.snow = std::max(a.snow, 0.6f * a.snowfall);
     a.lightTint *= seasonLight;
     a.skyHorizon *= glm::mix(glm::vec3(1.0f), seasonLight, 0.7f);
-    a.hazeEnd = settings_.viewDistance * view * 0.98f;
+    a.hazeEnd = std::exp(view) * 0.98f;
     a.hazeStart = a.hazeEnd * Lerp(0.6f, 0.02f, settings_.haze);
     a.wind = settings_.windStrength * (1.0f + a.rain);
     atmosphere_ = a;

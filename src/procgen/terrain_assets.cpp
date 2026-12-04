@@ -72,18 +72,22 @@ struct Builder {
         Quad(v);
     }
 
+    int step = 1;
+
     void Crown(const glm::vec3& c, const glm::vec3& r, int cards, float size, int tile, TerrainSurface surface, Rng& rng) {
         for (int i = 0; i < cards; ++i) {
             const float z = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(cards);
             const float a = static_cast<float>(i) * 2.39996f + rng.Range(-0.3f, 0.3f);
             const float s = std::sqrt(1.0f - z * z);
             const glm::vec3 dir(std::cos(a) * s, std::sin(a) * s, z);
-            const glm::vec3 p = c + dir * r * rng.Range(0.52f, 0.82f);
+            const float tip = Smooth(0.6f, 1.0f, std::abs(z)); // Cards at the poles stay inside: no stray leaves sticking out
+            const glm::vec3 p = c + dir * r * (rng.Range(0.52f, 0.82f) - 0.22f * tip);
             // Facing out, with some tilt: full crown from every side
-            glm::vec3 n = glm::normalize(dir + glm::vec3(rng.Range(-0.45f, 0.45f), rng.Range(-0.45f, 0.45f), rng.Range(-0.2f, 0.5f)));
-            if (std::abs(n.z) > 0.92f) n = glm::normalize(n + glm::vec3(0.5f, 0.2f, 0.0f));
+            glm::vec3 n = glm::normalize(dir + glm::vec3(rng.Range(-0.3f, 0.3f), rng.Range(-0.3f, 0.3f), rng.Range(-0.2f, 0.3f)));
+            if (std::abs(n.z) > 0.85f) n = glm::normalize(glm::vec3(n.x + 0.6f, n.y + 0.25f, n.z));
             const glm::vec3 right = glm::normalize(glm::cross(glm::vec3(0, 0, 1), n));
-            const float k = size * rng.Range(0.85f, 1.2f);
+            const float k = size * rng.Range(0.85f, 1.15f) * (1.0f - 0.25f * tip);
+            if (i % step != 0) continue; // The far version is the same crown with fewer, larger cards
             Card(p, right * k, glm::cross(n, right) * k, tile, c, std::max(r.x, r.z), 0.35f, surface);
         }
     }
@@ -98,7 +102,7 @@ struct Builder {
             std::array<TerrainAssetVertex, 4> v;
             const float su[4] = {-1, 1, 1, -1}, sv[4] = {0, 0, 1, 1};
             for (size_t k = 0; k < 4; ++k) {
-                v[k].pos = off + x * (su[k] * width * 0.5f) + (glm::vec3(0, 0, height) + top) * sv[k];
+                v[k].pos = off + x * (su[k] * width * 0.5f) + (glm::vec3(0, 0, height) + top) * sv[k] - glm::vec3(0, 0, 0.05f * height);
                 v[k].normal = glm::normalize(glm::vec3(x.x * su[k] * 0.25f, x.y * su[k] * 0.25f, 1.0f));
                 v[k].uv = Uv(tile, su[k] * 0.5f + 0.5f, 1.0f - sv[k]);
                 v[k].shade = sv[k] > 0.5f ? 1.1f : 0.62f;
@@ -134,8 +138,9 @@ struct Builder {
             const float t = static_cast<float>(i) / static_cast<float>(rings); // 0 top .. 1 bottom
             const float a = kTau * static_cast<float>(k % sides) / static_cast<float>(sides) + 0.35f * static_cast<float>(i & 1);
             const float s = std::sin(t * 2.35f + 0.18f);
+            if (i == 0) return glm::vec3(0.0f, 0.0f, size.z); // Closed at the top
             glm::vec3 d(std::cos(a) * s, std::sin(a) * s, std::cos(t * 2.35f));
-            const float n = (i == 0) ? 0.0f : Hash01(i, k % sides, seed) - 0.5f;
+            const float n = Hash01(i, k % sides, seed) - 0.5f;
             return d * size * (1.0f + 0.42f * n);
         };
         auto face = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c, const glm::vec2& ua, const glm::vec2& ub, const glm::vec2& uc) {
@@ -157,6 +162,12 @@ struct Builder {
             for (int k = 0; k < sides; ++k) {
                 const glm::vec3 a = point(i, k), b = point(i, k + 1), c = point(i + 1, k + 1), d = point(i + 1, k);
                 const float u0 = (k & 1) ? 1.0f : 0.0f, v0 = static_cast<float>(i) / static_cast<float>(rings), v1 = static_cast<float>(i + 1) / static_cast<float>(rings);
+                if (i == 0) { // Cap: painted from above, without a pinch at the tip
+                    auto flat = [&](const glm::vec3& q) { return glm::clamp(glm::vec2(0.5f) + 0.5f * glm::vec2(q) / glm::vec2(size), 0.0f, 1.0f); };
+                    face(a, d, c, flat(a), flat(d), flat(c));
+                    pts.push_back(d);
+                    continue;
+                }
                 face(a, d, c, {u0, v0}, {u0, v1}, {1.0f - u0, v1});
                 face(a, c, b, {u0, v0}, {1.0f - u0, v1}, {1.0f - u0, v0});
                 pts.push_back(d);
@@ -179,39 +190,42 @@ void Branches(Builder& b, Rng& rng, int count, float z0, float z1, float length,
 void BuildTree(TerrainAsset kind, int variant, bool cheap, std::vector<TerrainAssetVertex>& out) {
     Rng rng(static_cast<uint32_t>(kind) * 97u + static_cast<uint32_t>(variant) * 13u + 5u);
     Builder b{out};
-    const int sides = cheap ? 3 : 7;
+    b.step = cheap ? 2 : 1;
+    std::vector<TerrainAssetVertex> unseen; // Far trees skip the inner branches, but must stay the same tree
+    Builder hidden{unseen};
+    Builder& inner = cheap ? hidden : b;
+    const int sides = cheap ? 4 : 7;
     const float k = variant ? 1.18f : 1.0f;
-    auto cards = [&](int n) { return cheap ? std::max(n / 4, 4) : n; };
-    const float big = cheap ? 1.75f : 1.0f;
+    const float big = cheap ? 1.3f : 1.0f;
     const float bx = rng.Range(-0.35f, 0.35f), by = rng.Range(-0.35f, 0.35f);
     switch (kind) {
     case TerrainAsset::Oak:
         b.Tube({{0, 0, -0.5f}, {0, 0, 0.35f}, {bx * 0.5f, by * 0.5f, 1.8f}, {bx, by, 3.6f * k}}, {0.62f, 0.38f, 0.28f, 0.16f}, sides, kBark, 0.6f, 0.0f);
-        if (!cheap) Branches(b, rng, 4, 2.0f, 2.9f, 1.8f, 0.14f, 0.75f, kBark);
-        b.Crown({bx, by, 4.9f * k}, {1.9f, 1.9f, 1.5f * k}, cards(18), 1.05f * big, kBroadLeaves, TerrainSurface::Deciduous, rng);
+        Branches(inner, rng, 4, 2.0f, 2.9f, 1.8f, 0.14f, 0.75f, kBark);
+        b.Crown({bx, by, 4.9f * k}, {1.9f, 1.9f, 1.5f * k}, 18, 1.05f * big, kBroadLeaves, TerrainSurface::Deciduous, rng);
         for (int i = 0; i < 4; ++i) { // Side masses: an uneven crown with gaps of light
             const float a = kTau * static_cast<float>(i) / 4.0f + rng.Range(-0.4f, 0.4f), r = rng.Range(1.6f, 2.3f);
-            b.Crown({bx + std::cos(a) * r, by + std::sin(a) * r, rng.Range(3.3f, 4.5f) * k}, {1.2f, 1.2f, 0.8f}, cheap ? 2 : 8, 0.85f * big, kBroadLeaves, TerrainSurface::Deciduous, rng);
+            b.Crown({bx + std::cos(a) * r, by + std::sin(a) * r, rng.Range(3.3f, 4.5f) * k}, {1.2f, 1.2f, 0.8f}, 8, 0.85f * big, kBroadLeaves, TerrainSurface::Deciduous, rng);
         }
         break;
     case TerrainAsset::Birch:
         b.Tube({{0, 0, -0.5f}, {0, 0, 0.3f}, {bx, by, 3.0f}, {bx * 1.4f, by * 1.4f, 6.4f * k}}, {0.26f, 0.17f, 0.13f, 0.05f}, sides, kBirchBark, 0.75f, 0.0f);
-        if (!cheap) Branches(b, rng, 4, 3.2f, 4.6f, 1.0f, 0.05f, 1.1f, kBirchBark);
-        b.Crown({bx * 1.3f, by * 1.3f, 5.3f * k}, {1.35f, 1.35f, 2.2f}, cards(20), 0.85f * big, kSmallLeaves, TerrainSurface::Deciduous, rng);
+        Branches(inner, rng, 4, 3.2f, 4.6f, 1.0f, 0.05f, 1.1f, kBirchBark);
+        b.Crown({bx * 1.3f, by * 1.3f, 5.3f * k}, {1.35f, 1.35f, 2.2f}, 20, 0.85f * big, kSmallLeaves, TerrainSurface::Deciduous, rng);
         break;
     case TerrainAsset::Pine: {
         const float h = 8.6f * k;
         b.Tube({{0, 0, -0.5f}, {0, 0, 0.3f}, {0, 0, h * 0.5f}, {0, 0, h * 0.96f}}, {0.42f, 0.26f, 0.17f, 0.03f}, sides, kBark, 0.6f, 0.0f);
-        const int tiers = cheap ? 4 : 7;
+        const int tiers = 7;
         for (int t = 0; t < tiers; ++t) {
             const float f = static_cast<float>(t) / static_cast<float>(tiers - 1);
             const float z = Lerp(1.9f, h - 0.7f, f), r = Lerp(2.15f, 0.55f, f);
-            const int n = cheap ? 4 : 6;
-            for (int i = 0; i < n; ++i) {
+            const int n = 6;
+            for (int i = cheap ? t & 1 : 0; i < n; i += b.step) {
                 const float a = kTau * static_cast<float>(i) / static_cast<float>(n) + static_cast<float>(t) * 0.7f;
                 const glm::vec3 d(std::cos(a), std::sin(a), 0.0f), s(-d.y, d.x, 0.0f);
                 // Drooping boughs
-                b.Card(d * (r * 0.5f) + glm::vec3(0, 0, z - r * 0.12f), s * (r * (cheap ? 0.85f : 0.62f)), -d * (r * 0.58f) + glm::vec3(0, 0, r * 0.36f), kNeedles,
+                b.Card(d * (r * 0.5f) + glm::vec3(0, 0, z - r * 0.12f), s * (r * (cheap ? 0.92f : 0.62f)), -d * (r * 0.58f) + glm::vec3(0, 0, r * 0.36f), kNeedles,
                        {0, 0, z - r * 0.45f}, r, 0.22f, TerrainSurface::Evergreen);
             }
         }
@@ -219,11 +233,11 @@ void BuildTree(TerrainAsset kind, int variant, bool cheap, std::vector<TerrainAs
     }
     case TerrainAsset::Willow: {
         b.Tube({{0, 0, -0.5f}, {0, 0, 0.5f}, {bx, by, 2.2f}, {bx * 1.8f, by * 1.8f, 4.0f * k}}, {0.95f, 0.45f, 0.34f, 0.2f}, sides, kBark, 0.5f, 0.0f);
-        if (!cheap) Branches(b, rng, 5, 2.6f, 3.6f, 1.9f, 0.15f, 0.6f, kBark);
+        Branches(inner, rng, 5, 2.6f, 3.6f, 1.9f, 0.15f, 0.6f, kBark);
         const glm::vec3 c(bx * 1.5f, by * 1.5f, 4.4f * k);
-        b.Crown(c, {2.7f, 2.7f, 1.2f}, cards(18), 1.1f * big, kSmallLeaves, TerrainSurface::Evergreen, rng);
-        const int n = cheap ? 5 : 11;
-        for (int i = 0; i < n; ++i) { // Hanging curtains
+        b.Crown(c, {2.7f, 2.7f, 1.2f}, 18, 1.1f * big, kSmallLeaves, TerrainSurface::Evergreen, rng);
+        const int n = 12;
+        for (int i = 0; i < n; i += b.step) { // Hanging curtains
             const float a = kTau * static_cast<float>(i) / static_cast<float>(n);
             const glm::vec3 d(std::cos(a), std::sin(a), 0.0f);
             b.Card(c + d * 2.35f - glm::vec3(0, 0, 1.0f), glm::vec3(-d.y, d.x, 0) * (cheap ? 1.4f : 0.8f), {0, 0, 1.3f}, kReeds, c - glm::vec3(0, 0, 1.0f), 2.6f, 0.6f, TerrainSurface::Evergreen);
@@ -239,11 +253,11 @@ void BuildTree(TerrainAsset kind, int variant, bool cheap, std::vector<TerrainAs
                 b.Tube({p, p + glm::vec3(std::cos(a) * 1.1f, std::sin(a) * 1.1f, 1.1f), p + glm::vec3(std::cos(a) * 2.2f, std::sin(a) * 2.2f, 1.7f)}, {0.14f, 0.09f, 0.03f}, 4, kBark, 0.8f, 0.0f);
             }
         }
-        b.Crown({bx * 2.6f, by * 2.6f, 4.6f * k}, {3.1f, 3.1f, 0.65f}, cards(26), 0.98f * big, kSmallLeaves, TerrainSurface::Evergreen, rng);
+        b.Crown({bx * 2.6f, by * 2.6f, 4.6f * k}, {3.1f, 3.1f, 0.65f}, 26, 0.98f * big, kSmallLeaves, TerrainSurface::Evergreen, rng);
         break;
     case TerrainAsset::DeadTree:
         b.Tube({{0, 0, -0.5f}, {0, 0, 0.3f}, {bx, by, 2.0f}, {bx * 2.4f, by * 2.4f, 4.4f * k}}, {0.45f, 0.28f, 0.2f, 0.03f}, sides, kBark, 0.65f, 0.0f);
-        Branches(b, rng, cheap ? 3 : 5, 1.6f, 3.2f, 1.5f, 0.1f, 0.8f, kBark);
+        Branches(b, rng, 5, 1.6f, 3.2f, 1.5f, 0.1f, 0.8f, kBark);
         break;
     case TerrainAsset::Cactus:
         b.Tube({{0, 0, -0.4f}, {0, 0, 1.4f}, {0, 0, 2.8f * k}, {0, 0, 3.05f * k}}, {0.3f, 0.34f, 0.28f, 0.05f}, cheap ? 5 : 9, kCactus, 0.7f, 0.0f);
@@ -517,7 +531,7 @@ std::vector<uint8_t> PaintTerrainAtlas() {
             fill({0.4f, 0.42f, 0.32f});
             for (int i = 0; i < 46; ++i) {
                 const float x = r.Range(12, 116), h = r.Range(45, 118) * (1.0f - std::abs(x - 64.0f) / 130.0f);
-                c.Stroke({x, 129.0f}, {x + r.Range(-20, 20), 128.0f - h}, r.Range(2.2f, 4.2f), glm::vec3(0.72f, 0.75f, 0.56f) * r.Range(0.65f, 1.15f), 0.35f, 1.0f, false);
+                c.Stroke({64.0f + (x - 64.0f) * 0.72f, 129.0f}, {x + r.Range(-16, 16), 128.0f - h}, r.Range(2.2f, 4.2f), glm::vec3(0.72f, 0.75f, 0.56f) * r.Range(0.65f, 1.15f), 0.35f, 1.0f, false);
             }
             break;
         case kFern:

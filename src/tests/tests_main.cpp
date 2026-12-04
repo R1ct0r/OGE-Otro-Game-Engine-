@@ -199,6 +199,7 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-terrain") return RunTerrainSelfTest();
     if (hasArg && cmd == "--generate-terrain-demo") return GenerateTerrainDemo(arg);
     if (hasArg && cmd == "--terrain-places") return ListTerrainPlaces(std::atoi(arg.c_str()));
+    if (hasArg && cmd == "--terrain-film") return RunTerrainFilm(arg);
     if (hasArg && cmd == "--terrain-shot") return RunTerrainShots(arg);
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);
     if (hasArg && cmd == "--verify-blend") return RunBlendImportVerification(arg);

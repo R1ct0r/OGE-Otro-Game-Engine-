@@ -102,6 +102,7 @@ struct TerrainAtmosphere {
     float leafLoss = 0.0f;                          // Bare branches
     float snow = 0.0f, wet = 0.0f, cloud = 0.3f;
     float rain = 0.0f, snowfall = 0.0f;
+    float veil = 0.0f;                              // Fog that also hides the sky
     float hazeStart = 200.0f, hazeEnd = 1300.0f;
     float wind = 0.5f;
 };
@@ -173,6 +174,7 @@ private:
     bool unbounded_ = false;
     uint32_t frame_ = 0;
     float lastTime_ = -1.0f, playClock_ = 0.0f;
+    int weatherSlot_ = -1; // Period the automatic weather was chosen for
     float season_ = 1.0f;
     std::array<float, kTerrainWeatherCount> weather_{};
     TerrainAtmosphere atmosphere_;
