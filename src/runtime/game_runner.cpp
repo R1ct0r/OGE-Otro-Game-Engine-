@@ -386,6 +386,9 @@ bool SceneHasAnimatedPlayback(const Scene& scene) {
             !obj.meshFrames.empty()) {
             return true;
         }
+        if (obj.zego.enabled && obj.zego.bake) {
+            return true; // ZEGO baked cloth plays with the timeline
+        }
     }
     return false;
 }

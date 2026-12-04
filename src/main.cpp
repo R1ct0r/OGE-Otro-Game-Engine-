@@ -357,6 +357,7 @@ int main(int argc, char** argv) {
             preUiSnapshot = state.CaptureUndoEntry("Edicion", false);
         }
 
+        state.UpdateZegoPanelStatus();
         state.ui.BeginFrame();
         const bool openMenu = state.requestContextMenu;
         state.requestContextMenu = false;

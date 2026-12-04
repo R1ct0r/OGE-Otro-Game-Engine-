@@ -200,11 +200,6 @@ void EditorUI::DrawInspectorTabBoge(InspectorTabContext& ctx) {
     } else {
         hint("Pulsa 'Convertir en Destructible' para aplicar fractura Voronoi Blast (también interactúa con objetos dinámicos de PEGO).");
     }
-    ImGui::Separator();
-    if (ImGui::Button("Cargar Escena Demo Destrucción", ImVec2(-1.0f, 24.0f))) {
-        actions.loadBogeDemoRequested = true;
-    }
-    hint("Abre una arena lista con muro rompible, esfera PEGO, ariete cinemático y choque mutuo (pulsa P).");
     ImGui::EndTabItem();
 }
 

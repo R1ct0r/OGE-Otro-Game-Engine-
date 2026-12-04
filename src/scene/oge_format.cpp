@@ -14,6 +14,8 @@
 #endif
 
 #include <algorithm>
+#include <limits>
+#include <memory>
 #include <array>
 #include <cctype>
 #include <cstring>
@@ -51,6 +53,7 @@ constexpr uint32_t kFormatVersionV19 = 19; // v18 + GodRayData + NpcCompanionDat
 constexpr uint32_t kFormatVersionV20 = 20; // v19 + TriggerData::matchTargetShape
 constexpr uint32_t kFormatVersionV21 = 21; // v20 + Character SkinnedVertex::uv + submeshes + sourceTexturePath + morphTargets
 constexpr uint32_t kFormatVersionV22 = 22; // v21 + OGRE ambient/fog range/real-time shadows + MeshAsset UVs
+constexpr uint32_t kFormatVersionV23 = 23; // v22 + ZEGO cloth (ZOZO solver) settings + baked cloth cache
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -1232,6 +1235,79 @@ bool ParseV2OrV3Payload(
             }
         }
     }
+    if (version >= kFormatVersionV23) {
+        auto& zg = parsed.zegoGlobal;
+        uint32_t layout = 0;
+        int32_t quality = 1;
+        uint8_t colB = 1, floorB = 1, floorAutoB = 1;
+        uint32_t objN = 0;
+        if (!reader.ReadPod(layout) || layout < 1 ||
+            !reader.ReadPod(quality) || !reader.ReadPod(zg.windSpeed) || !reader.ReadPod(zg.windAngleDeg) ||
+            !reader.ReadPod(zg.airDensity) || !reader.ReadPod(colB) || !reader.ReadPod(floorB) ||
+            !reader.ReadPod(floorAutoB) || !reader.ReadPod(zg.floorZ) || !reader.ReadString(zg.solverPath) ||
+            !reader.ReadPod(objN)) {
+            SetError(outError, "Datos v23 de ZEGO (telas) corruptos.");
+            return false;
+        }
+        zg.quality = std::clamp(static_cast<int>(quality), 0, 2);
+        zg.sceneColliders = (colB != 0);
+        zg.invisibleFloor = (floorB != 0);
+        zg.floorAuto = (floorAutoB != 0);
+        for (uint32_t i = 0; i < objN; ++i) {
+            uint8_t enabledB = 0;
+            if (!reader.ReadPod(enabledB)) {
+                SetError(outError, "Datos v23 de tela ZEGO corruptos.");
+                return false;
+            }
+            if (enabledB == 0) continue;
+            ZegoClothData z;
+            z.enabled = true;
+            uint8_t presetRaw = 0, pinRaw = 0, hasBake = 0;
+            if (!reader.ReadPod(presetRaw) || !reader.ReadPod(pinRaw) ||
+                !reader.ReadPod(z.densityKgM2) || !reader.ReadPod(z.stiffness) || !reader.ReadPod(z.poissonRatio) ||
+                !reader.ReadPod(z.bendStiffness) || !reader.ReadPod(z.strainLimit) || !reader.ReadPod(z.friction) ||
+                !reader.ReadPod(z.thicknessMm) || !reader.ReadPod(hasBake)) {
+                SetError(outError, "Datos v23 de tela ZEGO corruptos.");
+                return false;
+            }
+            z.preset = static_cast<ZegoClothPreset>(std::min<uint8_t>(presetRaw, static_cast<uint8_t>(ZegoClothPreset::Custom)));
+            z.pinMode = static_cast<ZegoPinMode>(std::min<uint8_t>(pinRaw, static_cast<uint8_t>(ZegoPinMode::SideEdge)));
+            if (hasBake != 0) {
+                auto bake = std::make_shared<ZegoBakeCache>();
+                uint32_t weldN = 0;
+                glm::vec3 bMin(0.0f), bMax(0.0f);
+                if (!reader.ReadPod(bake->vertexCount) || !reader.ReadPod(bake->frameCount) ||
+                    !reader.ReadPod(bake->frameStart) || !reader.ReadPod(bake->fps) || !reader.ReadPod(bake->signature) || !reader.ReadVec3(bake->origin) ||
+                    !reader.ReadPod(weldN) || weldN > 50000000u || bake->vertexCount > 50000000u ||
+                    bake->frameCount > 100000u ||
+                    static_cast<uint64_t>(bake->vertexCount) * bake->frameCount > 400000000ull) {
+                    SetError(outError, "Datos v23 de horneado ZEGO corruptos.");
+                    return false;
+                }
+                bake->weldIndex.resize(weldN);
+                if ((weldN > 0 && !reader.ReadBytes(bake->weldIndex.data(), weldN * sizeof(uint32_t))) ||
+                    !reader.ReadVec3(bMin) || !reader.ReadVec3(bMax)) {
+                    SetError(outError, "Datos v23 de horneado ZEGO truncados.");
+                    return false;
+                }
+                const size_t count = static_cast<size_t>(bake->vertexCount) * bake->frameCount;
+                std::vector<uint16_t> q(count * 3);
+                if (count > 0 && !reader.ReadBytes(q.data(), q.size() * sizeof(uint16_t))) {
+                    SetError(outError, "Datos v23 de horneado ZEGO truncados.");
+                    return false;
+                }
+                const glm::vec3 ext = glm::max(bMax - bMin, glm::vec3(1e-6f));
+                bake->positions.resize(count);
+                for (size_t k = 0; k < count; ++k) {
+                    bake->positions[k] = bMin + ext * glm::vec3(q[k * 3], q[k * 3 + 1], q[k * 3 + 2]) / 65535.0f;
+                }
+                z.bake = std::move(bake);
+            }
+            if (i < parsed.objects.size()) {
+                parsed.objects[i].zego = std::move(z);
+            }
+        }
+    }
     return true;
 }
 
@@ -1766,11 +1842,70 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
         }
     }
 
+    // v23: ZEGO cloth settings + baked cloth caches (positions quantized to 16 bits inside the bake bounds)
+    {
+        const auto& zg = scene.zegoGlobal;
+        payload.WritePod(static_cast<uint32_t>(1)); // ZEGO block layout
+        payload.WritePod(static_cast<int32_t>(zg.quality));
+        payload.WritePod(zg.windSpeed);
+        payload.WritePod(zg.windAngleDeg);
+        payload.WritePod(zg.airDensity);
+        payload.WritePod(static_cast<uint8_t>(zg.sceneColliders ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(zg.invisibleFloor ? 1 : 0));
+        payload.WritePod(static_cast<uint8_t>(zg.floorAuto ? 1 : 0));
+        payload.WritePod(zg.floorZ);
+        payload.WriteString(zg.solverPath);
+        payload.WritePod(static_cast<uint32_t>(scene.objects.size()));
+        for (const auto& obj : scene.objects) {
+            const auto& z = obj.zego;
+            payload.WritePod(static_cast<uint8_t>(z.enabled ? 1 : 0));
+            if (!z.enabled) continue;
+            payload.WritePod(static_cast<uint8_t>(z.preset));
+            payload.WritePod(static_cast<uint8_t>(z.pinMode));
+            payload.WritePod(z.densityKgM2);
+            payload.WritePod(z.stiffness);
+            payload.WritePod(z.poissonRatio);
+            payload.WritePod(z.bendStiffness);
+            payload.WritePod(z.strainLimit);
+            payload.WritePod(z.friction);
+            payload.WritePod(z.thicknessMm);
+            const ZegoBakeCache* bake = z.bake.get();
+            const bool hasBake = bake && bake->frameCount > 0 && bake->vertexCount > 0 &&
+                bake->positions.size() == static_cast<size_t>(bake->frameCount) * bake->vertexCount;
+            payload.WritePod(static_cast<uint8_t>(hasBake ? 1 : 0));
+            if (!hasBake) continue;
+            payload.WritePod(bake->vertexCount);
+            payload.WritePod(bake->frameCount);
+            payload.WritePod(bake->frameStart);
+            payload.WritePod(bake->fps);
+            payload.WritePod(bake->signature);
+            payload.WriteVec3(bake->origin);
+            payload.WritePod(static_cast<uint32_t>(bake->weldIndex.size()));
+            payload.WriteBytes(bake->weldIndex.data(), bake->weldIndex.size() * sizeof(uint32_t));
+            glm::vec3 bMin(std::numeric_limits<float>::max()), bMax(-std::numeric_limits<float>::max());
+            for (const auto& p : bake->positions) {
+                bMin = glm::min(bMin, p);
+                bMax = glm::max(bMax, p);
+            }
+            payload.WriteVec3(bMin);
+            payload.WriteVec3(bMax);
+            const glm::vec3 ext = glm::max(bMax - bMin, glm::vec3(1e-6f));
+            std::vector<uint16_t> q(bake->positions.size() * 3);
+            for (size_t i = 0; i < bake->positions.size(); ++i) {
+                const glm::vec3 t = glm::clamp((bake->positions[i] - bMin) / ext, glm::vec3(0.0f), glm::vec3(1.0f));
+                q[i * 3 + 0] = static_cast<uint16_t>(std::lround(t.x * 65535.0f));
+                q[i * 3 + 1] = static_cast<uint16_t>(std::lround(t.y * 65535.0f));
+                q[i * 3 + 2] = static_cast<uint16_t>(std::lround(t.z * 65535.0f));
+            }
+            payload.WriteBytes(q.data(), q.size() * sizeof(uint16_t));
+        }
+    }
+
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV22;
+    header.formatVersion = kFormatVersionV23;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -1826,7 +1961,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV19 &&
         header.formatVersion != kFormatVersionV20 &&
         header.formatVersion != kFormatVersionV21 &&
-        header.formatVersion != kFormatVersionV22) {
+        header.formatVersion != kFormatVersionV22 &&
+        header.formatVersion != kFormatVersionV23) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -1963,7 +2099,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV22) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV23) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

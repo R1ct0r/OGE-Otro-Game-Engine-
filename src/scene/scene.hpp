@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -550,6 +551,65 @@ struct BogeDestructibleData {
     mutable std::vector<BogeRenderChunk> renderChunks;
 };
 
+// ZEGO: cloth simulated offline with the ZOZO ppf-contact-solver and played back from a baked cache.
+enum class ZegoClothPreset : uint8_t {
+    Cotton = 0,
+    Silk = 1,
+    Denim = 2,
+    Leather = 3,
+    Rubber = 4,
+    Flag = 5,
+    Curtain = 6,
+    Custom = 7
+};
+
+enum class ZegoPinMode : uint8_t {
+    None = 0,        // Free cloth (falls / drapes over obstacles)
+    TopEdge = 1,     // Highest edge (vertical cloth) or back edge +Y (horizontal cloth)
+    TopCorners = 2,  // The two highest corners
+    FourCorners = 3, // The four corners of the sheet
+    SideEdge = 4     // Edge at the -X/-Y side (flag on its pole)
+};
+
+// Baked ZOZO result for one cloth object: world-space positions (OGE Z-up meters) of the welded
+// cloth vertices for every simulated frame. Shared and immutable so undo/play snapshots are cheap.
+struct ZegoBakeCache {
+    uint32_t vertexCount = 0;            // Welded vertices per frame
+    uint32_t frameCount = 0;             // Number of stored frames
+    float frameStart = 1.0f;             // Timeline frame of stored frame 0
+    float fps = 24.0f;                   // Timeline frames per second used for the bake
+    uint64_t signature = 0;              // Hash of the cloth setup when baked (detects stale bakes)
+    glm::vec3 origin{0.0f};              // Object position when baked (cache moves with the object)
+    std::vector<uint32_t> weldIndex;     // Mesh asset vertex (triangle corner) -> welded vertex
+    std::vector<glm::vec3> positions;    // frameCount * vertexCount
+};
+
+struct ZegoClothData {
+    bool enabled = false;
+    ZegoClothPreset preset = ZegoClothPreset::Cotton;
+    float densityKgM2 = 0.15f;   // Areal density (kg/m^2)
+    float stiffness = 1000.0f;   // ZOZO young-mod (density-normalized)
+    float poissonRatio = 0.35f;
+    float bendStiffness = 5.0f;  // ZOZO bend
+    float strainLimit = 0.05f;   // Max stretch (0 = unlimited)
+    float friction = 0.5f;
+    float thicknessMm = 2.0f;    // Contact gap in millimeters
+    ZegoPinMode pinMode = ZegoPinMode::None;
+    std::shared_ptr<const ZegoBakeCache> bake;
+};
+
+struct ZegoGlobalSettings {
+    int quality = 1;               // 0 = Rapida, 1 = Equilibrada, 2 = Alta
+    float windSpeed = 0.0f;        // m/s
+    float windAngleDeg = 0.0f;     // Horizontal direction the wind blows towards (0 = +X, 90 = +Y)
+    float airDensity = 0.005f;     // ZOZO air-density: air drag and how strongly the wind pushes
+    bool sceneColliders = true;    // Use scene objects as obstacles
+    bool invisibleFloor = true;
+    bool floorAuto = true;         // Floor height from the lowest obstacle (or below the cloth)
+    float floorZ = 0.0f;
+    std::string solverPath;        // Optional override of the ZOZO bundle folder
+};
+
 struct GodRayData {
     glm::vec3 color{1.0f, 0.88f, 0.64f};
     float intensity = 0.88f;
@@ -625,6 +685,7 @@ struct SceneObject {
     GrassSystemData grass;
     FegoFluidData fluid;
     BogeDestructibleData boge;
+    ZegoClothData zego;
     GodRayData godRay;
     NpcCompanionData npc;
     bool interactsWithFluid = false; // Opt-in 3D menu toggle: portion inside FEGO fluid box interacts with fluid
@@ -1107,6 +1168,7 @@ struct Scene {
 
     TimelineState timeline;
     PegoGlobalSettings pegoGlobal;
+    ZegoGlobalSettings zegoGlobal;
     Ps2RainSettings rain;
     OgreRenderSettings ogreSettings;
     bool fegoSimulationActive = true;

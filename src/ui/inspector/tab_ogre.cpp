@@ -40,7 +40,7 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
         ImGui::PopTextWrapPos();
     };
 
-    activeInspectorTabIdx_ = 6;
+    activeInspectorTabIdx_ = 7;
     auto& og = scene.ogreSettings;
     ImGui::TextColored(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), "OGRE Render Engine (PS2 EE+GS)");
     if (renderMode != RenderMode::OGRE) {

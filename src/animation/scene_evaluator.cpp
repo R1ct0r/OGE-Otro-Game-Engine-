@@ -1,5 +1,7 @@
 #include "animation/scene_evaluator.hpp"
 
+#include "physics/zego_cloth.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -628,6 +630,9 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
 
         DecomposeMatrix(worldMats[i], obj.position, obj.rotation, obj.scale);
     }
+
+    // 5. ZEGO cloth: show the baked ZOZO simulation for this frame
+    ApplyZegoBakesAtFrame(scene, frame);
 }
 
 glm::vec3 QuaternionToEulerXYZ(const glm::quat& q) {

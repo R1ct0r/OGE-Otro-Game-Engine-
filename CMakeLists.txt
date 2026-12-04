@@ -192,6 +192,8 @@ add_library(OGE_Core STATIC
     src/physics/boge_world.cpp
     src/physics/fego_fluid.hpp
     src/physics/fego_fluid.cpp
+    src/physics/zego_cloth.hpp
+    src/physics/zego_cloth.cpp
     src/environment/env_systems.hpp
     src/environment/env_systems.cpp
     src/audio/audio_engine.hpp
@@ -278,6 +280,7 @@ add_library(OGE_EditorLib STATIC
     src/ui/inspector/tab_environment.cpp
     src/ui/inspector/tab_fego.cpp
     src/ui/inspector/tab_boge.cpp
+    src/ui/inspector/tab_zego.cpp
     src/ui/inspector/tab_ogre.cpp
     src/ui/inspector/tab_npcs.cpp
     src/editor/app_state.hpp
@@ -287,6 +290,8 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_bake.cpp
     src/editor/editor_ui_actions.hpp
     src/editor/editor_ui_actions.cpp
+    src/editor/zego_bake_runner.hpp
+    src/editor/zego_bake_runner.cpp
 )
 
 target_link_libraries(OGE_EditorLib PUBLIC
@@ -318,6 +323,7 @@ add_executable(OGE_Tests
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp
+    src/tests/test_zego.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

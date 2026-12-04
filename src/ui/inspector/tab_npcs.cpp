@@ -40,7 +40,7 @@ void EditorUI::DrawInspectorTabNpcs(InspectorTabContext& ctx) {
         ImGui::PopTextWrapPos();
     };
 
-    activeInspectorTabIdx_ = 7;
+    activeInspectorTabIdx_ = 8;
     ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.65f, 1.0f), "NPCs - Compañero IA (Mixamo)");
     hint("Importa un personaje riggeado (Mixamo .fbx) y su carpeta de animaciones.");
 

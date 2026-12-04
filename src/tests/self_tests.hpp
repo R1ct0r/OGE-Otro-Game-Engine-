@@ -23,6 +23,7 @@ int RunTriggerSystemSelfTest();
 int RunCharacterControlsSelfTest();
 int RunEnvironmentSelfTest();
 int RunAudioSelfTest();
+int RunZegoSelfTest(const std::string& savePath = std::string());
 int RunPegoDemoFilesGenerator(const std::string& outputFolder);
 int RunOgreDemoFilesGenerator(const std::string& outputFolder);
 

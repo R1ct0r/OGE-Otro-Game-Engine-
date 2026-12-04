@@ -88,6 +88,19 @@ struct UIActions {
     bool loadBogeDemoRequested = false;
     uint32_t targetBogeObjId = 0;
 
+    // ZEGO (ZOZO cloth solver) panel actions
+    bool zegoConvertRequested = false;
+    bool zegoDisableRequested = false;
+    bool zegoCreateSheetRequested = false;
+    bool zegoBakeRequested = false;
+    bool zegoCancelBakeRequested = false;
+    bool zegoClearBakesRequested = false;
+    bool zegoRedetectSolverRequested = false;
+    uint32_t zegoTargetObjId = 0;
+    float zegoSheetSize = 2.0f;
+    int zegoSheetRes = 48;
+    bool zegoSheetVertical = false;
+
     // OGRE Render Engine PS2 Showcase panel actions
     bool ogreApplyTextureSettingsRequested = false;
     bool ogreBakeAllSceneRequested = false;
@@ -121,8 +134,24 @@ struct UIActions {
 };
 
 /// Minimalist UI layer for OGE (HUD, OGRE switch, Bloom/Blur panel, Light panel, Timeline, Node Editor).
+// State of the ZEGO bake shown in the ZEGO tab (filled by the editor every frame).
+struct ZegoPanelStatus {
+    bool solverFound = false;
+    std::string solverDir;
+    bool running = false;
+    std::string stage;
+    int currentFrame = 0;
+    int totalFrames = 0;
+    float elapsedSeconds = 0.0f;
+    float remainingSeconds = -1.0f;
+    std::string lastMessage;
+    bool lastIsError = false;
+};
+
 class EditorUI {
 public:
+    ZegoPanelStatus zegoStatus;
+
     bool Initialize(GLFWwindow* window);
     void Shutdown();
 
@@ -215,6 +244,7 @@ private:
     void DrawInspectorTabEnvironment(InspectorTabContext& ctx);
     void DrawInspectorTabFego(InspectorTabContext& ctx);
     void DrawInspectorTabBoge(InspectorTabContext& ctx);
+    void DrawInspectorTabZego(InspectorTabContext& ctx);
     void DrawInspectorTabOgre(InspectorTabContext& ctx);
     void DrawInspectorTabNpcs(InspectorTabContext& ctx);
     // Fade/slide-in of the inspector tab contents when switching tabs (pair with ImGui::PopStyleVar()).
@@ -276,8 +306,12 @@ private:
     glm::vec2 inspectorPanelMax_{0.0f};
     bool inspectorPanelBoundsValid_ = false;
     int activeInspectorTabIdx_ = 0;
+    // ZEGO "Crear tela nueva" options
+    float zegoSheetSize_ = 2.0f;
+    int zegoSheetRes_ = 48;
+    bool zegoSheetVertical_ = false;
     int pendingInspectorTabSelectIdx_ = -1;
-    static constexpr int kInspectorTabCount = 8;
+    static constexpr int kInspectorTabCount = 9;
 
     // UI animation state
     float postFxPanelBottomY_ = 0.0f; // bottom edge of the OGRE effects panel (relative to the work area)

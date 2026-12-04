@@ -42,6 +42,7 @@ void PrintHelp() {
         "  --verify-character-controls        Personaje PEGO: salto desde reposo y tras caer, pasos\n"
         "  --verify-environment               Entorno: pasto que se aparta, pasto bajo objetos movidos, lluvia\n"
         "  --verify-audio                     Sonido: mezcla limpia, sin chasquidos, muros amortiguan, triggers\n"
+        "  --verify-zego                      ZEGO: telas con ZOZO (horneado real en GPU si esta zego_solver)\n"
         "  --verify-pego-audio                Fisicas PEGO + audio\n"
         "  --verify-character                 Personaje ALS, NPC, BOGE, FEGO, entorno (usa Blender)\n"
         "  --verify-boge-calibration          Banco de 13 escenarios BOGE normal vs precalculado\n"
@@ -107,6 +108,7 @@ int RunAll() {
         {"Controles del personaje (salto, suelo, escalones)", {{"--verify-character-controls"}}},
         {"Entorno (pasto interactivo, lluvia)", {{"--verify-environment"}}},
         {"Sonido (mezcla, muros, triggers)", {{"--verify-audio"}}},
+        {"ZEGO telas (ZOZO contact solver)", {{"--verify-zego"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -180,6 +182,7 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-character-controls") return RunCharacterControlsSelfTest();
     if (cmd == "--verify-environment") return RunEnvironmentSelfTest();
     if (cmd == "--verify-audio") return RunAudioSelfTest();
+    if (cmd == "--verify-zego") return RunZegoSelfTest(hasArg ? arg : std::string());
     if (hasArg && cmd == "--generate-ogre-demos") return RunOgreDemoFilesGenerator(arg);
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);

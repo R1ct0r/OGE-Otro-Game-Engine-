@@ -50,6 +50,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "physics/zego_cloth.hpp"
+
 namespace oge_editor {
 
 // Background jobs, .blend sync, timeline, render mode, material editor and lights.
@@ -242,6 +244,95 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
             state.bogeBlast.BuildFromScene(state.scene, state.physics);
         }
     }
+    // ---- ZEGO cloth (ZOZO solver) ----
+    if (actions.zegoRedetectSolverRequested) {
+        state.zegoBaker.RefreshSolver(state.scene.zegoGlobal.solverPath, true);
+        state.statusMessage = state.zegoBaker.SolverFound()
+            ? "Motor ZOZO encontrado: " + state.zegoBaker.SolverDir()
+            : "No se encontró el motor ZOZO en esa carpeta";
+        state.statusIsError = !state.zegoBaker.SolverFound();
+    }
+    if (actions.zegoConvertRequested && actions.zegoTargetObjId != 0) {
+        if (oge::SceneObject* zObj = state.scene.FindById(actions.zegoTargetObjId)) {
+            std::string reason;
+            if (oge::IsZegoClothEligible(state.scene, *zObj, &reason)) {
+                state.PushCurrentUndoSnapshot("Convertir en Tela ZEGO");
+                const bool hadBoge = zObj->boge.enabled;
+                const std::string note = oge::EnableZegoCloth(state.scene, *zObj);
+                if (hadBoge) state.bogeBlast.Clear(&state.physics);
+                state.physics.BuildFromScene(state.scene);
+                if (hadBoge) state.bogeBlast.BuildFromScene(state.scene, state.physics);
+                state.statusMessage = zObj->name + " ahora es una tela ZEGO" +
+                    (note.empty() ? std::string() : " (se desactivó: " + note + ")");
+                state.statusIsError = false;
+            } else {
+                state.statusMessage = reason;
+                state.statusIsError = true;
+            }
+        }
+    }
+    if (actions.zegoDisableRequested && actions.zegoTargetObjId != 0) {
+        if (oge::SceneObject* zObj = state.scene.FindById(actions.zegoTargetObjId)) {
+            state.PushCurrentUndoSnapshot("Quitar Tela ZEGO");
+            oge::DisableZegoCloth(*zObj);
+            state.statusMessage = "Tela ZEGO quitada de " + zObj->name;
+            state.statusIsError = false;
+        }
+    }
+    if (actions.zegoCreateSheetRequested) {
+        state.PushCurrentUndoSnapshot("Crear Tela ZEGO", true);
+        const glm::vec3 target = state.camera.Target();
+        const float half = 0.5f * actions.zegoSheetSize;
+        const glm::vec3 center(target.x, target.y,
+                               std::max(target.z, 0.0f) + (actions.zegoSheetVertical ? half + 0.4f : 1.5f));
+        const uint32_t newId = oge::CreateZegoClothSheet(
+            state.scene, center, actions.zegoSheetSize, actions.zegoSheetRes, actions.zegoSheetVertical);
+        if (oge::SceneObject* zObj = state.scene.FindById(newId)) {
+            zObj->materialId = state.AllocateUniqueMaterialId();
+            zObj->SyncSlotZeroToMaterialId();
+            state.renderer.UploadSceneAssets(state.scene);
+            state.selectedObjectId = newId;
+            state.statusMessage = zObj->name + " creada (G: Mover | R: Rotar | S: Escalar). Ajusta su material y pulsa 'Hornear con ZOZO'";
+            state.statusIsError = false;
+        }
+    }
+    if (actions.zegoBakeRequested) {
+        if (state.playMode) {
+            state.statusMessage = "Sal del modo de prueba (P) antes de hornear telas";
+            state.statusIsError = true;
+        } else {
+            std::string msg;
+            const bool started = state.zegoBaker.Start(state.scene, &msg);
+            state.statusMessage = msg;
+            state.statusIsError = !started;
+        }
+    }
+    if (actions.zegoCancelBakeRequested) {
+        state.zegoBaker.Cancel();
+        state.statusMessage = "Horneado de tela cancelado";
+        state.statusIsError = false;
+    }
+    if (actions.zegoClearBakesRequested) {
+        state.PushCurrentUndoSnapshot("Borrar Horneado de Telas");
+        for (auto& o : state.scene.objects) {
+            if (o.zego.bake) {
+                o.zego.bake.reset();
+                o.softBodyDeformedVertices.clear();
+            }
+        }
+        state.statusMessage = "Horneado de telas ZEGO borrado";
+        state.statusIsError = false;
+    }
+    // A finished bake is applied outside P mode only (P restores the scene when it ends).
+    if (!state.playMode && state.zegoBaker.Poll()) {
+        state.PushCurrentUndoSnapshot("Hornear Telas ZEGO");
+        const int applied = state.zegoBaker.ApplyResult(state.scene);
+        state.statusMessage = state.zegoBaker.LastMessage();
+        state.statusIsError = applied == 0;
+    } else if (state.playMode) {
+        state.zegoBaker.Poll();
+    }
+
     if (actions.toggleInteractsWithFluidRequested && actions.targetFluidInteractObjId != 0) {
         if (oge::SceneObject* obj = state.scene.FindById(actions.targetFluidInteractObjId)) {
             state.PushCurrentUndoSnapshot("Interactua con Fluidos");

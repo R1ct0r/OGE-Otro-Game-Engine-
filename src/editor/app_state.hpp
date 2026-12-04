@@ -9,6 +9,7 @@
 #include "core/file_dialog.hpp"
 #include "core/gl_loader.hpp"
 #include "core/paths.hpp"
+#include "editor/zego_bake_runner.hpp"
 #include "environment/env_systems.hpp"
 #include "export/game_exporter.hpp"
 #include "import/blend_importer.hpp"
@@ -65,6 +66,7 @@ struct AppState {
     oge::PhysicsWorld physics;
     oge::BogeBlastWorld bogeBlast;
     oge::FegoFluidWorld fegoFluids;
+    oge::ZegoBakeRunner zegoBaker; // ZEGO cloth bakes (ZOZO solver in the background)
     oge::AudioEngine audio;
     oge::OgreMaterialLibrary materials;
     oge::TextureManager textures;
@@ -162,6 +164,7 @@ struct AppState {
         std::vector<oge::SceneObject> objects;
         oge::TimelineState timeline;
         oge::PegoGlobalSettings pegoGlobal;
+        oge::ZegoGlobalSettings zegoGlobal;
         oge::Ps2RainSettings rain;
         oge::OgreRenderSettings ogreSettings;
         bool fegoSimulationActive = true;
@@ -186,6 +189,22 @@ struct AppState {
     UndoEntry uiDragStartUndo;
     bool uiDragTracking = false;
 
+    // Copies the ZEGO bake state into the panel status shown by the ZEGO tab.
+    void UpdateZegoPanelStatus() {
+        zegoBaker.RefreshSolver(scene.zegoGlobal.solverPath);
+        oge::ZegoPanelStatus& st = ui.zegoStatus;
+        st.solverFound = zegoBaker.SolverFound();
+        st.solverDir = zegoBaker.SolverDir();
+        st.running = zegoBaker.IsRunning();
+        st.stage = zegoBaker.Stage();
+        st.currentFrame = zegoBaker.CurrentFrame();
+        st.totalFrames = zegoBaker.TotalFrames();
+        st.elapsedSeconds = zegoBaker.ElapsedSeconds();
+        st.remainingSeconds = zegoBaker.EstimatedRemainingSeconds();
+        st.lastMessage = zegoBaker.LastMessage();
+        st.lastIsError = zegoBaker.LastMessageIsError();
+    }
+
     UndoEntry CaptureUndoEntry(const std::string& label, bool captureHeavyAssets = false) const {
         UndoEntry e;
         e.label = label;
@@ -201,6 +220,7 @@ struct AppState {
         }
         e.timeline = scene.timeline;
         e.pegoGlobal = scene.pegoGlobal;
+        e.zegoGlobal = scene.zegoGlobal;
         e.rain = scene.rain;
         e.ogreSettings = scene.ogreSettings;
         e.fegoSimulationActive = scene.fegoSimulationActive;
@@ -250,6 +270,14 @@ struct AppState {
             std::abs(a.pegoGlobal.gravityZ - b.pegoGlobal.gravityZ) > 1e-4f ||
             a.pegoGlobal.simulationActive != b.pegoGlobal.simulationActive ||
             a.pegoGlobal.solverSubsteps != b.pegoGlobal.solverSubsteps ||
+            a.zegoGlobal.quality != b.zegoGlobal.quality ||
+            std::abs(a.zegoGlobal.windSpeed - b.zegoGlobal.windSpeed) > 1e-4f ||
+            std::abs(a.zegoGlobal.windAngleDeg - b.zegoGlobal.windAngleDeg) > 1e-3f ||
+            std::abs(a.zegoGlobal.airDensity - b.zegoGlobal.airDensity) > 1e-6f ||
+            a.zegoGlobal.sceneColliders != b.zegoGlobal.sceneColliders ||
+            a.zegoGlobal.invisibleFloor != b.zegoGlobal.invisibleFloor ||
+            a.zegoGlobal.floorAuto != b.zegoGlobal.floorAuto ||
+            std::abs(a.zegoGlobal.floorZ - b.zegoGlobal.floorZ) > 1e-4f ||
             a.rain.enabled != b.rain.enabled ||
             std::abs(a.rain.intensity - b.rain.intensity) > 1e-3f ||
             std::abs(a.rain.fallSpeed - b.rain.fallSpeed) > 1e-2f ||
@@ -319,6 +347,17 @@ struct AppState {
                 std::abs(oa.fluid.sizeY - ob.fluid.sizeY) > 1e-3f ||
                 std::abs(oa.fluid.maxDepth - ob.fluid.maxDepth) > 1e-3f ||
                 std::abs(oa.fluid.emitRateMetersPerSec - ob.fluid.emitRateMetersPerSec) > 1e-3f ||
+                oa.zego.enabled != ob.zego.enabled ||
+                oa.zego.preset != ob.zego.preset ||
+                oa.zego.pinMode != ob.zego.pinMode ||
+                oa.zego.bake != ob.zego.bake ||
+                std::abs(oa.zego.densityKgM2 - ob.zego.densityKgM2) > 1e-5f ||
+                std::abs(oa.zego.stiffness - ob.zego.stiffness) > 1e-3f ||
+                std::abs(oa.zego.poissonRatio - ob.zego.poissonRatio) > 1e-5f ||
+                std::abs(oa.zego.bendStiffness - ob.zego.bendStiffness) > 1e-4f ||
+                std::abs(oa.zego.strainLimit - ob.zego.strainLimit) > 1e-5f ||
+                std::abs(oa.zego.friction - ob.zego.friction) > 1e-4f ||
+                std::abs(oa.zego.thicknessMm - ob.zego.thicknessMm) > 1e-4f ||
                 oa.boge.enabled != ob.boge.enabled ||
                 oa.boge.complexity != ob.boge.complexity ||
                 oa.boge.fragmentCount != ob.boge.fragmentCount ||
@@ -474,6 +513,7 @@ struct AppState {
         }
         scene.timeline = e.timeline;
         scene.pegoGlobal = e.pegoGlobal;
+        scene.zegoGlobal = e.zegoGlobal;
         scene.rain = e.rain;
         scene.ogreSettings = e.ogreSettings;
         scene.fegoSimulationActive = e.fegoSimulationActive;

@@ -1185,7 +1185,9 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
     // Pass 1: Create Rigid Bodies, Triggers (Sensors), and Soft Bodies
     for (auto& obj : scene.objects) {
         obj.physicsBodyId = JPH::BodyID::cInvalidBodyID;
-        obj.softBodyDeformedVertices.clear();
+        if (!obj.zego.enabled) {
+            obj.softBodyDeformedVertices.clear(); // ZEGO cloth keeps its baked pose (driven by the timeline)
+        }
         obj.trigger.activeOverlapCount = 0;
         obj.trigger.lastEnteredName.clear();
 
@@ -1199,6 +1201,8 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
             continue;
         } else if (obj.boge.enabled) {
             continue; // Destructible body lifecycle is managed inside this PhysicsSystem by BogeBlastWorld
+        } else if (obj.zego.enabled) {
+            continue; // ZEGO cloth is simulated offline by ZOZO and played back; it has no PEGO body
         } else if (!obj.physicsEnabled || obj.pegoType == PegoPhysicsType::None) {
             continue;
         }

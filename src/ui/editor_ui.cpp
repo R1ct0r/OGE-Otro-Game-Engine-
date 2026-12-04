@@ -637,14 +637,20 @@ void EditorUI::DrawPegoAndAudioPanel(
                 ImGui::PopStyleVar();
             }
 
-            if (ImGui::BeginTabItem("OGRE", nullptr, tabFlagsFor(6))) {
+            if (ImGui::BeginTabItem("ZEGO", nullptr, tabFlagsFor(6))) {
                 PushInspectorTabFade(6);
+                DrawInspectorTabZego(tabCtx);
+                ImGui::PopStyleVar();
+            }
+
+            if (ImGui::BeginTabItem("OGRE", nullptr, tabFlagsFor(7))) {
+                PushInspectorTabFade(7);
                 DrawInspectorTabOgre(tabCtx);
                 ImGui::PopStyleVar();
             }
 
-            if (ImGui::BeginTabItem("NPCs", nullptr, tabFlagsFor(7))) {
-                PushInspectorTabFade(7);
+            if (ImGui::BeginTabItem("NPCs", nullptr, tabFlagsFor(8))) {
+                PushInspectorTabFade(8);
                 DrawInspectorTabNpcs(tabCtx);
                 ImGui::PopStyleVar();
             }
