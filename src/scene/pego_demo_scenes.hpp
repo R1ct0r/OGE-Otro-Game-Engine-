@@ -47,4 +47,14 @@ const char* SoundDemoDescription(int demoIndex);
 const char* SoundDemoFileName(int demoIndex);
 bool CreateSoundDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
 
+// ---------------------------------------------------------------------------------------------
+// ZEGO cloth showcase scenes (ZOZO contact solver). Generated unbaked; the generator bakes them
+// when the zego_solver folder is present.
+// ---------------------------------------------------------------------------------------------
+inline constexpr int kZegoDemoCount = 1;
+const char* ZegoDemoTitle(int demoIndex);
+const char* ZegoDemoDescription(int demoIndex);
+const char* ZegoDemoFileName(int demoIndex);
+bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
+
 } // namespace oge

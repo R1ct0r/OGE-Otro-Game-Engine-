@@ -24,6 +24,13 @@ int RunCharacterControlsSelfTest();
 int RunEnvironmentSelfTest();
 int RunAudioSelfTest();
 int RunZegoSelfTest(const std::string& savePath = std::string());
+} // namespace oge_editor
+
+namespace oge { struct Scene; }
+
+namespace oge_editor {
+// Bakes every ZEGO cloth of a scene with the ZOZO solver (blocking). False + message if it cannot.
+bool BakeZegoSceneBlocking(oge::Scene& scene, std::string& outMessage);
 int RunPegoDemoFilesGenerator(const std::string& outputFolder);
 int RunOgreDemoFilesGenerator(const std::string& outputFolder);
 

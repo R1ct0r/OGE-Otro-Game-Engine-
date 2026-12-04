@@ -7,6 +7,7 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
+#include "physics/zego_cloth.hpp"
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -890,6 +891,99 @@ void BuildSoundDemo(Scene& s) {
     }
 }
 
+// ZEGO cloth created with CreateZegoClothSheet, then re-added through the builder so ids stay consistent.
+SceneObject& AddZegoCloth(Scene& s, SceneBuilder& b, const std::string& name, const glm::vec3& center, float size,
+                          int res, bool vertical, ZegoClothPreset preset, ZegoPinMode pin, const glm::vec3& color) {
+    CreateZegoClothSheet(s, center, size, res, vertical);
+    SceneObject o = std::move(s.objects.back());
+    s.objects.pop_back();
+    ApplyZegoPreset(o.zego, preset);
+    o.zego.pinMode = pin;
+    o.color = o.initialColor = color;
+    return b.Push(std::move(o), name, center, glm::quat(1, 0, 0, 0));
+}
+
+void BuildZegoClothDemo(Scene& s) {
+    s.name = "ZEGO 1 - Telas: Mantel, Cortina, Bandera y Lona";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.0f);
+    s.cameraDistance = 9.5f;
+    s.cameraYaw = -1.25f;
+    s.cameraPitch = 0.38f;
+    s.timeline.frameStart = 1.0f;
+    s.timeline.frameEnd = 97.0f; // 4 s at 24 fps
+    s.timeline.fps = 24.0f;
+    s.timeline.currentFrame = 1.0f;
+    s.zegoGlobal.windSpeed = 5.0f;
+    s.zegoGlobal.windAngleDeg = 45.0f; // Towards +X/+Y: the flag streams away from its pole, the curtain swells
+    SceneBuilder b(s);
+    b.Box("Suelo", {0.0f, 0.0f, -0.1f}, {8.0f, 8.0f, 0.1f}, {0.46f, 0.47f, 0.44f}, MotionType::Static);
+    AddSun(b);
+
+    // 1. Tablecloth (cotton) falling on a table
+    b.Box("Mesa", {0.0f, 0.0f, 0.38f}, {0.55f, 0.40f, 0.38f}, {0.45f, 0.30f, 0.18f}, MotionType::Static);
+    AddZegoCloth(s, b, "Mantel (Algodon, libre)", {0.0f, 0.0f, 1.05f}, 1.7f, 40, false,
+                 ZegoClothPreset::Cotton, ZegoPinMode::None, {0.88f, 0.88f, 0.82f});
+
+    // 2. Curtain hanging from a rod, pushed by the wind
+    const glm::quat alongX = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 1, 0));
+    SceneObject rod;
+    rod.shape = ShapeType::Cylinder;
+    rod.motion = MotionType::Static;
+    rod.physicsEnabled = true;
+    rod.halfExtents = glm::vec3(0.035f, 0.035f, 1.0f);
+    rod.color = rod.initialColor = glm::vec3(0.30f, 0.30f, 0.32f);
+    rod.InferPegoTypeFromLegacy();
+    b.Push(std::move(rod), "Barra de Cortina", {3.0f, 0.0f, 2.47f}, alongX);
+    AddZegoCloth(s, b, "Cortina (fija arriba)", {3.0f, 0.0f, 1.6f}, 1.6f, 32, true,
+                 ZegoClothPreset::Curtain, ZegoPinMode::TopEdge, {0.70f, 0.16f, 0.20f});
+
+    // 3. Flag on a pole, pinned by its side edge
+    SceneObject pole;
+    pole.shape = ShapeType::Cylinder;
+    pole.motion = MotionType::Static;
+    pole.physicsEnabled = true;
+    pole.halfExtents = glm::vec3(0.05f, 0.05f, 1.6f);
+    pole.color = pole.initialColor = glm::vec3(0.75f, 0.75f, 0.78f);
+    pole.InferPegoTypeFromLegacy();
+    b.Push(std::move(pole), "Mastil", {-3.0f, 0.0f, 1.6f}, glm::quat(1, 0, 0, 0));
+    AddZegoCloth(s, b, "Bandera (fija al mastil)", {-2.32f, 0.0f, 2.55f}, 1.2f, 28, true,
+                 ZegoClothPreset::Flag, ZegoPinMode::SideEdge, {0.15f, 0.35f, 0.80f});
+
+    // 4. Canvas sheet dropped on a ball that moves away (moving obstacle animated with keyframes)
+    SceneObject ball;
+    ball.shape = ShapeType::Sphere;
+    ball.motion = MotionType::Static;
+    ball.physicsEnabled = false;
+    ball.pegoType = PegoPhysicsType::None;
+    ball.halfExtents = glm::vec3(0.35f);
+    ball.color = ball.initialColor = glm::vec3(0.90f, 0.62f, 0.15f);
+    SceneObject& bl = b.Push(std::move(ball), "Pelota Animada", {-1.4f, -3.0f, 0.35f}, glm::quat(1, 0, 0, 0));
+    AddKey(bl, AnimTargetProperty::Location, 0, 1.0f, -1.4f);
+    AddKey(bl, AnimTargetProperty::Location, 0, 97.0f, 1.8f);
+    AddKey(bl, AnimTargetProperty::Location, 1, 1.0f, -3.0f);
+    AddKey(bl, AnimTargetProperty::Location, 1, 97.0f, -3.0f);
+    AddKey(bl, AnimTargetProperty::Location, 2, 1.0f, 0.35f);
+    AddKey(bl, AnimTargetProperty::Location, 2, 97.0f, 0.35f);
+    AddZegoCloth(s, b, "Lona sobre la Pelota (Mezclilla)", {-1.4f, -3.0f, 1.2f}, 1.2f, 32, false,
+                 ZegoClothPreset::Denim, ZegoPinMode::None, {0.25f, 0.38f, 0.62f});
+
+    if (AddPlayableCharacter(s, b, {0.0f, 3.0f, 0.0f}, 0.0f)) {
+        AddCompanionNpc(s, b, {-1.5f, 3.0f, 0.0f});
+    }
+}
+
+constexpr const char* kZegoTitles[kZegoDemoCount] = {
+    "ZEGO 1 - Telas: Mantel, Cortina, Bandera y Lona",
+};
+constexpr const char* kZegoDescriptions[kZegoDemoCount] = {
+    "Un mantel de algodon cae sobre una mesa; una cortina fija a su barra y una bandera fija a su mastil "
+    "ondean con el viento; una lona de mezclilla cae sobre una pelota animada que la arrastra. Horneado con ZOZO: "
+    "pulsa Play en la linea de tiempo o P.",
+};
+constexpr const char* kZegoFiles[kZegoDemoCount] = {
+    "zego_1_telas.oge",
+};
+
 constexpr const char* kSoundTitles[kSoundDemoCount] = {
     "SONIDO 1 - Muros, Ambiente y Triggers",
 };
@@ -957,6 +1051,22 @@ bool CreateSoundDemoScene(int demoIndex, Scene& outScene, std::string* outError)
         return true;
     default:
         if (outError) *outError = "Indice de demo de Sonido invalido";
+        return false;
+    }
+}
+
+const char* ZegoDemoTitle(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZegoTitles[i] : ""; }
+const char* ZegoDemoDescription(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZegoDescriptions[i] : ""; }
+const char* ZegoDemoFileName(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZegoFiles[i] : ""; }
+
+bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
+    outScene = Scene{};
+    switch (demoIndex) {
+    case 0:
+        BuildZegoClothDemo(outScene);
+        return true;
+    default:
+        if (outError) *outError = "Indice de demo ZEGO invalido";
         return false;
     }
 }

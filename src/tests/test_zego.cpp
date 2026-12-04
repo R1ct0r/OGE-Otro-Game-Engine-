@@ -16,6 +16,7 @@
 #include "physics/zego_cloth.hpp"
 #include "runtime/game_runner.hpp"
 #include "scene/oge_format.hpp"
+#include "scene/pego_demo_scenes.hpp"
 #include "scene/scene.hpp"
 #include "tests/test_report.hpp"
 
@@ -466,12 +467,64 @@ bool RealSolverTest(const std::string& savePath) {
     return ok;
 }
 
+bool DemoSceneTest() {
+    bool ok = true;
+    oge::Scene demo;
+    std::string err;
+    ok = Check(oge::CreateZegoDemoScene(0, demo, &err), "escena demo ZEGO creada") && ok;
+    oge::EvaluateSceneAtFrame(demo, demo.timeline.frameStart);
+    oge::ZegoJob job;
+    const bool built = oge::BuildZegoJob(demo, job, &err);
+    ok = Check(built && job.cloths.size() == 4, ("demo: 4 telas listas para hornear " + err).c_str()) && ok;
+    bool ballMoving = false;
+    size_t pinnedClothes = 0;
+    for (const auto& c : job.colliders) {
+        if (c.name == "Pelota Animada") ballMoving = c.animated;
+    }
+    for (const auto& c : job.cloths) {
+        if (!c.pinned.empty()) ++pinnedClothes;
+    }
+    ok = Check(ballMoving, "demo: la pelota animada es un obstaculo en movimiento") && ok;
+    ok = Check(pinnedClothes == 2, "demo: cortina y bandera sujetas, mantel y lona libres") && ok;
+    std::vector<uint32_t> ids;
+    for (const auto& o : demo.objects) ids.push_back(o.id);
+    std::sort(ids.begin(), ids.end());
+    ok = Check(std::adjacent_find(ids.begin(), ids.end()) == ids.end(), "demo: ids de objetos unicos") && ok;
+    return ok;
+}
+
 } // namespace
+
+bool BakeZegoSceneBlocking(oge::Scene& scene, std::string& outMessage) {
+    oge::ZegoBakeRunner runner;
+    runner.RefreshSolver(scene.zegoGlobal.solverPath, true);
+    if (!runner.SolverFound()) {
+        outMessage = "no esta la carpeta zego_solver";
+        return false;
+    }
+    if (!runner.Start(scene, &outMessage)) return false;
+    int lastShown = -1;
+    while (!runner.Poll() && runner.IsRunning()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        if (runner.Stage() == "simulando" && runner.CurrentFrame() / 12 != lastShown) {
+            lastShown = runner.CurrentFrame() / 12;
+            std::cout << "[OGE] ZEGO   simulando " << runner.CurrentFrame() << "/" << runner.TotalFrames() << "\n" << std::flush;
+        }
+    }
+    if (!runner.Poll()) {
+        outMessage = runner.LastMessage();
+        return false;
+    }
+    const int applied = runner.ApplyResult(scene);
+    outMessage = runner.LastMessage();
+    return applied > 0;
+}
 
 int RunZegoSelfTest(const std::string& savePath) {
     bool ok = BasicsTest();
     ok = JobTest() && ok;
     ok = ConflictTest() && ok;
+    ok = DemoSceneTest() && ok;
     ok = PlaybackAndFormatTest() && ok;
     ok = RealSolverTest(savePath) && ok;
     std::cout << "[OGE] ZEGO " << (ok ? "OK" : "FALLO") << "\n";

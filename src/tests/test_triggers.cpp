@@ -7,6 +7,7 @@
 
 #include "tests/self_tests.hpp"
 
+#include "animation/scene_evaluator.hpp"
 #include "core/paths.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
@@ -388,6 +389,29 @@ int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
             return 1;
         }
         std::cout << "[OGE] Demo Sonido generada: " << out << "\n";
+    }
+    for (int i = 0; i < oge::kZegoDemoCount; ++i) {
+        oge::Scene demo;
+        std::string err;
+        const std::string out = oge::PathToUtf8(folder / oge::ZegoDemoFileName(i));
+        if (!oge::CreateZegoDemoScene(i, demo, &err)) {
+            std::cerr << "[OGE] No se pudo generar " << out << ": " << err << "\n";
+            return 1;
+        }
+        oge::EvaluateSceneAtFrame(demo, demo.timeline.frameStart);
+        std::string bakeMsg;
+        if (BakeZegoSceneBlocking(demo, bakeMsg)) {
+            std::cout << "[OGE] " << bakeMsg << "\n";
+        } else {
+            std::cout << "[OGE] Demo ZEGO sin hornear (" << bakeMsg << "): hornea desde la pestana ZEGO.\n";
+        }
+        demo.timeline.currentFrame = demo.timeline.frameStart;
+        oge::EvaluateSceneAtFrame(demo, demo.timeline.currentFrame);
+        if (!oge::SaveOgeScene(out, demo, &err)) {
+            std::cerr << "[OGE] No se pudo generar " << out << ": " << err << "\n";
+            return 1;
+        }
+        std::cout << "[OGE] Demo ZEGO generada: " << out << "\n";
     }
     return 0;
 }
