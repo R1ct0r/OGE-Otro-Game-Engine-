@@ -580,6 +580,102 @@ static void TestShotsAnimationsAndSounds() {
     physics.Clear();
 }
 
+// "Se queda así al terminar": the door stays open, and each kind of trigger can use it again.
+static void TestAnimationStays() {
+    using S = oge::TriggerAnimState;
+    struct Case {
+        const char* name;
+        oge::TriggerActionType action;
+        oge::TriggerInteractPlayMode mode;
+    };
+    const Case cases[] = {{"sin trigger", oge::TriggerActionType::DetectOnly, oge::TriggerInteractPlayMode::PlayOnce},
+                          {"tecla F con reversa", oge::TriggerActionType::InteractCharacter, oge::TriggerInteractPlayMode::PlayAndReverse},
+                          {"tecla F", oge::TriggerActionType::InteractCharacter, oge::TriggerInteractPlayMode::PlayOnce},
+                          {"zona automatica con reversa", oge::TriggerActionType::AnimationTrigger, oge::TriggerInteractPlayMode::PlayAndReverse},
+                          {"zona automatica", oge::TriggerActionType::AnimationTrigger, oge::TriggerInteractPlayMode::PlayOnce}};
+    oge::Scene base;
+    std::string err;
+    if (!oge::CreateCinematicDemoScene(base, &err)) return;
+    for (const Case& c : cases) {
+        oge::Scene s = base;
+        s.startCinematicNumber = 2;
+        oge::SceneObject* trig = nullptr;
+        oge::SceneObject* gate = nullptr;
+        for (auto& o : s.objects) {
+            if (o.name == "Interactuar Porton (F)") trig = &o;
+            if (o.name == "Porton") gate = &o;
+            if (o.trigger.action == oge::TriggerActionType::PlayCinematic) o.trigger.cinematicNumber = 0; // Its box is next to the gate
+        }
+        trig->trigger.action = c.action;
+        trig->trigger.interactPlayMode = c.mode;
+        const std::string tmp = (std::filesystem::temp_directory_path() / "oge_selftest_cinematic3.oge").string();
+        oge::Scene in;
+        const bool io = oge::SaveOgeScene(tmp, s, &err) && oge::LoadOgeScene(tmp, in, &err);
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        if (!io) {
+            Check(false, "Guardar animacion que se queda " + err);
+            return;
+        }
+        const uint32_t gateId = gate->id;
+        const glm::vec3 atGate = trig->position - glm::vec3(0.0f, 1.2f, 1.06f), away(-6.0f, -6.0f, 0.02f);
+        oge::SceneObject* hero = in.FindCharacterObject();
+        oge::PhysicsWorld physics;
+        physics.BuildFromScene(in);
+        oge::PlayCharacterSession session;
+        session.Reset(in);
+        oge::Camera cam;
+        oge::CinematicPlayer player;
+        in.timeline.isPlaying = true;
+        oge::PrepareInteractTriggerAnimations(in);
+        player.BeginSession(in, cam);
+        auto place = [&](const glm::vec3& p) {
+            physics.TeleportCharacter(hero->id, p);
+            hero->position = p;
+        };
+        auto run = [&](float seconds, bool pressF = false) {
+            for (float t = 0.0f; t < seconds; t += 1.0f / 60.0f) {
+                oge::CharacterInputState input;
+                input.interactPressed = pressF && t == 0.0f;
+                if (!player.Step(in, physics, cam, session, 1.0f / 60.0f)) session.Step(in, physics, cam, nullptr, input, 0, 0, 1.0f / 60.0f);
+                oge::StepInteractTriggerAnimations(in, 1.0f / 60.0f);
+                oge::EvaluateSceneAtFrame(in, 1.0f);
+                physics.Step(in, 1.0f / 60.0f);
+            }
+        };
+        auto height = [&]() { return in.FindById(gateId)->position.z; };
+        place(away);
+        run(8.0f);
+        const bool stayed = !player.Active() && height() > 4.25f;
+        bool reused = true;
+        const bool reverse = c.mode == oge::TriggerInteractPlayMode::PlayAndReverse;
+        if (c.action == oge::TriggerActionType::InteractCharacter) {
+            place(atGate);
+            run(0.3f);
+            reused = height() > 4.25f; // Only F uses it
+            run(0.5f, true);
+            reused = reused && height() < 4.2f;
+            if (reverse) {
+                run(3.0f);
+                reused = reused && height() < 1.95f; // Closed
+                run(3.0f, true);
+                reused = reused && height() > 4.25f; // And opened again
+            }
+        } else if (c.action == oge::TriggerActionType::AnimationTrigger) {
+            place(atGate);
+            run(0.5f);
+            reused = reverse ? height() > 4.25f : height() < 4.2f;
+            if (reverse) {
+                place(away);
+                run(4.5f);
+                reused = reused && height() < 1.95f && in.FindById(gateId)->triggerAnim.state == S::PausedAtStart;
+            }
+        }
+        Check(stayed && reused, std::string("La animacion se queda como termino y se puede volver a usar: ") + c.name);
+        physics.Clear();
+    }
+}
+
 // Creation mode: the scene comes back untouched, the result is stored, and undo removes it.
 static void TestEditor() {
     auto state = std::make_unique<AppState>();
@@ -637,6 +733,7 @@ int RunCinematicsSelfTest(const std::string& projectPath) {
     TestUvSync(projectPath);
     TestPlanAndPlay(projectPath);
     TestShotsAnimationsAndSounds();
+    TestAnimationStays();
     TestEditor();
     oge::PhysicsWorld::ShutdownEngineGlobals();
     std::cout << "[OGE] Cinematicas: " << (gFailures == 0 ? "OK" : std::to_string(gFailures) + " fallos") << "\n";

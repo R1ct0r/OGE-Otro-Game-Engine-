@@ -103,6 +103,7 @@ struct CinematicMeshAnim {
     uint32_t objectId = 0;
     std::string objectName;
     float shiftFrames = 0.0f;
+    bool staysAfter = false; // The object stays as the animation left it; its triggers can use it again
 };
 
 enum class CinematicSoundMode : uint8_t {

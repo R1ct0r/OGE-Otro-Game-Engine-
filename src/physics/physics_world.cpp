@@ -1743,6 +1743,8 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
         SceneObject* trig = findObjByBody(sensorRaw);
         SceneObject* other = findObjByBody(otherRaw);
         if (!trig || !other) continue;
+        // A door does not open itself: only others count in the automatic zone that animates it
+        if (trig->trigger.action == TriggerActionType::AnimationTrigger && other->id == trig->trigger.targetObjectId) continue;
         trig->trigger.activeOverlapCount++;
         if (trig->trigger.action == TriggerActionType::ZeroGravityZone &&
             other->pegoType != PegoPhysicsType::SoftBody &&

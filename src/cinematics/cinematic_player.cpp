@@ -154,9 +154,27 @@ void CinematicPlayer::Finish(Scene& scene, PhysicsWorld& physics, Camera& camera
     lastShot_ = CameraKeyFromView(camera, 1.0f);
     handoff_ = 0.0f;
     if (cin) CinematicSoundTrack::End(*cin, scene);
-    // Outside the cinematic the animations are exactly as they were
-    for (const auto& [id, anim] : animsBefore_) {
-        if (SceneObject* o = scene.FindById(id)) o->triggerAnim = anim;
+    // Outside the cinematic the animations are exactly as they were, unless they were asked to stay as they ended
+    std::unordered_set<uint32_t> staying;
+    if (cin) {
+        for (const auto& m : cin->meshAnims) {
+            const SceneObject* o = m.staysAfter ? FindCinematicObject(scene, m.objectId, m.objectName) : nullptr;
+            if (o) staying.insert(o->id);
+        }
+    }
+    for (const auto& [id, before] : animsBefore_) {
+        SceneObject* o = scene.FindById(id);
+        if (!o) continue;
+        ObjectTriggerAnimRuntime anim = before; // Keeps the trigger that controls it
+        if (staying.count(id) != 0) {
+            anim.state = TriggerAnimState::HeldAtEnd;
+            anim.animStartFrame = o->triggerAnim.animStartFrame;
+            anim.animEndFrame = o->triggerAnim.animEndFrame;
+            anim.currentAnimFrame = o->triggerAnim.currentAnimFrame;
+            anim.heldByCinematic = true;
+            anim.heldZoneLeft = false;
+        }
+        o->triggerAnim = anim;
     }
     if (!animsBefore_.empty() && !scene.timeline.isPlaying) EvaluateSceneAtFrame(scene, scene.timeline.currentFrame);
     animsBefore_.clear();

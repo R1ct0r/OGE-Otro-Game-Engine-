@@ -320,6 +320,8 @@ struct ObjectTriggerAnimRuntime {
     bool videoPlayheadActive = false;
     bool autoTriggerZone = false;
     bool autoLoop = false;
+    bool heldByCinematic = false; // A cinematic left it at its end: it stays there until a trigger uses it
+    bool heldZoneLeft = false;    // An automatic zone must be entered again, not just be occupied
 };
 
 struct TriggerData {

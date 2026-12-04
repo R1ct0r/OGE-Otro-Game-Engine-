@@ -311,6 +311,20 @@ void StepInteractTriggerAnimations(Scene& scene, float dt) {
             }
             break;
         case TriggerAnimState::HeldAtEnd:
+            if (ta.heldByCinematic) {
+                if (!ta.autoTriggerZone) break; // Waits for the F key
+                if (!zoneActivated) {
+                    ta.heldZoneLeft = true;
+                } else if (ta.heldZoneLeft) {
+                    ta.heldByCinematic = ta.heldZoneLeft = false;
+                    if (!ta.reverseWhenExited) { // Plays again; with reverse, it returns when the zone is left
+                        ta.currentAnimFrame = ta.animStartFrame;
+                        ta.kinematicElapsed = 0.0f;
+                        ta.state = TriggerAnimState::PlayingForward;
+                    }
+                }
+                break;
+            }
             if (ta.reverseWhenExited && !playerInside) {
                 ta.state = TriggerAnimState::WaitingReverse;
                 ta.reverseWaitTimer = 1.0f;
@@ -1104,7 +1118,10 @@ void PlayCharacterSession::Step(
                             ta.currentAnimFrame = ta.animStartFrame;
                             ta.kinematicElapsed = 0.0f;
                             ta.state = TriggerAnimState::PlayingForward;
+                        } else if (ta.heldByCinematic) {
+                            ta.state = TriggerAnimState::PlayingReverse; // Left open by a cinematic: F closes it
                         }
+                        ta.heldByCinematic = ta.heldZoneLeft = false;
                     } else if (ta.state == TriggerAnimState::PlayingForward &&
                                !ta.reverseWhenExited &&
                                activeInteractTrigger->trigger.togglePlayOnInteract &&

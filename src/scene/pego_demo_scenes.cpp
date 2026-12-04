@@ -1193,9 +1193,11 @@ bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
     SceneObject& gate = b.Box("Porton", {4.6f, 3.6f, 1.9f}, {0.8f, 0.12f, 1.26f}, wood, MotionType::Kinematic);
     const uint32_t gateId = gate.id;
     AddKey(gate, AnimTargetProperty::Location, 2, 1.0f, 1.9f);
-    AddKey(gate, AnimTargetProperty::Location, 2, 30.0f, 4.3f);
-    AddKey(gate, AnimTargetProperty::Location, 2, 56.0f, 4.3f);
-    AddKey(gate, AnimTargetProperty::Location, 2, 72.0f, 1.9f);
+    AddKey(gate, AnimTargetProperty::Location, 2, 48.0f, 4.3f);
+    // The cinematic leaves the gate open; with F the player closes it and opens it again
+    SceneObject& gateTrigger = b.Trigger("Interactuar Porton (F)", TriggerActionType::InteractCharacter, {4.6f, 3.6f, 1.7f}, {1.2f, 1.6f, 1.1f});
+    gateTrigger.trigger.targetObjectId = gateId;
+    gateTrigger.trigger.interactPlayMode = TriggerInteractPlayMode::PlayAndReverse;
 
     // Built-in tones: one carries on with the game after the opening, the other is heard once when the gate opens
     const uint32_t musicId = b.Push(MakeDemoAudio(AudioSpatialMode::General, 0.4f), "Musica del Juego", {-8.0f, 3.0f, 2.5f}, glm::quat(1, 0, 0, 0)).id;
@@ -1274,7 +1276,7 @@ bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
     open.cameraKeys.push_back(lookAt(56.0f, {6.6f, 0.6f, 1.3f}, {4.6f, 3.6f, 2.4f})); // Static camera from below
     open.cameraKeys.back().still = open.cameraKeys.back().cut = true;
     open.sounds.push_back({alarmId, "Aviso del Porton", 19.0f, CinematicSoundMode::Once});
-    open.meshAnims.push_back({gateId, "Porton", 18.0f}); // Starts a moment after the camera arrives
+    open.meshAnims.push_back({gateId, "Porton", 18.0f, true}); // Starts a moment after the camera arrives and stays open
 
     s.cinematics = {intro, open};
     s.startCinematicNumber = 1;

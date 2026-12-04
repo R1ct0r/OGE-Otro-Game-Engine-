@@ -33,6 +33,22 @@ void Hint(const char* text) {
     ImGui::PopTextWrapPos();
 }
 
+bool Switch(const char* label, bool& on) {
+    ImGui::PushID(label);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetTextLineHeight() + 2.0f, w = h * 1.9f;
+    const bool clicked = ImGui::InvisibleButton("##switch", ImVec2(w + 8.0f + ImGui::CalcTextSize(label).x, h));
+    if (clicked) on = !on;
+    if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const float t = ui::Animate(ImGui::GetID("##anim"), on ? 1.0f : 0.0f, 16.0f), r = h * 0.5f;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ui::LerpColor(IM_COL32(58, 62, 74, 255), IM_COL32(64, 114, 224, 255), t), r);
+    dl->AddCircleFilled(ImVec2(p.x + r + (w - h) * t, p.y + r), r - 2.5f, IM_COL32(240, 243, 250, 255));
+    dl->AddText(ImVec2(p.x + w + 8.0f, p.y + 1.0f), ImGui::GetColorU32(ImGuiCol_Text), label);
+    ImGui::PopID();
+    return clicked;
+}
+
 /// Darkens the editor behind a centred menu and keeps it from being clicked by accident.
 void DimBackground() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -419,7 +435,7 @@ void CinematicEditor::DrawMeshPanel(AppState& state) {
         ui::SmoothScrollCurrentWindow();
         ImGui::TextColored(ui::kAccentText, "Animaciones");
         if (animated.empty()) Hint("No hay mallas con animación de Blender en esta escena.");
-        else Hint("Marca una y arrastra su barra en la línea de tiempo. Fuera de la cinemática no cambia.");
+        else Hint("Marca una y arrastra su barra en la línea de tiempo.");
         for (const SceneObject* o : animated) {
             ImGui::PushID(static_cast<int>(o->id));
             int entry = -1;
@@ -443,6 +459,22 @@ void CinematicEditor::DrawMeshPanel(AppState& state) {
                 ++draft_.revision;
                 if (ContentEnd(state) > before + 0.5f) Say("La cinemática se alarga para que la animación quepa entera");
                 if (!placing_) ShowFrame(state);
+            }
+            for (auto& m : draft_.meshAnims) {
+                if (m.objectId != o->id) continue;
+                ImGui::Indent(14.0f);
+                bool stays = m.staysAfter;
+                if (Switch("Se queda así al terminar", stays)) {
+                    PushUndo();
+                    m.staysAfter = stays;
+                    ++draft_.revision;
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", m.staysAfter ? "Después de la cinemática se queda como terminó.\nEl jugador puede volver a usarla con sus triggers."
+                                                         : "Después de la cinemática vuelve a estar como antes.");
+                }
+                ImGui::Unindent(14.0f);
+                break;
             }
             ImGui::PopID();
         }

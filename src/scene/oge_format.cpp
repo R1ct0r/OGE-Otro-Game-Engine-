@@ -59,6 +59,7 @@ constexpr uint32_t kFormatVersionV23 = 23; // v22 + ZEGO cloth (ZOZO solver) set
 constexpr uint32_t kFormatVersionV24 = 24; // v23 + TriggerData::audioActivation (enter / F key)
 constexpr uint32_t kFormatVersionV25 = 25; // v24 + cinematics + UVs made in OGE
 constexpr uint32_t kFormatVersionV26 = 26; // v25 + cinematic sounds + static cameras
+constexpr uint32_t kFormatVersionV27 = 27; // v26 + cinematic animations that stay as they end
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -1632,6 +1633,18 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v26 de Cinematicas corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV27) {
+        for (auto& c : parsed.cinematics) {
+            for (auto& m : c.meshAnims) {
+                uint8_t stays = 0;
+                if (!reader.ReadPod(stays)) {
+                    SetError(outError, "Datos v27 de Cinematicas corruptos.");
+                    return false;
+                }
+                m.staysAfter = (stays != 0);
+            }
+        }
+    }
     return true;
 }
 
@@ -2243,11 +2256,16 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     WriteV25Block(payload, scene);
     WriteV26Block(payload, scene);
 
+    // v27: CinematicMeshAnim::staysAfter
+    for (const auto& c : scene.cinematics) {
+        for (const auto& m : c.meshAnims) payload.WritePod(static_cast<uint8_t>(m.staysAfter ? 1 : 0));
+    }
+
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV26;
+    header.formatVersion = kFormatVersionV27;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2307,7 +2325,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV23 &&
         header.formatVersion != kFormatVersionV24 &&
         header.formatVersion != kFormatVersionV25 &&
-        header.formatVersion != kFormatVersionV26) {
+        header.formatVersion != kFormatVersionV26 &&
+        header.formatVersion != kFormatVersionV27) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2444,7 +2463,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV26) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV27) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
