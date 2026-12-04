@@ -149,6 +149,22 @@ std::vector<LocalVert> BuildLocalTrianglesForObject(const Scene& scene, const Sc
     return verts;
 }
 
+// Invisible helpers (wall-hand triggers, sounds, god rays, lights...) must never leave baked shadows or AO.
+bool BlocksBakedLight(const SceneObject& obj) {
+    switch (obj.shape) {
+    case ShapeType::Light:
+    case ShapeType::Curve:
+    case ShapeType::Empty:
+    case ShapeType::Fluid:
+    case ShapeType::Trigger:
+    case ShapeType::Audio:
+    case ShapeType::GodRay:
+        return false;
+    default:
+        return true;
+    }
+}
+
 bool FirstHitDistance(
     const Scene& scene,
     uint32_t selfId,
@@ -160,10 +176,7 @@ bool FirstHitDistance(
     bool found = false;
     outDist = maxDist;
     for (const auto& other : scene.objects) {
-        if (other.id == selfId || other.shape == ShapeType::Light ||
-            other.shape == ShapeType::Curve || other.shape == ShapeType::Empty ||
-            other.shape == ShapeType::Fluid || other.shape == ShapeType::Trigger ||
-            other.shape == ShapeType::Audio || other.shape == ShapeType::GodRay) {
+        if (other.id == selfId || !BlocksBakedLight(other)) {
             continue;
         }
         float hitDist = 0.0f;
@@ -185,9 +198,7 @@ bool IsOccludedByScene(
     float maxDist
 ) {
     for (const auto& other : scene.objects) {
-        if (other.id == selfId || other.shape == ShapeType::Light ||
-            other.shape == ShapeType::Curve || other.shape == ShapeType::Empty ||
-            other.shape == ShapeType::Fluid) {
+        if (other.id == selfId || !BlocksBakedLight(other)) {
             continue;
         }
         float hitDist = 0.0f;

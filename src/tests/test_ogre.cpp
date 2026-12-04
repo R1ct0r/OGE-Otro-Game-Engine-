@@ -110,6 +110,21 @@ int RunLightBakeAndMaterialSelfTest() {
     // Top face vertex 0 must be shadowed at frame 1 and lit at frame 30
     if (!(atFrame30[0].x > atFrame1[0].x + 0.5f)) return 1;
 
+    // Invisible helper volumes (wall-hand triggers, sounds, god rays) must not change the bake at all
+    for (const oge::ShapeType helperShape : {oge::ShapeType::Trigger, oge::ShapeType::Audio, oge::ShapeType::GodRay}) {
+        oge::Scene helperScene = scene;
+        oge::SceneObject helper;
+        helper.id = 4;
+        helper.shape = helperShape;
+        helper.halfExtents = glm::vec3(1.5f, 1.5f, 0.2f);
+        helper.localPosition = glm::vec3(0.0f, 0.0f, 4.0f);
+        helper.position = helper.localPosition;
+        helper.trigger.action = oge::TriggerActionType::WallTouchIK;
+        helperScene.objects.push_back(helper);
+        const auto helperFrames = oge::LightBaker::BakeObjectAnimated(helperScene, 1);
+        if (helperFrames.size() != 30 || helperFrames.back().colors != bakedFrames.back().colors) return 1;
+    }
+
     oge::OgreMaterialLibrary lib;
     auto& objG = lib.GetOrCreateGraph(1);
     const uint32_t baseId = objG.AddNode(oge::OgreNodeType::Base, {0.0f, 0.0f});
