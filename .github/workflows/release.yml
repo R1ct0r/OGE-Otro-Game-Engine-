@@ -17,20 +17,23 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          # On failure, the last errors are shown on the page of the run
-          run() { "$@" > step.log 2>&1 && return; tail -60 step.log; grep -iE "error|not found|could not" step.log | head -8 | while read -r l; do echo "::error::$l"; done; echo "::error::$(tail -5 step.log | tr '
-' '  ')"; exit 1; }
+          # On failure, the errors are shown on the page of the run
+          run() {
+            "$@" > step.log 2>&1 && return
+            tail -60 step.log
+            grep -iE "error|not found|could not" step.log | head -6 | while read -r l; do echo "::error::$l"; done
+            echo "::error::$(tail -6 step.log | paste -sd ' ')"
+            exit 1
+          }
           run cmake -B build -A x64
           run cmake --build build --config Release --target OGE OGE_GameRuntime --parallel
 
       - name: Package
+        shell: pwsh
         run: ./scripts/release/package.ps1 -Version $env:GITHUB_REF_NAME
 
       - name: Publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create $env:GITHUB_REF_NAME
-          "build/release/OGE-$env:GITHUB_REF_NAME-windows.zip"
-          --title "OGE $env:GITHUB_REF_NAME"
-          --notes-file scripts/release/notes.md
+        run: gh release create "$GITHUB_REF_NAME" "build/release/OGE-$GITHUB_REF_NAME-windows.zip" --title "OGE $GITHUB_REF_NAME" --notes-file scripts/release/notes.md
