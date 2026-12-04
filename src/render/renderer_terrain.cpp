@@ -3,6 +3,7 @@
 #include "render/renderer.hpp"
 
 #include "environment/env_systems.hpp"
+#include "procgen/asset_kit.hpp"
 #include "procgen/city_world.hpp"
 #include "render/renderer_internal.hpp"
 #include "render/world_shader.hpp"
@@ -19,7 +20,6 @@ using namespace render_detail;
 
 namespace {
 
-constexpr int kMeshCount = kTerrainAssetCount * kTerrainAssetVariants;
 constexpr float kPlantDistance = 115.0f;
 constexpr float kTreeDetailNear = 65.0f, kTreeDetailFar = 105.0f; // The two versions of a tree blend in between
 
@@ -120,9 +120,10 @@ const char* kPropVs = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aUv;
-layout (location = 3) in vec3 aMisc;      // shade, sway, surface
+layout (location = 3) in vec4 aMisc;      // shade, sway, surface, glow
 layout (location = 4) in vec4 iPosScale;
 layout (location = 5) in vec4 iYawTint;
+layout (location = 6) in vec4 aOwn;       // Made by the user: colour and texture (-1: atlas)
 uniform mat4 uViewProj;
 uniform mat4 uShadowViewProj;
 uniform vec3 uCameraPos;
@@ -156,6 +157,8 @@ out vec4 vShadowCoord;
 flat out vec2 vKeep;
 out float vNear;
 out vec3 vToEye;
+flat out float vLayer;
+out float vGlow;
 float Hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
     float c = cos(iYawTint.x), s = sin(iYawTint.x);
@@ -198,7 +201,18 @@ void main() {
         }
     }
     vec3 tint = iYawTint.yzw;
-    if (aMisc.z > 2.5) tint *= uGroundTint * 1.6;
+    vLayer = aOwn.w;
+    vGlow = aMisc.w;
+    if (aOwn.w >= 0.0) { // Its texture already has the right colour: only season and some variety
+        float h = Hash(floor(iPosScale.xy * 3.0));
+        tint = vec3(0.92 + 0.16 * h);
+        if (aMisc.z > 5.5) tint *= uGroundTint;
+        else if (aMisc.z > 3.5) {
+            vec3 autumn = h < 0.4 ? vec3(1.15, 0.72, 0.30) : (h < 0.75 ? vec3(1.12, 0.92, 0.36) : vec3(0.98, 0.45, 0.28));
+            tint = mix(tint * uLeafTint, autumn, uLeafTurn * (0.65 + 0.35 * h));
+            tint = mix(tint, vec3(0.92, 0.94, 0.98) * 1.5, 0.6 * smoothstep(0.3, 1.0, uLeafLoss));
+        }
+    } else if (aMisc.z > 2.5) tint *= uGroundTint * 1.6;
     else if (aMisc.z > 1.5) tint *= 1.45;
     else if (aMisc.z > 0.5) {
         float h = Hash(floor(iPosScale.xy * 3.0));
@@ -211,12 +225,12 @@ void main() {
     vec3 keyDir, keyColor;
     ComputeEmotionEngineLighting(p, N, vLight, vSun, keyDir, keyColor);
     if (uLightCount == 0) vLight *= uLightTint;
-    vColor = tint * aMisc.x;
+    vColor = tint * aMisc.x * aOwn.rgb;
     vUp = N.z;
     vUv = aUv;
     vFogDist = uOneHaze == 1 ? far : distance(uCameraPos, p); // One haze for the whole plant: no floating pieces
     vToEye = uCameraPos - p;
-    vNear = aMisc.z > 0.5 ? distance(uCameraPos, p) : 1e3;
+    vNear = aMisc.z > 0.5 && (aMisc.z < 4.5 || aMisc.z > 5.5) ? distance(uCameraPos, p) : 1e3;
     vShadowCoord = uShadowViewProj * vec4(p, 1.0);
     gl_Position = uViewProj * vec4(p, 1.0);
 }
@@ -234,8 +248,11 @@ in vec4 vShadowCoord;
 flat in vec2 vKeep;
 in float vNear;
 in vec3 vToEye;
+flat in float vLayer;
+in float vGlow;
 uniform int uCrown;
 uniform sampler2D uAtlas;
+uniform sampler2DArray uOwn;
 uniform int uDepthOnly;
 uniform vec3 uHaze;
 uniform vec2 uHazeRange;
@@ -246,6 +263,8 @@ out vec4 FragColor;
 #pragma shadow
 void main() {
     vec4 t = texture(uAtlas, vUv);
+    vec2 dx = dFdx(vUv), dy = dFdy(vUv);
+    if (vLayer >= 0.0) t = textureGrad(uOwn, vec3(vUv, vLayer), dx, dy);
     if (t.a < 0.42) discard;
     if (uDepthOnly == 1) { FragColor = vec4(1.0); return; }
     float grain = Bayer4x4(ivec2(gl_FragCoord.xy)) + 0.53125;
@@ -256,9 +275,10 @@ void main() {
     }
     if (clamp((t.g - 0.25) * 1.7, 0.02, 0.98) > keep) discard; // Leaf by leaf, not in dots
     if (grain < vKeep.x || grain > vKeep.y) discard;
-    vec3 col = t.rgb * vColor;
+    vec3 col = t.rgb * vColor, glow = col * vGlow;
     col = mix(col, vec3(0.86, 0.90, 0.95), uSnow * smoothstep(0.35, 0.85, vUp) * 0.85);
     col *= (1.0 - 0.25 * uWet) * (vLight + vSun * SunVisible(vShadowCoord));
+    col += glow;
     FragColor = vec4(Finish(mix(col, uHaze, smoothstep(uHazeRange.x, uHazeRange.y, vFogDist))), 1.0);
 }
 )";
@@ -398,12 +418,14 @@ struct GpuMesh {
 
 void AssetAttributes() {
     constexpr GLsizei s = sizeof(TerrainAssetVertex);
-    const int sizes[4] = {3, 3, 2, 3};
+    const int sizes[4] = {3, 3, 2, 4};
     const size_t offs[4] = {offsetof(TerrainAssetVertex, pos), offsetof(TerrainAssetVertex, normal), offsetof(TerrainAssetVertex, uv), offsetof(TerrainAssetVertex, shade)};
     for (GLuint i = 0; i < 4; ++i) {
         glEnableVertexAttribArray(i);
         glVertexAttribPointer(i, sizes[i], GL_FLOAT, GL_FALSE, s, reinterpret_cast<const void*>(offs[i]));
     }
+    glEnableVertexAttribArray(6);
+    glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, s, reinterpret_cast<const void*>(offsetof(TerrainAssetVertex, own)));
 }
 
 void InstanceAttributes(size_t first) {
@@ -451,10 +473,14 @@ struct TerrainRenderData {
     GLuint layers[kTerrainLayerCount] = {};
     GLuint atlas = 0, ebo = 0, instanceVbo = 0;
     GLsizei indexCount = 0;
-    std::array<GpuMesh, kMeshCount> nearMesh, farMesh;
+    std::vector<GpuMesh> nearMesh, farMesh;                // Every variant of every asset, one after another
+    std::vector<std::pair<TerrainAsset, int>> meshAsset;   // What each one is
+    std::array<size_t, static_cast<size_t>(kTerrainAssetCount)> firstMesh{};
+    uint32_t kit = 0;                                      // AssetKit on the graphics card
+    GLuint own = 0;                                        // Textures made by the user
     std::unordered_map<uint32_t, GpuTile> tiles;
     std::unordered_map<uint32_t, GpuMesh> bridges;
-    std::array<std::vector<TerrainInstance>, kMeshCount * 2> batches;
+    std::vector<std::vector<TerrainInstance>> batches;     // Near versions, then far ones
     std::vector<TerrainInstance> merged;
     std::vector<std::pair<glm::vec3, glm::vec3>> bodies; // Position and tail of what pushes the plants
     float lastTime = 0.0f;
@@ -462,10 +488,6 @@ struct TerrainRenderData {
 
     bool Initialize() {
         if (!CompileWorldShader(ground, kGroundVs, kGroundFs) || !CompileWorldShader(prop, kPropVs, kPropFs) || !CompileWorldShader(water, kWaterVs, kWaterFs) || !CompileWorldShader(sky, kSkyVs, kSkyFs)) return false;
-        for (int l = 0; l < kTerrainLayerCount; ++l) layers[l] = UploadTexture(kTerrainGroundSize, GL_RGB, PaintTerrainGround(l), true, 7);
-        atlas = UploadTexture(kTerrainAtlasSize, GL_RGBA, PaintTerrainAtlas(), false, 3);
-        glBindTexture(GL_TEXTURE_2D, 0);
-
         std::vector<uint32_t> idx;
         constexpr uint32_t n = kTerrainQuads, w = n + 1;
         for (uint32_t y = 0; y < n; ++y) {
@@ -488,13 +510,63 @@ struct TerrainRenderData {
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLsizeiptr>(idx.size() * 4), idx.data(), GL_STATIC_DRAW);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         glGenBuffers(1, &instanceVbo);
-        const auto& lib = TerrainAssetLibrary::Instance();
-        for (size_t i = 0; i < kMeshCount; ++i) {
-            nearMesh[i] = UploadAsset(lib.meshes[i].near_);
-            farMesh[i] = lib.meshes[i].far_.empty() ? nearMesh[i] : UploadAsset(lib.meshes[i].far_);
+        return true;
+    }
+
+    size_t Mesh(const TerrainPropGroup& g) const { return firstMesh[static_cast<size_t>(g.asset)] + static_cast<size_t>(g.variant); }
+
+    /// Models and textures of the project.
+    void Use(const AssetKit& k) {
+        if (kit == k.id) return;
+        kit = k.id;
+        for (size_t i = 0; i < nearMesh.size(); ++i) {
+            for (const GpuMesh* m : {&nearMesh[i], &farMesh[i]}) {
+                if (m == &farMesh[i] && m->vao == nearMesh[i].vao) continue;
+                glDeleteVertexArrays(1, &m->vao);
+                glDeleteBuffers(1, &m->vbo);
+            }
+        }
+        nearMesh.clear();
+        farMesh.clear();
+        meshAsset.clear();
+        for (size_t a = 0; a < firstMesh.size(); ++a) {
+            firstMesh[a] = nearMesh.size();
+            for (size_t v = 0; v < k.plants.meshes[a].size(); ++v) {
+                const TerrainAssetMesh& m = k.plants.meshes[a][v];
+                nearMesh.push_back(UploadAsset(m.near_));
+                farMesh.push_back(m.far_.empty() ? nearMesh.back() : UploadAsset(m.far_));
+                meshAsset.emplace_back(static_cast<TerrainAsset>(a), static_cast<int>(v));
+            }
         }
         glBindVertexArray(0);
-        return true;
+        batches.assign(nearMesh.size() * 2, {});
+
+        glDeleteTextures(kTerrainLayerCount, layers);
+        glDeleteTextures(1, &atlas);
+        for (int l = 0; l < kTerrainLayerCount; ++l) {
+            if (const AssetImage* im = k.Texture("ground/" + std::to_string(l))) {
+                layers[l] = UploadTexture(512, GL_RGBA, im->Resized(512, 512).px, true, 9);
+            } else {
+                layers[l] = UploadTexture(kTerrainGroundSize, GL_RGB, PaintTerrainGround(l), true, 7);
+            }
+        }
+        AssetImage all{kTerrainAtlasSize, kTerrainAtlasSize, PaintTerrainAtlas(), false};
+        bool bigger = false;
+        for (int t = 0; t < 16; ++t) {
+            const AssetImage* im = k.Texture("tile/" + std::to_string(t));
+            if (!im) continue;
+            if (!bigger) all = all.Resized(kTerrainAtlasSize * 2, kTerrainAtlasSize * 2);
+            bigger = true;
+            const int n = all.w / 4;
+            const AssetImage part = im->Resized(n, n);
+            for (int y = 0; y < n; ++y) {
+                std::copy_n(part.px.begin() + static_cast<std::ptrdiff_t>(y) * n * 4, n * 4, all.px.begin() + (static_cast<std::ptrdiff_t>(t / 4 * n + y) * all.w + t % 4 * n) * 4);
+            }
+        }
+        atlas = UploadTexture(all.w, GL_RGBA, all.px, false, bigger ? 4 : 3);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDeleteTextures(1, &own);
+        own = UploadOwnTextures(k);
     }
 
     GpuTile& Tile(const TerrainTile& t) {
@@ -574,6 +646,7 @@ bool Renderer::EnsureTerrainRenderer(const Scene& scene) {
         terrain_ = std::make_shared<TerrainRenderData>();
         terrain_->ready = terrain_->Initialize();
     }
+    if (terrain_->ready) terrain_->Use(scene.terrainWorld->Kit());
     return terrain_->ready;
 }
 
@@ -675,10 +748,12 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, d.atlas);
     sh.SetInt("uAtlas", 0);
+    BindOwnTextures(sh, d.own);
     sh.SetVec3("uCameraPos", eye);
     sh.SetInt("uOneHaze", 1);
     sh.SetVec2("uLodBand", glm::vec2(kTreeDetailNear, kTreeDetailFar));
 
+    const size_t meshes = d.nearMesh.size();
     for (auto& b : d.batches) b.clear();
     auto visible = [&](const TerrainCell& c) {
         const glm::vec3 m((static_cast<float>(c.ix) + 0.5f) * c.size, (static_cast<float>(c.iy) + 0.5f) * c.size, (c.minZ + c.maxZ) * 0.5f);
@@ -689,7 +764,7 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
         for (const auto& g : groups) {
             const bool plant = g.asset >= TerrainAsset::Bush || g.asset == TerrainAsset::RockSmall;
             if (plant && !withPlants) continue;
-            const size_t id = static_cast<size_t>(static_cast<int>(g.asset) * kTerrainAssetVariants + g.variant);
+            const size_t id = d.Mesh(g);
             const bool tree = g.asset <= TerrainAsset::Cactus;
             for (const auto& i : g.items) {
                 const float dist = glm::length(i.pos - eye);
@@ -697,7 +772,7 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
                 // Shadows use one version; on screen both are drawn while one dissolves into the other
                 const float swap = withPlants ? kTreeDetailFar : 0.5f * (kTreeDetailNear + kTreeDetailFar);
                 if (!tree || dist < swap) d.batches[id].push_back(i);
-                if (tree && (withPlants ? dist > kTreeDetailNear : dist >= swap)) d.batches[id + kMeshCount].push_back(i);
+                if (tree && (withPlants ? dist > kTreeDetailNear : dist >= swap)) d.batches[id + meshes].push_back(i);
             }
         }
     };
@@ -735,7 +810,7 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
                 if (glm::distance(glm::clamp(glm::vec2(f.center), lo, lo + kTerrainGrassCell), glm::vec2(f.center)) < f.reach) here.push_back(&f);
             }
             for (const auto& g : c->groups) {
-                auto& b = d.batches[static_cast<size_t>(static_cast<int>(g.asset) * kTerrainAssetVariants + g.variant)];
+                auto& b = d.batches[d.Mesh(g)];
                 if (here.empty()) {
                     b.insert(b.end(), g.items.begin(), g.items.end());
                     continue;
@@ -751,7 +826,7 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
     }
     // Bridges are drawn as one instance standing at the origin
     d.merged.assign(1, TerrainInstance{});
-    std::array<size_t, kMeshCount * 2> first{};
+    std::vector<size_t> first(d.batches.size());
     for (size_t i = 0; i < d.batches.size(); ++i) {
         first[i] = d.merged.size();
         d.merged.insert(d.merged.end(), d.batches[i].begin(), d.batches[i].end());
@@ -760,20 +835,20 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.merged.size() * sizeof(TerrainInstance)), d.merged.data(), GL_DYNAMIC_DRAW);
     for (size_t i = 0; i < d.batches.size(); ++i) {
         if (d.batches[i].empty()) continue;
-        const size_t id = i % kMeshCount;
-        const auto asset = static_cast<TerrainAsset>(id / kTerrainAssetVariants);
+        const size_t id = i % meshes;
+        const auto [asset, variant] = d.meshAsset[id];
         const bool grass = asset == TerrainAsset::Grass;
         const float reach = grass ? set.grassDistance : (asset >= TerrainAsset::Bush || asset == TerrainAsset::RockSmall) ? kPlantDistance : set.treeDistance;
         sh.SetVec2("uFade", glm::vec2(reach * 0.86f, reach));
         sh.SetFloat("uHeight", grass ? set.grassHeight : 1.0f);
         sh.SetInt("uGrow", grass ? 1 : 0);
         sh.SetInt("uCrown", asset <= TerrainAsset::Cactus || asset == TerrainAsset::Bush ? 1 : 0);
-        sh.SetInt("uLod", asset <= TerrainAsset::Cactus ? (i < kMeshCount ? 1 : 2) : 0);
-        sh.SetFloat("uTall", std::max(TerrainAssetLibrary::Instance().Get(asset, static_cast<int>(id % kTerrainAssetVariants)).height, 0.1f));
+        sh.SetInt("uLod", asset <= TerrainAsset::Cactus ? (i < meshes ? 1 : 2) : 0);
+        sh.SetFloat("uTall", std::max(world.Kit().plants.Get(asset, variant).height, 0.1f));
         const glm::vec2 flex = PlantFlex(asset);
         sh.SetFloat("uFlex", flex.x);
         sh.SetFloat("uReach", flex.y);
-        const GpuMesh& m = i < kMeshCount ? d.nearMesh[id] : d.farMesh[id];
+        const GpuMesh& m = i < meshes ? d.nearMesh[id] : d.farMesh[id];
         glBindVertexArray(m.vao);
         glBindBuffer(GL_ARRAY_BUFFER, d.instanceVbo);
         InstanceAttributes(first[i]);
@@ -866,7 +941,7 @@ void Renderer::DrawTerrainWater(const glm::mat4& viewProj, const glm::vec3& camP
         glDrawElements(GL_TRIANGLES, g.waterCount, GL_UNSIGNED_INT, nullptr);
     }
     glBindVertexArray(0);
-    if (scene.terrainWorld->City()) DrawCityGlow(viewProj, camPos, scene);
+    if (scene.terrainWorld->City()) DrawCityGlow(viewProj, camPos, scene, false);
     glDepthMask(GL_TRUE);
     if (!editor || !scene.terrainWorld->showSwimBoxes) return;
 

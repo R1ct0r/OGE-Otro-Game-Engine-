@@ -4,7 +4,7 @@
 // Cars keep their distance (Intelligent Driver Model), stop at red lights, and only enter a crossing when their way
 // through it is free and there is room on the other side, so crossings never get blocked.
 
-#include "procgen/city_assets.hpp"
+#include "procgen/asset_kit.hpp"
 #include "procgen/city_plan.hpp"
 #include "procgen/terrain_noise.hpp"
 #include <array>
@@ -55,7 +55,7 @@ struct CityPerson {
 
 class CityTraffic {
 public:
-    explicit CityTraffic(const CityPlan& plan) : plan_(plan), rng_(plan.Seed() ^ 0x5EEDu) {}
+    CityTraffic(const CityPlan& plan, const AssetKit& kit) : plan_(plan), kit_(kit), rng_(plan.Seed() ^ 0x5EEDu) {}
 
     void Update(float dt, float signalTime, const CitySettings& live, const glm::vec3& eye, const glm::vec2& look, const std::vector<CityObstacle>& obstacles);
     void Clear() {
@@ -84,7 +84,11 @@ private:
     void NextCorner(CityPerson& p);
     void Walk(CityPerson& p, float dt, float signalTime, const CitySettings& live, const std::vector<CityObstacle>& obstacles);
 
+    const CityVehicleModel& ModelOf(const CityCar& c) const { return kit_.Vehicle(c.type, c.seed); }
+    float HalfLength(const CityCar& c) const { return ModelOf(c).half.x; }
+
     const CityPlan& plan_;
+    const AssetKit& kit_;
     procgen::Rng rng_;
     std::vector<CityCar> cars_;
     std::vector<CityPerson> people_;

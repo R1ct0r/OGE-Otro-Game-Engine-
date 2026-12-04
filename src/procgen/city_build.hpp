@@ -2,7 +2,7 @@
 
 // Geometry of one city block: its half of the surrounding streets, pavements, buildings, parks and street furniture.
 
-#include "procgen/city_assets.hpp"
+#include "procgen/asset_kit.hpp"
 #include "procgen/city_plan.hpp"
 #include "procgen/terrain_world.hpp"
 #include <memory>
@@ -33,12 +33,17 @@ struct CityCell {
     glm::vec3 lo{1e9f}, hi{-1e9f};
     std::vector<CityVertex> base;       // Streets, walls and roofs: always drawn
     std::vector<CityVertex> detail;     // Everything small: only nearby
+    std::vector<CityVertex> own, ownDetail; // The same two, made by the user (seen from both sides)
     std::vector<glm::vec3> solids;      // Triangles for physics
     std::vector<TerrainPropGroup> plants;
     std::vector<CityLamp> lamps;
     std::vector<CityParkedCar> parked;
 };
 
-std::shared_ptr<CityCell> BuildCityCell(const CityPlan& plan, int i, int j, bool full);
+std::shared_ptr<CityCell> BuildCityCell(const CityPlan& plan, int i, int j, bool full, const AssetKit& kit = DefaultAssetKit());
+
+/// Examples of what has no model of its own because the city builds it piece by piece. Front at -y.
+std::vector<CityVertex> CityPropSample(CityProp what);
+std::vector<CityVertex> CityBuildingSample(CityBuilding what, int variant);
 
 } // namespace oge

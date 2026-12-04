@@ -35,7 +35,9 @@ enum CityKindOfSurface : int {
     // Vehicles
     kCkPaint, kCkTinted, kCkHeadlight, kCkTaillight, kCkWheelFront, kCkWheelRear, kCkChrome, kCkSiren, kCkTrim,
     // People
-    kCkSkin, kCkShirt, kCkTrousers, kCkHair, kCkArm, kCkForearm, kCkLeg, kCkShoe
+    kCkSkin, kCkShirt, kCkTrousers, kCkHair, kCkArm, kCkForearm, kCkLeg, kCkShoe,
+    // People made by the user, with their textures
+    kCkOwnBody, kCkOwnArm, kCkOwnLeg
 };
 
 struct CityVertex {
@@ -89,12 +91,19 @@ struct CityVehicleModel {
     std::vector<CityVertex> mesh;
     glm::vec3 half{2.2f, 0.9f, 0.7f};
     float wheelBase = 2.7f, wheelRadius = 0.33f;
+    std::vector<CityVertex> far_;        // Simplified version (empty: same mesh)
+    bool own = false;                    // Made by the user
 };
 const CityVehicleModel& CityVehicleModelOf(CityVehicle v);
 /// Colour of the bodywork of one vehicle.
 glm::vec3 CityVehiclePaint(CityVehicle v, uint32_t seed);
 
 inline constexpr int kCityPersonCount = 4;
+struct CityPersonShape {
+    std::vector<CityVertex> mesh, far_;
+    float size = 1.0f;                   // Compared with the built-in people
+    bool own = false;
+};
 /// Feet at the origin, looking at +x.
 const std::vector<CityVertex>& CityPersonModel(int variant);
 

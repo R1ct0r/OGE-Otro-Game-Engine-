@@ -53,6 +53,51 @@ bool ViewControls(TerrainSettings& d) {
     return look;
 }
 
+void BaseControls(const BlenderBaseStatus& s, bool city, UIActions& actions) {
+    if (!ImGui::CollapsingHeader("Base de Blender", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    ImGui::PushTextWrapPos(0.0f);
+    if (!s.saved) {
+        ImGui::TextDisabled("Guarda el proyecto (Ctrl+S) y aquí aparecerá un archivo de Blender con todos los modelos y texturas, para que pongas los tuyos.");
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (s.busy) {
+        ImGui::TextDisabled("%s", s.creating ? "Creando el archivo de Blender..." : "Leyendo tus cambios...");
+    } else if (s.own) {
+        ImGui::TextColored(ImVec4(0.66f, 0.92f, 0.62f, 1.0f), "Tu estilo: %d modelos, %d texturas", s.models, s.textures);
+    } else {
+        ImGui::TextDisabled("Estilo original");
+    }
+    if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", s.error.c_str());
+    if (s.own && !s.exists && !s.busy) ImGui::TextDisabled("Falta su archivo de Blender. Tu estilo sigue guardado en el proyecto.");
+    ImGui::PopTextWrapPos();
+    auto ask = [&](BlenderBaseAction a) {
+        actions.blenderBaseRequest = a;
+        actions.blenderBaseCity = city;
+    };
+    ImGui::BeginDisabled(s.busy);
+    if (s.exists || !s.own) {
+        if (ImGui::Button("Abrir en Blender", ImVec2(-1.0f, 0.0f))) ask(BlenderBaseAction::Open);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\nEdita los modelos o pon los tuyos en cada colección.\nAl guardar en Blender, OGE se actualiza solo.", s.file.c_str());
+    }
+    if (s.exists) {
+        if (ImGui::SmallButton("Actualizar")) ask(BlenderBaseAction::Refresh);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Vuelve a leer el archivo de Blender ahora");
+    }
+    if (s.own) {
+        if (s.exists) ImGui::SameLine();
+        if (ImGui::SmallButton("Estilo original")) ask(BlenderBaseAction::Restore);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", s.exists ? "Vuelve al estilo de OGE con un archivo nuevo.\nEl tuyo se conserva en la misma carpeta." : "Vuelve al estilo de OGE (Ctrl+Z para deshacer)");
+    }
+    ImGui::EndDisabled();
+    if (!s.notes.empty() && ImGui::TreeNode("##Notes", "Avisos (%d)", static_cast<int>(s.notes.size()))) {
+        ImGui::PushTextWrapPos(0.0f);
+        for (const auto& n : s.notes) ImGui::TextDisabled("%s", n.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+}
+
 } // namespace
 
 /// Everything except the shape goes straight to the scene.
@@ -104,6 +149,7 @@ void EditorUI::DrawCityTab(Scene& scene, UIActions& actions) {
     ImGui::Checkbox("Ciudad sin fin", &d.infinite);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Desactivado: la ciudad termina y la rodea el terreno");
 
+    if (scene.city.enabled) BaseControls(baseStatus[1], true, actions);
     if (ImGui::CollapsingHeader("Barrios")) {
         static const char* kNames[kCityDistrictCount] = {"Suburbio", "Popular", "Residencial", "Comercial", "Centro antiguo", "Centro moderno", "Industrial", "Hoteles y neón"};
         for (size_t i = 0; i < kCityDistrictCount; ++i) {
@@ -217,6 +263,7 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
             bool look = false; // Changes that need no regeneration
             look |= ImGui::Checkbox("Infinito en el juego", &d.infinite);
 
+            if (scene.terrain.enabled) BaseControls(baseStatus[0], false, actions);
             if (ImGui::CollapsingHeader("Relieve")) {
                 Slider("Colinas", d.hillHeight, 0.0f, 40.0f, "%.0f m", "Altura de las colinas");
                 Percent("Montañas", d.mountainAmount, 1.0f, "Cuánto mundo ocupan las montañas");

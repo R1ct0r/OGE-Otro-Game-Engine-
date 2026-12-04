@@ -4,6 +4,7 @@
 
 #include "character/fbx_importer.hpp"
 #include "core/units.hpp"
+#include "procgen/asset_kit.hpp"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -62,6 +63,7 @@ constexpr uint32_t kFormatVersionV26 = 26; // v25 + cinematic sounds + static ca
 constexpr uint32_t kFormatVersionV27 = 27; // v26 + cinematic animations that stay as they end
 constexpr uint32_t kFormatVersionV28 = 28; // v27 + procedural terrain
 constexpr uint32_t kFormatVersionV29 = 29; // v28 + procedural city
+constexpr uint32_t kFormatVersionV30 = 30; // v29 + assets from "Bases de Blender"
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -158,6 +160,8 @@ private:
 class BinaryReader {
 public:
     BinaryReader(const uint8_t* data, size_t size) : data_(data), size_(size) {}
+
+    size_t Left() const { return size_ - offset_; }
 
     bool ReadBytes(void* out, size_t size) {
         if (offset_ + size > size_) {
@@ -1707,6 +1711,22 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v29 de Ciudad corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV30) {
+        for (auto* out : {&parsed.landBase, &parsed.cityBase}) {
+            auto base = std::make_shared<AssetBase>();
+            uint32_t n = 0;
+            bool ok = reader.ReadPod(base->stamp) && reader.ReadPod(n) && n <= reader.Left();
+            if (ok) {
+                base->bytes.resize(n);
+                ok = reader.ReadBytes(base->bytes.data(), n);
+            }
+            if (!ok) {
+                SetError(outError, "Datos v30 de Bases de Blender corruptos.");
+                return false;
+            }
+            if (base->stamp != 0 || n > 0) *out = base;
+        }
+    }
     return true;
 }
 
@@ -2325,12 +2345,17 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
 
     WriteV28Block(payload, scene);
     WriteV29Block(payload, scene);
+    for (const auto& base : {scene.landBase, scene.cityBase}) { // v30
+        payload.WritePod(base ? base->stamp : int64_t{0});
+        payload.WritePod(static_cast<uint32_t>(base ? base->bytes.size() : 0));
+        if (base) payload.WriteBytes(base->bytes.data(), base->bytes.size());
+    }
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV29;
+    header.formatVersion = kFormatVersionV30;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2393,7 +2418,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV26 &&
         header.formatVersion != kFormatVersionV27 &&
         header.formatVersion != kFormatVersionV28 &&
-        header.formatVersion != kFormatVersionV29) {
+        header.formatVersion != kFormatVersionV29 &&
+        header.formatVersion != kFormatVersionV30) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2530,7 +2556,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV29) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV30) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

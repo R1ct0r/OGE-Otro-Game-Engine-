@@ -5,8 +5,10 @@
 #include "render/renderer.hpp"
 #include "scene/camera.hpp"
 #include "scene/scene.hpp"
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -14,7 +16,19 @@ namespace oge {
 
 class PolyHavenLibrary;
 
+enum class BlenderBaseAction { None, Open, Refresh, Restore };
+
+/// "Base de Blender" of a generator, as the panel shows it.
+struct BlenderBaseStatus {
+    bool saved = false, exists = false, busy = false, creating = false, own = false;
+    int models = 0, textures = 0;
+    std::string file, error;
+    std::vector<std::string> notes;
+};
+
 struct UIActions {
+    BlenderBaseAction blenderBaseRequest = BlenderBaseAction::None;
+    bool blenderBaseCity = false;
     bool openProjectRequested = false;
     bool importSceneRequested = false;
     bool addLightRequested = false;
@@ -168,6 +182,7 @@ struct ZegoPanelStatus {
 class EditorUI {
 public:
     ZegoPanelStatus zegoStatus;
+    std::array<BlenderBaseStatus, 2> baseStatus; // Land, city
 
     bool Initialize(GLFWwindow* window);
     void Shutdown();

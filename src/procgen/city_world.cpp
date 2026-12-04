@@ -5,8 +5,8 @@
 
 namespace oge {
 
-CityWorld::CityWorld(const CitySettings& settings)
-    : live_(settings), applied_(settings), plan_(std::make_shared<const CityPlan>(settings)), traffic_(*plan_) {
+CityWorld::CityWorld(const CitySettings& settings, std::shared_ptr<const AssetKit> kit)
+    : live_(settings), applied_(settings), kit_(kit ? std::move(kit) : GetAssetKit(nullptr, nullptr)), plan_(std::make_shared<const CityPlan>(settings)), traffic_(*plan_, *kit_) {
     ClampCitySettings(live_);
     hour_ = live_.hour;
     const int n = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 3, 2, 5);
@@ -41,7 +41,7 @@ void CityWorld::Worker() {
         const auto it = map_.find(job.key);
         if ((it != map_.end() && (it->second.data->full || !job.full)) || !running_.insert(job.key).second) continue;
         lock.unlock();
-        auto cell = BuildCityCell(*plan_, job.i, job.j, job.full);
+        auto cell = BuildCityCell(*plan_, job.i, job.j, job.full, *kit_);
         lock.lock();
         map_[job.key] = {std::move(cell), frame_};
         running_.erase(job.key);
@@ -65,7 +65,7 @@ std::shared_ptr<const CityCell> CityWorld::Cell(int i, int j) {
         }
         if (running_.insert(key).second) {
             lock.unlock();
-            auto cell = BuildCityCell(*plan_, i, j, true);
+            auto cell = BuildCityCell(*plan_, i, j, true, *kit_);
             lock.lock();
             map_[key] = {std::move(cell), frame_};
             running_.erase(key);

@@ -9,6 +9,19 @@ namespace oge {
 
 using namespace procgen;
 
+constexpr float kAtlasPad = 1.5f / 128.0f; // Keeps mipmaps from mixing neighbouring tiles
+
+glm::vec2 TerrainAtlasUv(int tile, const glm::vec2& uv) {
+    const float uu = Lerp(kAtlasPad, 1.0f - kAtlasPad, uv.x), vv = Lerp(kAtlasPad, 1.0f - kAtlasPad, uv.y);
+    return (glm::vec2(static_cast<float>(tile % 4), static_cast<float>(tile / 4)) + glm::vec2(uu, vv)) * 0.25f;
+}
+
+int TerrainAtlasTile(const glm::vec2& atlasUv, glm::vec2& outUv) {
+    const glm::vec2 t = glm::clamp(glm::floor(atlasUv * 4.0f), 0.0f, 3.0f);
+    outUv = (atlasUv * 4.0f - t - kAtlasPad) / (1.0f - 2.0f * kAtlasPad);
+    return static_cast<int>(t.y) * 4 + static_cast<int>(t.x);
+}
+
 namespace {
 
 constexpr float kTau = 6.2831853f;
@@ -23,11 +36,7 @@ enum Tile : int {
 struct Builder {
     std::vector<TerrainAssetVertex>& out;
 
-    static glm::vec2 Uv(int tile, float u, float v) {
-        constexpr float kPad = 1.5f / 128.0f; // Keeps mipmaps from mixing neighbouring tiles
-        const float uu = Lerp(kPad, 1.0f - kPad, u), vv = Lerp(kPad, 1.0f - kPad, v);
-        return (glm::vec2(static_cast<float>(tile % 4), static_cast<float>(tile / 4)) + glm::vec2(uu, vv)) * 0.25f;
-    }
+    static glm::vec2 Uv(int tile, float u, float v) { return TerrainAtlasUv(tile, {u, v}); }
 
     void Quad(const std::array<TerrainAssetVertex, 4>& v) {
         for (int i : {0, 1, 2, 0, 2, 3}) out.push_back(v[static_cast<size_t>(i)]);
@@ -452,7 +461,13 @@ const TerrainAssetLibrary& TerrainAssetLibrary::Instance() {
     static const TerrainAssetLibrary lib = [] {
         TerrainAssetLibrary l;
         for (int a = 0; a < kTerrainAssetCount; ++a) {
-            for (int v = 0; v < kTerrainAssetVariants; ++v) BuildAsset(static_cast<TerrainAsset>(a), v, l.meshes[static_cast<size_t>(a * kTerrainAssetVariants + v)]);
+            const size_t k = static_cast<size_t>(a);
+            l.meshes[k].resize(static_cast<size_t>(kTerrainAssetVariants));
+            for (int v = 0; v < kTerrainAssetVariants; ++v) {
+                BuildAsset(static_cast<TerrainAsset>(a), v, l.meshes[k][static_cast<size_t>(v)]);
+                l.land[k].push_back(v);
+                l.city[k].push_back(v);
+            }
         }
         return l;
     }();

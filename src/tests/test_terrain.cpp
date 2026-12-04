@@ -130,6 +130,7 @@ int RunTerrainShots(const std::string& listPath) {
         float x = 0, y = 0, h = 2, yaw = 0, pitch = 0.2f, dist = 8;
         int ogre = 1;
         if (!(in >> file >> scene.terrain.seed >> x >> y >> h >> yaw >> pitch >> dist >> scene.terrain.season >> scene.terrain.weather >> ogre)) continue;
+        UseTestBases(scene);
         oge::SyncTerrain(scene);
         const float z = scene.terrainWorld->HeightAt({x, y});
         double ms = 0.0;

@@ -54,8 +54,9 @@ struct Builder {
     Rng rng;
     CityMesher g;
     float density;
+    const AssetKit& kit;
 
-    Builder(const CityPlan& p, CityCell& cell) : plan(p), b(p.Block(cell.i, cell.j)), c(cell), rng(b.seed), density(p.Settings().furniture) { Base(); }
+    Builder(const CityPlan& p, CityCell& cell, const AssetKit& k) : plan(p), b(p.Block(cell.i, cell.j)), c(cell), rng(b.seed), density(p.Settings().furniture), kit(k) { Base(); }
 
     void Base() { g.out = &c.base; }
     void Detail() { g.out = &c.detail; }
@@ -84,7 +85,8 @@ struct Builder {
         }
     }
     void Plant(TerrainAsset a, const V2& p, float scale, const V3& tint, float up = 0.0f) {
-        const int variant = rng.Int(kTerrainAssetVariants);
+        const auto& choice = kit.plants.city[static_cast<size_t>(a)];
+        const int variant = choice[static_cast<size_t>(rng.Int(static_cast<int>(choice.size())))];
         TerrainPropGroup* group = nullptr;
         for (auto& q : c.plants) {
             if (q.asset == a && q.variant == variant) group = &q;
@@ -92,7 +94,7 @@ struct Builder {
         if (!group) group = &c.plants.emplace_back(TerrainPropGroup{a, variant, {}});
         const V3 pos = G(p, up);
         group->items.push_back({pos, scale, rng.Range(0.0f, 6.283f), tint});
-        const auto& asset = TerrainAssetLibrary::Instance().Get(a, variant);
+        const auto& asset = kit.plants.Get(a, variant);
         c.hi.z = std::max(c.hi.z, pos.z + asset.height * scale);
         if (asset.trunkRadius > 0.0f) SolidBox(pos + V3(0, 0, 1.5f), V3(asset.trunkRadius * scale * 0.8f, asset.trunkRadius * scale * 0.8f, 2.0f), 0.0f);
     }
@@ -101,12 +103,97 @@ struct Builder {
         const bool warm = b.district == D::Entertainment || (b.district == D::Shopping && (b.seed & 1u));
         if (warm) {
             Base();
-            g.Palm(G(p, -0.1f), rng.Range(6.0f, 9.0f), rng.Next());
+            const uint32_t seed = rng.Next();
+            const float tall = rng.Range(6.0f, 9.0f);
+            if (OwnProp(CityProp::Palm, p, static_cast<float>(seed % 628u) * 0.01f, tall / 7.5f)) return;
+            g.Palm(G(p, -0.1f), tall, seed);
             SolidBox(G(p, 1.5f), V3(0.2f, 0.2f, 2.0f), 0.0f);
             return;
         }
         const bool birch = (b.seed & 6u) == 0u;
         Plant(birch ? TerrainAsset::Birch : TerrainAsset::Oak, p, scale * rng.Range(0.8f, 1.15f), (birch ? V3(0.55f, 0.59f, 0.32f) : V3(0.42f, 0.50f, 0.26f)) * rng.Range(0.88f, 1.12f));
+    }
+
+    // ---------------------------------------------------------------------------------------------- Made by the user
+
+    uint32_t Key(const V2& p) const { return Hash(static_cast<int32_t>(std::floor(p.x * 4.0f)), static_cast<int32_t>(std::floor(p.y * 4.0f)), b.seed); }
+
+    static V3 Turned(const V3& p, float yaw) {
+        const float cs = std::cos(yaw), sn = std::sin(yaw);
+        return {cs * p.x - sn * p.y, sn * p.x + cs * p.y, p.z};
+    }
+
+    void Stamp(const std::vector<CityVertex>& mesh, std::vector<CityVertex>& out, const V3& at, float yaw, const V3& scale, int seed, int axis = 0) {
+        out.reserve(out.size() + mesh.size());
+        for (CityVertex q : mesh) {
+            q.pos = at + Turned(q.pos * scale, yaw);
+            const V3 n = Turned(V3(q.normal[0], q.normal[1], q.normal[2]), yaw);
+            for (int k = 0; k < 3; ++k) q.normal[static_cast<size_t>(k)] = static_cast<int8_t>(std::clamp(n[k], -127.0f, 127.0f));
+            if (q.misc[1] == kCkWall || q.misc[1] == kCkSignal) q.misc[2] = static_cast<uint8_t>(seed);
+            if (q.misc[1] == kCkSignal) q.misc[3] = static_cast<uint8_t>(q.misc[3] + 8 * axis);
+            out.push_back(q);
+        }
+    }
+
+    /// Furniture made by the user. Null: the built-in one goes here.
+    const CityOwnModel* OwnProp(CityProp what, const V2& p, float yaw, float scale = 1.0f, int seed = 0, int axis = 0) {
+        const CityOwnModel* m = kit.props[static_cast<size_t>(what)].Pick(Key(p));
+        if (!m) return nullptr;
+        const V3 at = G(p), mid = (m->lo + m->hi) * 0.5f * scale, half = (m->hi - m->lo) * 0.5f * scale;
+        const bool large = what == CityProp::Palm || what == CityProp::Fountain;
+        Stamp(large && !c.full ? m->far_ : m->near_, large ? c.own : c.ownDetail, at, yaw, V3(scale), seed, axis);
+        const bool post = what == CityProp::Lamp || what == CityProp::LampTall || what == CityProp::Signal || what == CityProp::Palm;
+        if (post) SolidBox(at + V3(0, 0, mid.z), V3(0.12f, 0.12f, half.z), yaw);
+        else SolidBox(at + Turned(mid, yaw), what == CityProp::Fountain ? half * V3(0.8f, 0.8f, 0.3f) : half, yaw);
+        return m;
+    }
+
+    /// Building made by the user on a plot. attached: next to the street and as wide as the plot.
+    bool OwnBuilding(CityBuilding what, const Plot& p, bool attached) {
+        const CityOwnSlot& slot = kit.buildings[static_cast<size_t>(what)];
+        const uint32_t key = Key(p.At(p.W * 0.5f, p.H * 0.5f));
+        const CityOwnModel* m = slot.Pick(key);
+        if (!m) return false;
+        auto fit = [&](const CityOwnModel& o) { return std::min({1.0f, p.W / std::max(o.hi.x - o.lo.x, 0.5f), p.H / std::max(o.hi.y - o.lo.y, 0.5f)}); };
+        if (fit(*m) < 0.8f) { // Another one may suit this plot better
+            for (const auto& o : slot.own) {
+                if (fit(o) > fit(*m)) m = &o;
+            }
+        }
+        const float k = fit(*m);
+        V3 size = (m->hi - m->lo) * k;
+        const float wide = attached ? std::clamp(p.W / size.x, 1.0f, 1.15f) : 1.0f;
+        size.x *= wide;
+        const float front = attached ? 0.0f : std::clamp((p.H - size.y) * 0.35f, 0.0f, 6.0f), x = (p.W - size.x) * 0.5f;
+        const Plot f = p.Sub(x, front, x + size.x, front + size.y);
+        float drop = 0.0f;
+        const float z = Level(f, &drop);
+        const V3 at(f.At(f.W * 0.5f, f.H * 0.5f), z), scale(k * wide, k, k);
+        const size_t first = c.own.size();
+        Stamp(c.full ? m->near_ : m->far_, c.own, at, p.Yaw(), scale, static_cast<int>(key % 250u));
+        if (c.full) {
+            std::vector<CityVertex> simple;
+            Stamp(m->far_, simple, at, p.Yaw(), scale, 0);
+            Solid(simple, 0);
+        }
+        for (size_t i = first; i < c.own.size(); ++i) c.hi.z = std::max(c.hi.z, c.own[i].pos.z);
+        Base();
+        if (drop > 0.4f) { // Foundations on a slope, only under the walls
+            V2 a(1e9f), z1(-1e9f);
+            for (const CityVertex& q : m->far_) {
+                if (q.pos.z > m->lo.z + 0.1f * (m->hi.z - m->lo.z)) continue;
+                a = glm::min(a, V2(q.pos));
+                z1 = glm::max(z1, V2(q.pos));
+            }
+            const V2 middle = V2(m->lo + m->hi) * 0.5f, s(k * wide, k), size2(f.W, f.H);
+            a = glm::clamp((a - middle) * s + size2 * 0.5f + 0.03f, V2(0.0f), size2);
+            z1 = glm::clamp((z1 - middle) * s + size2 * 0.5f - 0.03f, V2(0.0f), size2);
+            const Plot w = f.Sub(a.x, a.y, z1.x, z1.y);
+            for (int e = 0; e < 4 && z1.x > a.x && z1.y > a.y; ++e) Plain(w.q[e], w.q[(e + 1) & 3], z - drop, z - 0.02f, kCtConcrete, V3(0.8f));
+        }
+        if (front > 1.5f) Over(p.Sub(p.W * 0.5f - 0.7f, 0.0f, p.W * 0.5f + 0.7f, front + 0.3f), kCtPaving, 0.25f);
+        c.lamps.push_back({V3(f.At(f.W * 0.5f, -0.5f), z + std::min(2.8f, size.z)), V3(1.0f, 0.85f, 0.6f), 3.4f, z});
+        return true;
     }
 
     // ------------------------------------------------------------------------------------------------------- Ground
@@ -259,6 +346,11 @@ struct Builder {
     void Lamp(const V2& p, const V2& toRoad, bool tall) {
         const float h = tall ? 8.2f : 6.0f, arm = tall ? 2.2f : 1.3f;
         const V3 f = G(p), top = f + V3(0, 0, h), head = top + V3(toRoad * arm, 0.25f);
+        const float turn = YawOf(Left(toRoad));
+        if (const auto* m = OwnProp(tall ? CityProp::LampTall : CityProp::Lamp, p, turn)) {
+            c.lamps.push_back({m->light.z > 0.5f ? f + Turned(m->light, turn) : f + V3(0, 0, m->hi.z * 0.95f), V3(1.0f, 0.74f, 0.40f), tall ? 9.0f : 7.0f, plan.StreetHeight(p)});
+            return;
+        }
         Detail();
         const V3 metal = b.district == D::OldTown || b.district == D::Shopping ? V3(0.14f, 0.20f, 0.17f) : V3(0.42f, 0.43f, 0.43f);
         Set(kCtPlain, metal);
@@ -274,6 +366,7 @@ struct Builder {
 
     void Signal(size_t k, const V2& p, const V2& d, const V2& n, const glm::ivec3& node) {
         const V3 f = G(p), top = f + V3(0, 0, 5.9f), end = top - V3(n * (b.half[k] * 0.62f), -0.15f);
+        if (OwnProp(CityProp::Signal, p, YawOf(Left(d)), 1.0f, plan.SignalOffset(node.x, node.y), node.z & 1)) return;
         Detail();
         Set(kCtPlain, V3(0.24f, 0.26f, 0.24f));
         g.Tube(f, top, 0.10f, 0.07f, 6, false);
@@ -299,6 +392,7 @@ struct Builder {
     }
 
     void Bench(const V2& p, float yaw) {
+        if (OwnProp(CityProp::Bench, p, yaw)) return;
         const V3 f = G(p);
         Detail();
         Set(kCtWood, V3(0.9f, 0.75f, 0.6f));
@@ -312,6 +406,7 @@ struct Builder {
     }
 
     void SmallThing(const V2& p, float yaw, int what) {
+        if (OwnProp(static_cast<CityProp>(static_cast<int>(CityProp::Bin) + std::min(what, 6)), p, yaw)) return;
         const V3 f = G(p);
         Detail();
         V3 half(0.2f, 0.2f, 0.45f);
@@ -374,6 +469,7 @@ struct Builder {
     void BusStop(const V2& p, const V2& d, const V2& n) {
         const V3 f = G(p);
         const float yaw = YawOf(d);
+        if (OwnProp(CityProp::BusStop, p, yaw)) return;
         Detail();
         Set(kCtPlain, V3(0.26f, 0.30f, 0.32f));
         g.Box(f + V3(0, 0, 2.5f), V3(2.0f, 0.75f, 0.06f), yaw, 0.0f, true);
@@ -442,11 +538,11 @@ struct Builder {
         static const CityVehicle kPoor[8] = {CityVehicle::Classic, CityVehicle::Pickup, CityVehicle::Hatchback, CityVehicle::Van, CityVehicle::Classic, CityVehicle::Muscle, CityVehicle::Sedan, CityVehicle::Pickup};
         const bool poor = b.district == D::Humble || b.district == D::Industrial || b.district == D::OldTown;
         const CityVehicle type = (poor ? kPoor : kRich)[rng.Int(8)];
-        const V3 half = CityVehicleModelOf(type).half;
         auto h = [&](const V2& q) { return plan.StreetHeight(q) + up; };
         CityParkedCar car{V3(p, h(p)), YawOf(d) + rng.Range(-0.03f, 0.03f), 0.0f, type, rng.Next()};
         car.pitch = std::atan2(h(p + d * 1.4f) - h(p - d * 1.4f), 2.8f);
         c.parked.push_back(car);
+        const V3 half = kit.Vehicle(type, car.seed).half;
         SolidBox(car.pos + V3(0, 0, half.z * 0.62f + 0.12f), V3(half.x, half.y, half.z * 0.62f), car.yaw);
         SolidBox(car.pos + V3(0, 0, half.z * 1.5f), V3(half.x * 0.42f, half.y * 0.72f, half.z * 0.5f), car.yaw);
     }
@@ -665,6 +761,10 @@ struct Builder {
     // ------------------------------------------------------------------------------------------------------- Recipes
 
     void House(const Plot& p, bool humble) {
+        if (OwnBuilding(humble ? CityBuilding::Humble : CityBuilding::House, p, false)) {
+            Tree(p.At(p.W * 0.12f, p.H - 2.5f), 0.85f);
+            return;
+        }
         static const V3 kWalls[8] = {{1.12f, 1.08f, 0.96f}, {0.95f, 1.05f, 1.12f}, {1.16f, 1.02f, 0.82f}, {1.0f, 1.12f, 0.98f}, {1.18f, 1.18f, 1.15f}, {1.14f, 0.92f, 0.84f}, {0.86f, 0.94f, 1.02f}, {1.1f, 1.05f, 0.75f}};
         static const V3 kRoofs[4] = {{0.62f, 0.46f, 0.40f}, {0.55f, 0.57f, 0.60f}, {0.72f, 0.60f, 0.46f}, {0.48f, 0.54f, 0.48f}};
         Style s;
@@ -733,6 +833,7 @@ struct Builder {
     }
 
     void Apartments(const Plot& p, int streets) {
+        if (OwnBuilding(CityBuilding::Apartments, p, true)) return;
         static const V3 kA[8] = {{1.08f, 0.98f, 0.82f}, {0.92f, 0.96f, 1.02f}, {1.05f, 0.86f, 0.74f}, {0.88f, 0.98f, 0.88f}, {1.14f, 1.12f, 1.06f}, {0.98f, 0.82f, 0.78f}, {0.82f, 0.86f, 0.94f}, {1.12f, 1.04f, 0.80f}};
         Style s;
         s.tint = Pick(kA);
@@ -780,6 +881,7 @@ struct Builder {
     }
 
     void ShopBuilding(const Plot& p, int streets, bool old) {
+        if (OwnBuilding(old ? CityBuilding::OldTown : CityBuilding::Shops, p, true)) return;
         static const V3 kB[6] = {{0.98f, 0.60f, 0.48f}, {0.86f, 0.54f, 0.44f}, {1.02f, 0.78f, 0.60f}, {0.80f, 0.66f, 0.60f}, {1.04f, 0.94f, 0.82f}, {0.74f, 0.50f, 0.44f}};
         static const V3 kS[6] = {{1.10f, 1.04f, 0.92f}, {1.02f, 0.90f, 0.76f}, {0.90f, 1.0f, 1.04f}, {1.12f, 0.94f, 0.88f}, {1.15f, 1.15f, 1.1f}, {1.1f, 1.05f, 0.78f}};
         Style s;
@@ -824,6 +926,7 @@ struct Builder {
     }
 
     void Tower(const Plot& p, int streets) {
+        if (OwnBuilding(CityBuilding::Tower, p, false)) return;
         static const V3 kT[6] = {{1.0f, 0.98f, 0.94f}, {0.82f, 0.90f, 0.98f}, {1.06f, 0.92f, 0.78f}, {0.74f, 0.78f, 0.80f}, {0.90f, 1.0f, 0.98f}, {1.1f, 1.08f, 1.02f}};
         Style s;
         const int type = rng.Int(5);
@@ -886,6 +989,7 @@ struct Builder {
     }
 
     void Hotel(const Plot& p, int streets) {
+        if (OwnBuilding(CityBuilding::Hotel, p, false)) return;
         static const V3 kN[6] = {{1.0f, 0.22f, 0.62f}, {0.20f, 0.85f, 1.0f}, {1.0f, 0.72f, 0.14f}, {0.55f, 0.25f, 1.0f}, {0.20f, 1.0f, 0.50f}, {1.0f, 0.25f, 0.15f}};
         static const V3 kW[5] = {{1.16f, 1.0f, 0.94f}, {0.92f, 1.08f, 1.10f}, {1.15f, 1.10f, 0.90f}, {1.1f, 0.9f, 0.96f}, {1.15f, 1.15f, 1.15f}};
         Style s;
@@ -924,6 +1028,7 @@ struct Builder {
     }
 
     void Warehouse(const Plot& p, int streets) {
+        if (OwnBuilding(CityBuilding::Warehouse, p, false)) return;
         static const V3 kW[6] = {{0.80f, 0.86f, 0.88f}, {0.96f, 0.90f, 0.78f}, {0.70f, 0.80f, 0.74f}, {1.0f, 0.72f, 0.58f}, {0.76f, 0.80f, 0.92f}, {0.95f, 0.95f, 0.92f}};
         Style s;
         s.tint = Pick(kW);
@@ -979,6 +1084,7 @@ struct Builder {
     void Lawn(const Plot& p) { Floor(p, kCtLawn, 0.16f, V3(1.0f), kCkGrass); }
 
     void Fountain(const V2& m, float r) {
+        if (OwnProp(CityProp::Fountain, m, 0.0f, r / 4.5f)) return;
         const V3 f = G(m);
         Base();
         Set(kCtConcrete, V3(1.2f));
@@ -1128,6 +1234,7 @@ struct Builder {
 
     void GasBlock(const Plot& p) {
         Floor(p, kCtConcrete, 0.12f);
+        if (OwnBuilding(CityBuilding::GasStation, p, false)) return;
         const V2 m = p.At(p.W * 0.5f, p.H * 0.34f);
         const float z = Z(m), yaw = p.Yaw();
         Set(kCtPlain, V3(0.92f));
@@ -1183,6 +1290,9 @@ struct Builder {
         default: s.wall = kCtFBrick; s.plain = kCtBrick; s.tint = V3(1.05f, 0.78f, 0.60f); floors = 3; break;
         }
         Lawn(p);
+        const CityBuilding own = b.use == CityUse::Hospital ? CityBuilding::Hospital : b.use == CityUse::Police ? CityBuilding::Police : b.use == CityUse::FireStation ? CityBuilding::FireStation
+                                 : b.use == CityUse::Market ? CityBuilding::Market : CityBuilding::School;
+        if (OwnBuilding(own, p, false)) return;
         s.cornice = true;
         const bool yard = b.use == CityUse::School;
         const Plot m = p.Sub(p.W * 0.12f, p.H * 0.22f, p.W * 0.88f, p.H * (yard ? 0.52f : 0.72f));
@@ -1229,6 +1339,7 @@ struct Builder {
 
     void ChurchBlock(const Plot& p) {
         Lawn(p);
+        if (OwnBuilding(CityBuilding::Church, p, false)) return;
         Style s;
         s.wall = kCtFBrickOld;
         s.plain = kCtBrick;
@@ -1428,24 +1539,103 @@ struct Builder {
             }
         }
         Solid(c.base, 0);
-        for (const auto& v : c.base) {
-            c.lo = glm::min(c.lo, v.pos);
-            c.hi = glm::max(c.hi, v.pos);
+        for (const auto* mesh : {&c.base, &c.own}) {
+            for (const auto& v : *mesh) {
+                c.lo = glm::min(c.lo, v.pos);
+                c.hi = glm::max(c.hi, v.pos);
+            }
         }
     }
 };
 
 } // namespace
 
-std::shared_ptr<CityCell> BuildCityCell(const CityPlan& plan, int i, int j, bool full) {
+/// Runs a recipe on its own, on flat land.
+template <typename F>
+static std::vector<CityVertex> Sample(uint32_t seed, F&& build) {
+    static const CityPlan plan([] {
+        CitySettings s;
+        s.hills = s.trees = s.parkedCars = 0.0f;
+        return s;
+    }());
+    CityCell c;
+    c.full = true;
+    Builder b(plan, c, DefaultAssetKit());
+    b.rng = Rng(seed * 7919u + 17u);
+    b.b.district = D::Residential;
+    b.b.center = 0.5f;
+    build(b);
+    std::vector<CityVertex> out;
+    for (const auto* mesh : {&c.base, &c.detail}) {
+        for (size_t i = 0; i + 3 < mesh->size(); i += 4) {
+            const CityVertex* q = &(*mesh)[i];
+            const int kind = q->misc[1];
+            const bool soil = (kind == kCkRoad || kind == kCkGrass || kind == kCkWater) && std::max({q[0].pos.z, q[1].pos.z, q[2].pos.z, q[3].pos.z}) < 0.12f;
+            if (!soil) out.insert(out.end(), q, q + 4);
+        }
+    }
+    return out;
+}
+
+std::vector<CityVertex> CityPropSample(CityProp what) {
+    return Sample(static_cast<uint32_t>(what), [&](Builder& b) {
+        const V2 o(0.0f);
+        switch (what) {
+        case CityProp::Lamp: b.Lamp(o, {0, -1}, false); break;
+        case CityProp::LampTall: b.Lamp(o, {0, -1}, true); break;
+        case CityProp::Signal:
+            b.b.half[0] = 5.0f;
+            b.b.avenue[0] = false;
+            b.Signal(0, o, {0, -1}, {1, 0}, {0, 0, 0});
+            break;
+        case CityProp::Bench: b.Bench(o, 0.0f); break;
+        case CityProp::BusStop: b.BusStop(o, {1, 0}, {0, 1}); break;
+        case CityProp::Fountain: b.Fountain(o, 4.5f); break;
+        case CityProp::Palm: b.g.Palm(V3(0, 0, -0.1f), 7.5f, 3u); break;
+        default: b.SmallThing(o, 0.0f, static_cast<int>(what) - static_cast<int>(CityProp::Bin)); break;
+        }
+    });
+}
+
+std::vector<CityVertex> CityBuildingSample(CityBuilding what, int variant) {
+    using B = CityBuilding;
+    return Sample(static_cast<uint32_t>(what) * 16u + static_cast<uint32_t>(variant), [&](Builder& b) {
+        auto plot = [](float w, float d) { return Plot({0, 0}, {w, 0}, {w, d}, {0, d}); };
+        auto civic = [&](CityUse use) {
+            b.b.use = use;
+            b.CivicBlock(plot(66, 66));
+        };
+        switch (what) {
+        case B::House: b.b.district = D::Suburb; b.House(plot(19.5f, 30.0f), false); break;
+        case B::Humble: b.b.district = D::Humble; b.House(plot(15.5f, 24.0f), true); break;
+        case B::Apartments: b.Apartments(plot(14.0f, 23.0f), 1); break;
+        case B::Shops: b.b.district = D::Shopping; b.ShopBuilding(plot(15.0f, 25.0f), 1, false); break;
+        case B::OldTown: b.b.district = D::OldTown; b.ShopBuilding(plot(13.0f, 24.0f), 1, true); break;
+        case B::Tower: b.b.district = D::Downtown; b.b.center = 0.6f + 0.15f * static_cast<float>(variant); b.Tower(plot(25.0f, 30.0f), 1); break;
+        case B::Hotel: b.b.district = D::Entertainment; b.Hotel(plot(25.0f, 32.0f), 1); break;
+        case B::Warehouse: b.b.district = D::Industrial; b.Warehouse(plot(38.0f, 38.0f), 1); break;
+        case B::School: civic(CityUse::School); break;
+        case B::Hospital: civic(CityUse::Hospital); break;
+        case B::Police: civic(CityUse::Police); break;
+        case B::FireStation: civic(CityUse::FireStation); break;
+        case B::Market: civic(CityUse::Market); break;
+        case B::Church: b.ChurchBlock(plot(66, 66)); break;
+        case B::GasStation: b.GasBlock(plot(66, 66)); break;
+        default: break;
+        }
+    });
+}
+
+std::shared_ptr<CityCell> BuildCityCell(const CityPlan& plan, int i, int j, bool full, const AssetKit& kit) {
     auto c = std::make_shared<CityCell>();
     c->id = gNextCityId++;
     c->i = i;
     c->j = j;
     c->full = full;
-    Builder(plan, *c).Run();
+    Builder(plan, *c, kit).Run();
     if (!full) {
         c->detail = {};
+        c->ownDetail = {};
         c->solids = {};
         c->parked = {};
     }

@@ -100,6 +100,7 @@ int RunCityShots(const std::string& listPath) {
         scene.city.hourAuto = false;
         scene.city.infinite = endless != 0;
         scene.terrain.enabled = terrain != 0;
+        UseTestBases(scene);
         oge::SyncTerrain(scene);
         const float z = scene.terrainWorld->HeightAt({x, y});
         oge::Camera cam;
@@ -277,7 +278,7 @@ void TrafficChecks(CityCheck& check, int kind, bool lights) {
     s.trafficLights = lights;
     s.traffic = 1.5f;
     oge::CityPlan plan(s);
-    oge::CityTraffic traffic(plan);
+    oge::CityTraffic traffic(plan, oge::DefaultAssetKit());
     const float dt = 1.0f / 30.0f;
     std::unordered_map<uint32_t, bool> inside;
     std::unordered_map<uint32_t, float> stopped;

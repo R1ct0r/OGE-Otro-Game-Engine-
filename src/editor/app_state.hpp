@@ -11,6 +11,7 @@
 #include "core/file_dialog.hpp"
 #include "core/gl_loader.hpp"
 #include "core/paths.hpp"
+#include "editor/blender_bases.hpp"
 #include "editor/cinematic_editor.hpp"
 #include "editor/zego_bake_runner.hpp"
 #include "environment/env_systems.hpp"
@@ -90,6 +91,7 @@ struct AppState {
     std::unordered_map<uint32_t, std::vector<oge::BakedFrameData>> animatedBakedLights;
 
     std::string activeOgeFilePath;
+    oge::BlenderBases blenderBases;
     uint32_t selectedObjectId = 0;
     uint32_t lastActiveTriggerId = 0;
     uint32_t audioEyedropperSourceId = 0;
@@ -200,6 +202,7 @@ struct AppState {
         bool hasFullStructuralAssets = false;
         std::vector<oge::MeshAsset> meshAssets;
         std::vector<oge::CharacterAsset> characterAssets;
+        std::shared_ptr<const oge::AssetBase> landBase, cityBase;
     };
 
     static constexpr size_t kMaxUndoEntries = 30;
@@ -279,6 +282,8 @@ struct AppState {
             e.hasFullStructuralAssets = true;
             e.meshAssets = scene.meshAssets;
             e.characterAssets = scene.characterAssets;
+            e.landBase = scene.landBase;
+            e.cityBase = scene.cityBase;
         }
         return e;
     }
@@ -507,6 +512,8 @@ struct AppState {
         if (e.hasFullStructuralAssets) {
             scene.meshAssets = std::move(e.meshAssets);
             scene.characterAssets = std::move(e.characterAssets);
+            scene.landBase = e.landBase;
+            scene.cityBase = e.cityBase;
         } else {
             for (const auto& cm : e.charMeta) {
                 if (auto* ca = scene.FindCharacterAsset(cm.id)) {

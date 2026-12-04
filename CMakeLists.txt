@@ -217,6 +217,8 @@ add_library(OGE_Core STATIC
     src/procgen/city_build.cpp
     src/procgen/city_traffic.cpp
     src/procgen/city_world.cpp
+    src/procgen/asset_kit.cpp
+    src/procgen/asset_base.cpp
     src/render/renderer_terrain.cpp
     src/render/renderer_city.cpp
     src/audio/audio_engine.hpp
@@ -326,6 +328,7 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_bake.cpp
     src/editor/editor_ui_actions.hpp
     src/editor/editor_ui_actions.cpp
+    src/editor/blender_bases.cpp
     src/editor/editor_addon_actions.cpp
     src/editor/cinematic_editor.hpp
     src/editor/cinematic_editor.cpp
@@ -363,6 +366,7 @@ add_executable(OGE_Tests
     src/tests/test_triggers.cpp
     src/tests/test_terrain.cpp
     src/tests/test_city.cpp
+    src/tests/test_bases.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp
@@ -401,6 +405,9 @@ add_custom_command(TARGET OGE POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/oge_fbx_bridge.py"
         "$<TARGET_FILE_DIR:OGE>/scripts/oge_fbx_bridge.py"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/oge_base_bridge.py"
+        "$<TARGET_FILE_DIR:OGE>/scripts/oge_base_bridge.py"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OGE>/ico"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/ico/OGE.ico"

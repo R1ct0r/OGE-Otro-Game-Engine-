@@ -34,6 +34,7 @@ layout (location = 6) in vec4 iPose;      // Cars: pitch, steering, metres rolle
 layout (location = 7) in vec4 iColor;     // w: lights that are on
 uniform int uPeople;
 uniform float uWheel;
+uniform float uSize;           // People made by the user: size compared with the built-in ones
 #endif
 uniform mat4 uViewProj;
 uniform mat4 uShadowViewProj;
@@ -63,16 +64,18 @@ void main() {
 #ifdef INSTANCED
     vFade = iPose.w;
     if (uPeople == 1) {
+        p /= uSize;
         float side = aNormal.w, amp = clamp(iPose.y / 1.3, 0.0, 1.2), swing = sin(iPose.x) * side * amp;
-        if (kind == K_Leg || kind == K_Shoe) {          // Legs and shoes: hip and knee
+        if (kind == K_Leg || kind == K_Shoe || kind == K_OwnLeg) {          // Legs and shoes: hip and knee
             float knee = max(0.0, cos(iPose.x) * side) * 0.75 * amp;
             if (p.z < 0.48) { vec2 q = Turn(p.xz - vec2(0.0, 0.50), -knee); p.xz = q + vec2(0.0, 0.50); }
             p.xz = Turn(p.xz - vec2(0.0, 0.92), swing * 0.52) + vec2(0.0, 0.92);
-        } else if (kind == K_Arm || kind == K_Forearm) {   // Arms
+        } else if (kind == K_Arm || kind == K_Forearm || kind == K_OwnArm) {   // Arms
             if (p.z < 1.12) p.x += (1.14 - p.z) * (0.22 + 0.2 * amp);
             p.xz = Turn(p.xz - vec2(0.0, 1.42), -swing * 0.42) + vec2(0.0, 1.42);
         }
         p.z += abs(cos(iPose.x)) * 0.025 * amp;
+        p *= uSize;
         float s = iPose.z;
         p *= 0.93 + 0.11 * Hash(s + 1.0);
         vec3 skin = mix(vec3(0.82, 0.60, 0.46), vec3(0.34, 0.21, 0.15), Hash(s + 2.0) * Hash(s + 7.0) * 1.3);
@@ -80,7 +83,7 @@ void main() {
         vec3 trousers = t < 0.4 ? vec3(0.16, 0.20, 0.32) : t < 0.7 ? vec3(0.13, 0.12, 0.13) : vec3(0.46, 0.38, 0.28);
         float h = Hash(s + 4.0);
         vec3 hair = h < 0.5 ? vec3(0.08, 0.06, 0.05) : h < 0.8 ? vec3(0.24, 0.14, 0.08) : vec3(0.58, 0.44, 0.22);
-        vColor.rgb = (kind == K_Skin || kind == K_Forearm) ? skin : (kind == K_Shirt || kind == K_Arm) ? iColor.rgb : (kind == K_Trousers || kind == K_Leg) ? trousers : kind == K_Hair ? hair : vec3(0.12);
+        if (kind < K_OwnBody) vColor.rgb = (kind == K_Skin || kind == K_Forearm) ? skin : (kind == K_Shirt || kind == K_Arm) ? iColor.rgb : (kind == K_Trousers || kind == K_Leg) ? trousers : kind == K_Hair ? hair : vec3(0.12);
     } else {
         if (kind == K_WheelFront || kind == K_WheelRear) {
             vec2 c = aUv;
@@ -130,6 +133,7 @@ in vec4 vShadowCoord;
 in float vFade;
 flat in float vLamps;
 uniform sampler2DArray uCity;
+uniform sampler2DArray uOwn;    // Textures made by the user: layers from 128
 uniform int uDepthOnly;
 uniform vec3 uCameraPos;
 uniform vec3 uHaze;
@@ -153,9 +157,11 @@ void main() {
     int kind = int(vMisc.y + 0.5);
     vec2 uv = vUv;
     if (kind == K_Water) uv += vec2(sin(uTime * 0.7 + vPos.y), cos(uTime * 0.6 + vPos.x)) * 0.02 + uTime * 0.01;
-    bool painted = kind < K_Paint;
+    bool painted = kind < K_Paint || kind >= K_OwnBody;
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
     vec4 t = painted ? texture(uCity, vec3(uv, vMisc.x)) : vec4(1.0);
-    if ((kind == K_Cutout || kind == K_Leaf) && t.a < 0.45) discard;
+    if (painted && vMisc.x > 127.5) t = textureGrad(uOwn, vec3(uv, vMisc.x - 128.0), dx, dy);
+    if ((kind == K_Cutout || kind == K_Leaf || kind >= K_OwnBody) && t.a < 0.45) discard;
     float grain = Bayer4x4(ivec2(gl_FragCoord.xy)) + 0.53125;
     float dist = distance(uCameraPos, vPos);
     if (grain > min(vFade, 1.0 - smoothstep(uFadeRange.x, uFadeRange.y, dist)) + 0.001) discard;
@@ -268,7 +274,7 @@ void main() {
 
 /// Same numbers as CityKindOfSurface.
 std::string SurfaceNames() {
-    static const char* kNames[] = {"Wall", "Cutout", "Sign", "Road", "Grass", "Neon", "Water", "Leaf", "Signal", "Paint", "Tinted", "Headlight", "Taillight", "WheelFront", "WheelRear", "Chrome", "Siren", "Trim", "Skin", "Shirt", "Trousers", "Hair", "Arm", "Forearm", "Leg", "Shoe"};
+    static const char* kNames[] = {"Wall", "Cutout", "Sign", "Road", "Grass", "Neon", "Water", "Leaf", "Signal", "Paint", "Tinted", "Headlight", "Taillight", "WheelFront", "WheelRear", "Chrome", "Siren", "Trim", "Skin", "Shirt", "Trousers", "Hair", "Arm", "Forearm", "Leg", "Shoe", "OwnBody", "OwnArm", "OwnLeg"};
     std::string s;
     int i = 0;
     for (const char* n : kNames) s += "#define K_" + std::string(n) + " " + std::to_string(i++) + "\n";
@@ -287,7 +293,7 @@ struct CityInstance {
 
 struct CityMeshGpu {
     GLuint vao = 0, vbo = 0;
-    GLsizei baseIndices = 0, detailIndices = 0;
+    GLsizei baseIndices = 0, detailIndices = 0, ownIndices = 0, ownDetailIndices = 0;
     uint32_t lastFrame = 0;
 };
 
@@ -312,9 +318,18 @@ struct CityRenderData {
     GLuint textures = 0, ebo = 0, instanceVbo = 0, glowVao = 0, glowVbo = 0;
     GLsizei quads = 0;
     std::unordered_map<uint32_t, CityMeshGpu> cells;
-    std::array<CityMeshGpu, kCityVehicleCount> cars;
-    std::array<CityMeshGpu, kCityPersonCount> people;
-    std::array<std::vector<CityInstance>, kCityVehicleCount + kCityPersonCount> batches;
+    /// Cars, then people. Each one near and far.
+    struct Walker {
+        CityMeshGpu mesh[2];
+        float wheel = 1.0f, size = 1.0f;
+        bool car = false, own = false;
+    };
+    std::vector<Walker> life;
+    std::array<size_t, static_cast<size_t>(kCityVehicleCount)> firstCar{};
+    size_t firstPerson = 0;
+    std::vector<std::vector<CityInstance>> batches;
+    uint32_t kit = 0;
+    GLuint own = 0;
     std::vector<CityInstance> merged;
     std::vector<GlowVertex> lights;
     uint32_t frame = 0;
@@ -336,61 +351,36 @@ struct CityRenderData {
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    CityMeshGpu Upload(const std::vector<CityVertex>& a, const std::vector<CityVertex>& b) {
-        ReserveQuads((a.size() + b.size()) / 4);
+    CityMeshGpu Upload(const std::vector<CityVertex>& a, const std::vector<CityVertex>& b = {}, const std::vector<CityVertex>& own_ = {}, const std::vector<CityVertex>& ownDetail = {}) {
+        ReserveQuads((a.size() + b.size() + own_.size() + ownDetail.size()) / 4);
         CityMeshGpu m;
         glGenVertexArrays(1, &m.vao);
         glGenBuffers(1, &m.vbo);
         glBindVertexArray(m.vao);
         glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
         std::vector<CityVertex> all(a);
-        all.insert(all.end(), b.begin(), b.end());
+        for (const auto* v : {&b, &own_, &ownDetail}) all.insert(all.end(), v->begin(), v->end());
         glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(all.size() * sizeof(CityVertex)), all.data(), GL_STATIC_DRAW);
         CityAttributes();
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo);
         glBindVertexArray(0);
         m.baseIndices = static_cast<GLsizei>(a.size() / 4 * 6);
         m.detailIndices = static_cast<GLsizei>(b.size() / 4 * 6);
+        m.ownIndices = static_cast<GLsizei>(own_.size() / 4 * 6);
+        m.ownDetailIndices = static_cast<GLsizei>(ownDetail.size() / 4 * 6);
         return m;
     }
 
     bool Initialize() {
         const std::string head = "#version 330 core\n" + SurfaceNames(), inst = head + "#define INSTANCED\n";
-        static_assert(kCkPaint == 9 && kCkShoe == 25, "SurfaceNames() is out of date");
+        static_assert(kCkPaint == 9 && kCkOwnLeg == 28, "SurfaceNames() is out of date");
         if (!CompileWorldShader(still, head + kCityVs, head + kCityFs) || !CompileWorldShader(moving, inst + kCityVs, head + kCityFs) ||
             !CompileWorldShader(glow, kGlowVs, kGlowFs)) {
             return false;
         }
-        constexpr size_t layer = static_cast<size_t>(kCityTextureSize * kCityTextureSize * 4);
-        std::vector<uint8_t> px(layer * static_cast<size_t>(kCityLayerCount));
-        std::vector<std::future<void>> jobs;
-        constexpr int kJobs = 8;
-        for (int j = 0; j < kJobs; ++j) {
-            jobs.push_back(std::async(std::launch::async, [&px, j] {
-                for (int l = j; l < kCityLayerCount; l += kJobs) {
-                    const auto img = PaintCityLayer(l);
-                    std::copy(img.begin(), img.end(), px.begin() + static_cast<std::ptrdiff_t>(layer * static_cast<size_t>(l)));
-                }
-            }));
-        }
-        for (auto& j : jobs) j.get();
-        glGenTextures(1, &textures);
-        glBindTexture(kTextureArray, textures);
-        glTexImage3D(kTextureArray, 0, GL_RGBA8, kCityTextureSize, kCityTextureSize, kCityLayerCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        glTexParameteri(kTextureArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(kTextureArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(kTextureArray, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, 8);
-        glGenerateMipmap(kTextureArray);
-        glBindTexture(kTextureArray, 0);
-        glGetError(); // Anisotropy is optional
-
         glGenBuffers(1, &ebo);
         ReserveQuads(40000);
         glGenBuffers(1, &instanceVbo);
-        for (size_t i = 0; i < cars.size(); ++i) cars[i] = Upload(CityVehicleModelOf(static_cast<CityVehicle>(i)).mesh, {});
-        for (size_t i = 0; i < people.size(); ++i) people[i] = Upload(CityPersonModel(static_cast<int>(i)), {});
         glGenVertexArrays(1, &glowVao);
         glGenBuffers(1, &glowVbo);
         glBindVertexArray(glowVao);
@@ -405,9 +395,77 @@ struct CityRenderData {
         return true;
     }
 
+    /// Models and textures of the project.
+    void Use(const AssetKit& k) {
+        if (kit == k.id) return;
+        kit = k.id;
+        bool replaced = false;
+        for (int l = 0; l < kCityLayerCount; ++l) replaced |= k.Texture("layer/" + std::to_string(l)) != nullptr;
+        const int size = replaced ? kCityTextureSize * 2 : kCityTextureSize;
+        const size_t layer = static_cast<size_t>(size) * static_cast<size_t>(size) * 4;
+        std::vector<uint8_t> px(layer * static_cast<size_t>(kCityLayerCount));
+        std::vector<std::future<void>> jobs;
+        constexpr int kJobs = 8;
+        for (int j = 0; j < kJobs; ++j) {
+            jobs.push_back(std::async(std::launch::async, [&px, &k, j, size, layer] {
+                for (int l = j; l < kCityLayerCount; l += kJobs) {
+                    const AssetImage* mine = k.Texture("layer/" + std::to_string(l));
+                    const AssetImage img = (mine ? *mine : AssetImage{kCityTextureSize, kCityTextureSize, PaintCityLayer(l), false}).Resized(size, size);
+                    std::copy(img.px.begin(), img.px.end(), px.begin() + static_cast<std::ptrdiff_t>(layer * static_cast<size_t>(l)));
+                }
+            }));
+        }
+        for (auto& j : jobs) j.get();
+        glDeleteTextures(1, &textures);
+        glGenTextures(1, &textures);
+        glBindTexture(kTextureArray, textures);
+        glTexImage3D(kTextureArray, 0, GL_RGBA8, size, size, kCityLayerCount, 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        glTexParameteri(kTextureArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(kTextureArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_S, GL_REPEAT);
+        glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_T, GL_REPEAT);
+        glTexParameteri(kTextureArray, 0x84FE /* GL_TEXTURE_MAX_ANISOTROPY */, 8);
+        glGenerateMipmap(kTextureArray);
+        glBindTexture(kTextureArray, 0);
+        glGetError(); // Anisotropy is optional
+
+        glDeleteTextures(1, &own);
+        own = UploadOwnTextures(k);
+
+        for (Walker& w : life) {
+            for (CityMeshGpu& m : w.mesh) {
+                glDeleteVertexArrays(1, &m.vao);
+                glDeleteBuffers(1, &m.vbo);
+            }
+        }
+        life.clear();
+        auto add = [&](const std::vector<CityVertex>& near_, const std::vector<CityVertex>& far_) -> Walker& {
+            Walker& w = life.emplace_back();
+            w.mesh[0] = Upload(near_);
+            if (!far_.empty()) w.mesh[1] = Upload(far_);
+            return w;
+        };
+        for (size_t i = 0; i < firstCar.size(); ++i) {
+            firstCar[i] = life.size();
+            for (const auto& c : k.vehicles[i]) {
+                Walker& w = add(c.mesh, c.far_);
+                w.car = true;
+                w.wheel = c.wheelRadius;
+                w.own = c.own;
+            }
+        }
+        firstPerson = life.size();
+        for (const auto& p : k.people) {
+            Walker& w = add(p.mesh, p.far_);
+            w.size = p.size;
+            w.own = p.own;
+        }
+        batches.assign(life.size() * 2, {});
+    }
+
     const CityMeshGpu& Cell(const CityCell& c) {
         CityMeshGpu& m = cells[c.id];
-        if (!m.vao) m = Upload(c.base, c.detail);
+        if (!m.vao) m = Upload(c.base, c.detail, c.own, c.ownDetail);
         m.lastFrame = frame;
         return m;
     }
@@ -429,10 +487,11 @@ bool Renderer::EnsureCityRenderer(const Scene& scene) {
         city_ = std::make_shared<CityRenderData>();
         city_->ready = city_->Initialize();
     }
+    if (city_->ready) city_->Use(scene.terrainWorld->City()->Kit());
     return city_->ready;
 }
 
-static void BindCity(const Shader& sh, const Scene& scene, GLuint textures, bool depthOnly) {
+static void BindCity(const Shader& sh, const Scene& scene, GLuint textures, GLuint own, bool depthOnly) {
     const CityWorld& city = *scene.terrainWorld->City();
     const CitySettings& s = city.Settings();
     const float h = city.Hour(), night = scene.terrainWorld->Atmosphere().night;
@@ -441,6 +500,7 @@ static void BindCity(const Shader& sh, const Scene& scene, GLuint textures, bool
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(kTextureArray, textures);
     sh.SetInt("uCity", 0);
+    BindOwnTextures(sh, own);
     sh.SetInt("uDepthOnly", depthOnly ? 1 : 0);
     sh.SetFloat("uNight", night * std::min(s.nightLights, 1.6f));
     sh.SetFloat("uLit", night * 0.48f * awake * std::min(s.nightLights, 1.5f));
@@ -452,7 +512,7 @@ static void BindCity(const Shader& sh, const Scene& scene, GLuint textures, bool
 void Renderer::DrawCityCells(const Shader& sh, const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool depthOnly) {
     const FrustumPlanes fr = ExtractFrustumPlanes(viewProj);
     for (const auto& c : scene.terrainWorld->City()->Cells()) {
-        if (c->base.empty()) continue;
+        if (c->base.empty() && c->own.empty()) continue;
         const glm::vec3 m = (c->lo + c->hi) * 0.5f;
         const float r = glm::length(c->hi - c->lo) * 0.5f, away = glm::length(glm::max(glm::max(c->lo - eye, eye - c->hi), glm::vec3(0.0f)));
         if (away > maxDistance || !IsSphereInFrustum(fr, m, r)) continue;
@@ -461,9 +521,24 @@ void Renderer::DrawCityCells(const Shader& sh, const glm::mat4& viewProj, const 
         sh.SetVec2("uFadeRange", glm::vec2(1e8f, 2e8f));
         glDrawElements(GL_TRIANGLES, g.baseIndices, GL_UNSIGNED_INT, nullptr);
         ++lastDrawnCount_;
-        if (g.detailIndices == 0 || away > (depthOnly ? 60.0f : kCityDetailDistance)) continue;
+        auto part = [](GLsizei first, GLsizei count) {
+            if (count > 0) glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, reinterpret_cast<const void*>(static_cast<size_t>(first) * 4));
+        };
+        const GLboolean culling = glIsEnabled(GL_CULL_FACE);
+        const GLsizei own = g.baseIndices + g.detailIndices;
+        if (g.ownIndices > 0) { // Models made by the user may have loose or inverted faces
+            glDisable(GL_CULL_FACE);
+            part(own, g.ownIndices);
+            if (culling) glEnable(GL_CULL_FACE);
+        }
+        if (g.detailIndices + g.ownDetailIndices == 0 || away > (depthOnly ? 60.0f : kCityDetailDistance)) continue;
         sh.SetVec2("uFadeRange", glm::vec2(kCityDetailDistance * 0.85f, kCityDetailDistance));
-        glDrawElements(GL_TRIANGLES, g.detailIndices, GL_UNSIGNED_INT, reinterpret_cast<const void*>(static_cast<size_t>(g.baseIndices) * 4));
+        part(g.baseIndices, g.detailIndices);
+        if (g.ownDetailIndices > 0) {
+            glDisable(GL_CULL_FACE);
+            part(own + g.ownIndices, g.ownDetailIndices);
+            if (culling) glEnable(GL_CULL_FACE);
+        }
     }
     glBindVertexArray(0);
 }
@@ -478,26 +553,31 @@ void Renderer::DrawCityLife(const glm::mat4& viewProj, const Scene& scene, const
     const float reach = std::min(maxDistance, kLifeDistance);
     auto fade = [&](float age, const glm::vec3& p) { return std::min(age * 1.6f, 1.0f) * (1.0f - glm::smoothstep(kLifeDistance * 0.88f, kLifeDistance, glm::distance(p, eye))); };
     auto seen = [&](const glm::vec3& p, float r) { return glm::distance(p, eye) < reach && IsSphereInFrustum(fr, p, r); };
+    const AssetKit& kit = city.Kit();
+    auto batch = [&](size_t i, const glm::vec3& p, float far_) -> std::vector<CityInstance>& { // Simplified versions in the distance
+        return d.batches[i * 2 + (d.life[i].mesh[1].vao && glm::distance(p, eye) > far_ ? 1 : 0)];
+    };
+    auto carOf = [&](CityVehicle type, uint32_t seed) { return d.firstCar[static_cast<size_t>(type)] + kit.VehicleIndex(type, seed); };
     for (const auto& c : city.Cells()) {
         for (const CityParkedCar& p : c->parked) {
             if (!seen(p.pos, 4.0f)) continue;
-            d.batches[static_cast<size_t>(p.type)].push_back({glm::vec4(p.pos, p.yaw), glm::vec4(p.pitch, 0.0f, 0.0f, fade(1.0f, p.pos)), glm::vec4(CityVehiclePaint(p.type, p.seed), 0.0f)});
+            batch(carOf(p.type, p.seed), p.pos, 60.0f).push_back({glm::vec4(p.pos, p.yaw), glm::vec4(p.pitch, 0.0f, 0.0f, fade(1.0f, p.pos)), glm::vec4(CityVehiclePaint(p.type, p.seed), 0.0f)});
         }
     }
     for (const CityCar& c : city.Traffic().Cars()) {
         if (!seen(c.pos, 7.0f)) continue;
         const int lamps = (c.braking ? 1 : 0) | (c.blinker > 0 ? 2 : 0) | (c.blinker < 0 ? 4 : 0) | (dim ? 8 : 0) | (c.type == CityVehicle::Police && (c.seed & 12u) == 0 ? 16 : 0);
-        d.batches[static_cast<size_t>(c.type)].push_back({glm::vec4(c.pos, std::atan2(c.heading.y, c.heading.x)), glm::vec4(c.pitch, c.steer, c.rolled, fade(c.age, c.pos)),
+        batch(carOf(c.type, c.seed), c.pos, 60.0f).push_back({glm::vec4(c.pos, std::atan2(c.heading.y, c.heading.x)), glm::vec4(c.pitch, c.steer, c.rolled, fade(c.age, c.pos)),
                                                          glm::vec4(CityVehiclePaint(c.type, c.seed), static_cast<float>(lamps))});
     }
     static const glm::vec3 kShirts[8] = {{0.72f, 0.16f, 0.14f}, {0.86f, 0.85f, 0.80f}, {0.16f, 0.30f, 0.50f}, {0.20f, 0.22f, 0.24f}, {0.80f, 0.60f, 0.22f}, {0.28f, 0.46f, 0.32f}, {0.52f, 0.34f, 0.50f}, {0.40f, 0.56f, 0.66f}};
     for (const CityPerson& p : city.Traffic().People()) {
         if (!seen(p.pos, 1.5f)) continue;
-        d.batches[kCityVehicleCount + (p.seed >> 4) % kCityPersonCount].push_back(
+        batch(d.firstPerson + (p.seed >> 4) % kit.people.size(), p.pos, 35.0f).push_back(
             {glm::vec4(p.pos, std::atan2(p.heading.y, p.heading.x)), glm::vec4(p.phase, p.moving, static_cast<float>(p.seed % 997u), fade(p.age, p.pos)), glm::vec4(kShirts[(p.seed >> 8) & 7u], 0.0f)});
     }
     d.merged.clear();
-    std::array<size_t, kCityVehicleCount + kCityPersonCount> first{};
+    std::vector<size_t> first(d.batches.size());
     for (size_t i = 0; i < d.batches.size(); ++i) {
         first[i] = d.merged.size();
         d.merged.insert(d.merged.end(), d.batches[i].begin(), d.batches[i].end());
@@ -505,15 +585,18 @@ void Renderer::DrawCityLife(const glm::mat4& viewProj, const Scene& scene, const
     if (d.merged.empty()) return;
     const Shader& sh = d.moving;
     BindTerrainShader(sh, scene, viewProj, eye, !depthOnly && d.ogre, d.time);
-    BindCity(sh, scene, d.textures, depthOnly);
+    BindCity(sh, scene, d.textures, d.own, depthOnly);
+    const GLboolean culling = glIsEnabled(GL_CULL_FACE);
     glBindBuffer(GL_ARRAY_BUFFER, d.instanceVbo);
     glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(d.merged.size() * sizeof(CityInstance)), d.merged.data(), GL_DYNAMIC_DRAW);
     for (size_t i = 0; i < d.batches.size(); ++i) {
         if (d.batches[i].empty()) continue;
-        const bool car = i < static_cast<size_t>(kCityVehicleCount);
-        const CityMeshGpu& m = car ? d.cars[i] : d.people[i - kCityVehicleCount];
-        sh.SetInt("uPeople", car ? 0 : 1);
-        sh.SetFloat("uWheel", car ? CityVehicleModelOf(static_cast<CityVehicle>(i)).wheelRadius : 1.0f);
+        const CityRenderData::Walker& w = d.life[i / 2];
+        const CityMeshGpu& m = w.mesh[i & 1];
+        sh.SetInt("uPeople", w.car ? 0 : 1);
+        sh.SetFloat("uWheel", w.wheel);
+        sh.SetFloat("uSize", w.size);
+        if (w.own) glDisable(GL_CULL_FACE);
         glBindVertexArray(m.vao);
         glBindBuffer(GL_ARRAY_BUFFER, d.instanceVbo);
         for (GLuint a = 5; a < 8; ++a) {
@@ -522,6 +605,7 @@ void Renderer::DrawCityLife(const glm::mat4& viewProj, const Scene& scene, const
             glVertexAttribDivisor(a, 1);
         }
         glDrawElementsInstanced(GL_TRIANGLES, m.baseIndices, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(d.batches[i].size()));
+        if (w.own && culling) glEnable(GL_CULL_FACE);
         ++lastDrawnCount_;
     }
     glBindVertexArray(0);
@@ -538,8 +622,9 @@ void Renderer::DrawCity(const glm::mat4& viewProj, const glm::vec3& camPos, cons
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     BindTerrainShader(city_->still, scene, viewProj, camPos, ogreMode, time);
-    BindCity(city_->still, scene, city_->textures, false);
+    BindCity(city_->still, scene, city_->textures, city_->own, false);
     DrawCityCells(city_->still, viewProj, scene, camPos, 1e9f, false);
+    DrawCityGlow(viewProj, camPos, scene, true); // Before cars and people, so it does not cover their feet
     DrawCityLife(viewProj, scene, camPos, 1e9f, false);
     if (!culling) glDisable(GL_CULL_FACE);
 }
@@ -547,12 +632,13 @@ void Renderer::DrawCity(const glm::mat4& viewProj, const glm::vec3& camPos, cons
 void Renderer::DrawCityDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withCars) {
     if (!EnsureCityRenderer(scene)) return;
     BindTerrainShader(city_->still, scene, viewProj, center, false, 0.0f);
-    BindCity(city_->still, scene, city_->textures, true);
+    BindCity(city_->still, scene, city_->textures, city_->own, true);
     DrawCityCells(city_->still, viewProj, scene, center, radius, true);
     if (withCars) DrawCityLife(viewProj, scene, center, std::min(radius, 80.0f), true);
 }
 
-void Renderer::DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene) {
+/// ground: light on the street. Otherwise, halos.
+void Renderer::DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ground) {
     if (!EnsureCityRenderer(scene)) return;
     CityRenderData& d = *city_;
     const CityWorld& city = *scene.terrainWorld->City();
@@ -562,6 +648,7 @@ void Renderer::DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, 
     const FrustumPlanes fr = ExtractFrustumPlanes(viewProj);
     d.lights.clear();
     auto quad = [&](const glm::vec3 (&p)[4], const glm::vec2 (&uv)[4], float shape, const glm::vec3& col) {
+        if ((shape > 0.5f) != ground) return;
         for (int k : {0, 1, 2, 0, 2, 3}) d.lights.push_back({glm::vec4(p[k], shape), uv[k], col});
     };
     static const glm::vec2 kUv[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
@@ -597,7 +684,7 @@ void Renderer::DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, 
         const float dist = glm::distance(c.pos, camPos);
         if (dist > kLifeDistance || !IsSphereInFrustum(fr, c.pos, 16.0f)) continue;
         const float k = night * std::min(c.age * 1.6f, 1.0f) * (1.0f - glm::smoothstep(kLifeDistance * 0.85f, kLifeDistance, dist));
-        const glm::vec3 h = CityVehicleModelOf(c.type).half;
+        const glm::vec3 h = city.Kit().Vehicle(c.type, c.seed).half;
         const glm::vec3 f(c.heading * std::cos(c.pitch), std::sin(c.pitch)), s(-c.heading.y, c.heading.x, 0.0f);
         const float z = std::min(h.z, 0.75f);
         for (float y : {-0.72f, 0.72f}) {
@@ -627,6 +714,7 @@ void Renderer::DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, 
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     if (!blending) glDisable(GL_BLEND);
+    if (ground) glDepthMask(GL_TRUE);
 }
 
 } // namespace oge

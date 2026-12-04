@@ -1,5 +1,7 @@
 #include "procgen/terrain_world.hpp"
 
+#include "procgen/asset_kit.hpp"
+
 #include "procgen/city_world.hpp"
 #include "procgen/terrain_noise.hpp"
 #include "scene/scene.hpp"
@@ -88,7 +90,8 @@ void TerrainSurfaceAt(const TerrainSample& s, const glm::vec2& p, float slope, u
 
 // --------------------------------------------------------------------------------------------------------- Life cycle
 
-TerrainWorld::TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city) : settings_(settings), applied_(settings), city_(std::move(city)) {
+TerrainWorld::TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city, std::shared_ptr<const AssetKit> kit)
+    : settings_(settings), applied_(settings), kit_(kit ? std::move(kit) : GetAssetKit(nullptr, nullptr)), city_(std::move(city)) {
     ClampTerrainSettings(settings_);
     generator_ = std::make_unique<TerrainGenerator>(settings_, city_ ? city_->SharedPlan() : nullptr);
     season_ = static_cast<float>(settings_.season);
@@ -523,7 +526,8 @@ std::shared_ptr<TerrainCell> TerrainWorld::BuildObjects(int ix, int iy) const {
         return glm::length(glm::vec2(g.Sample(p + glm::vec2(1.0f, 0.0f), *ctx).height - h, g.Sample(p + glm::vec2(0.0f, 1.0f), *ctx).height - h));
     };
     auto place = [&](TerrainAsset a, const glm::vec3& p, float scale, float yaw, const glm::vec3& tint) {
-        const int variant = rng.Int(kTerrainAssetVariants);
+        const auto& choice = kit_->plants.land[static_cast<size_t>(a)];
+        const int variant = choice[static_cast<size_t>(rng.Int(static_cast<int>(choice.size())))];
         TerrainPropGroup* group = nullptr;
         for (auto& q : cell->groups) {
             if (q.asset == a && q.variant == variant) group = &q;
@@ -531,7 +535,7 @@ std::shared_ptr<TerrainCell> TerrainWorld::BuildObjects(int ix, int iy) const {
         if (!group) group = &cell->groups.emplace_back(TerrainPropGroup{a, variant, {}});
         group->items.push_back({p, scale, yaw, tint});
         cell->minZ = std::min(cell->minZ, p.z);
-        cell->maxZ = std::max(cell->maxZ, p.z + scale * TerrainAssetLibrary::Instance().Get(a, variant).height);
+        cell->maxZ = std::max(cell->maxZ, p.z + scale * kit_->plants.Get(a, variant).height);
     };
     auto leaf = [&](TerrainAsset a) { return LeafColor(a) * rng.Range(0.85f, 1.15f) + glm::vec3(rng.Range(-0.03f, 0.05f), 0.0f, 0.0f); };
     auto pickBiome = [&](const TerrainSample& s) { // Mixed at the borders, so biomes melt into each other
@@ -659,7 +663,7 @@ std::shared_ptr<TerrainCell> TerrainWorld::BuildGrass(int ix, int iy) const {
     for (int y = 0; y <= kG; ++y) {
         for (int x = 0; x <= kG; ++x) s[static_cast<size_t>(y * (kG + 1) + x)] = g.Sample(lo + glm::vec2(static_cast<float>(x), static_cast<float>(y)), *ctx);
     }
-    for (int v = 0; v < kTerrainAssetVariants; ++v) cell->groups.push_back({A::Grass, v, {}});
+    for (int v : kit_->plants.land[static_cast<size_t>(A::Grass)]) cell->groups.push_back({A::Grass, v, {}});
     Rng rng(Hash(ix, iy, g.Seed() + 401u));
     const int count = static_cast<int>(kTerrainGrassCell * kTerrainGrassCell * 2.6f * generator_->Settings().grassDensity);
     for (int i = 0; i < count; ++i) {
@@ -680,7 +684,7 @@ std::shared_ptr<TerrainCell> TerrainWorld::BuildGrass(int ix, int iy) const {
         if (chance > density || near_.shore < 0.5f) continue;
         const float h = QuadHeight(q(0, 0).height, q(1, 0).height, q(1, 1).height, q(0, 1).height, fx, fy);
         const float tall = 1.0f + 0.45f * Noise(p / 9.0f, g.Seed() + 411u);
-        cell->groups[static_cast<size_t>(i & 1)].items.push_back({glm::vec3(p, h - 0.03f), scale * tall, yaw, tint});
+        cell->groups[static_cast<size_t>(i) % cell->groups.size()].items.push_back({glm::vec3(p, h - 0.03f), scale * tall, yaw, tint});
         cell->minZ = std::min(cell->minZ, h);
         cell->maxZ = std::max(cell->maxZ, h + 1.5f);
     }
@@ -907,11 +911,13 @@ void SyncTerrain(Scene& scene) {
     ClampCitySettings(scene.city);
     const TerrainSettings ground = GroundOf(scene);
     std::shared_ptr<CityWorld> city = scene.terrainWorld ? scene.terrainWorld->City() : nullptr;
-    const bool sameCity = scene.city.enabled ? city && SameCityShape(city->Plan().Settings(), scene.city) : !city;
-    if (!sameCity) city = scene.city.enabled ? std::make_shared<CityWorld>(scene.city) : nullptr;
+    const auto kit = GetAssetKit(scene.landBase, scene.cityBase);
+    const bool sameKit = scene.terrainWorld && &scene.terrainWorld->Kit() == kit.get();
+    const bool sameCity = scene.city.enabled ? city && sameKit && SameCityShape(city->Plan().Settings(), scene.city) : !city;
+    if (!sameCity) city = scene.city.enabled ? std::make_shared<CityWorld>(scene.city, kit) : nullptr;
     if (city) city->ApplyLive(scene.city);
-    if (!scene.terrainWorld || !sameCity || !SameTerrainShape(scene.terrainWorld->Generator().Settings(), ground)) {
-        scene.terrainWorld = std::make_shared<TerrainWorld>(ground, city);
+    if (!scene.terrainWorld || !sameKit || !sameCity || !SameTerrainShape(scene.terrainWorld->Generator().Settings(), ground)) {
+        scene.terrainWorld = std::make_shared<TerrainWorld>(ground, city, kit);
     } else {
         scene.terrainWorld->ApplyLook(ground);
     }

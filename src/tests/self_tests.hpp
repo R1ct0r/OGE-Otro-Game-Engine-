@@ -5,6 +5,8 @@
 
 #include <string>
 
+namespace oge { struct Scene; }
+
 namespace oge_editor {
 
 int RunDemoGenerator(const std::string& outputPath);
@@ -27,6 +29,12 @@ int RunZegoSelfTest(const std::string& savePath = std::string());
 int RunZegoLiveSelfTest(const std::string& savePath = std::string());
 int RunCinematicsSelfTest(const std::string& projectPath = std::string());
 int RunTerrainSelfTest();
+int RunStyleHash();
+void UseTestBases(oge::Scene& scene);
+int RunBasesSelfTest();
+int GenerateBasesDemo(const std::string& path);
+int RunMakeBase(const std::string& spec);
+int RunReadBase(const std::string& spec);
 int RunCitySelfTest();
 int GenerateCityDemo(const std::string& path);
 int RunCityFilm(const std::string& spec);
@@ -37,6 +45,8 @@ int RunTerrainShots(const std::string& listPath);
 int RunTerrainFilm(const std::string& spec);
 int RunAddonsSelfTest(const std::string& savePath = std::string());
 } // namespace oge_editor
+
+namespace oge { struct Scene; }
 
 namespace oge { struct Scene; }
 

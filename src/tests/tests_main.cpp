@@ -119,6 +119,7 @@ int RunAll() {
         {"Cinematicas + UV tras editar el .blend", {{"--verify-cinematics"}}},
         {"Terreno procedural (mundo, nado, fisicas juntas)", {{"--verify-terrain"}}},
         {"Ciudad procedural (manzanas, trafico, fisicas)", {{"--verify-city"}}},
+        {"Bases de Blender (crear, editar, leer, guardar)", {{"--verify-bases"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -199,6 +200,11 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-cinematics") return RunCinematicsSelfTest(hasArg ? arg : std::string());
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (cmd == "--verify-terrain") return RunTerrainSelfTest();
+    if (cmd == "--verify-bases") return RunBasesSelfTest();
+    if (hasArg && cmd == "--generate-bases-demo") return GenerateBasesDemo(arg);
+    if (cmd == "--style-hash") return RunStyleHash();
+    if (hasArg && cmd == "--make-base") return RunMakeBase(arg);
+    if (hasArg && cmd == "--read-base") return RunReadBase(arg);
     if (cmd == "--verify-city") return RunCitySelfTest();
     if (hasArg && cmd == "--generate-city-demo") return GenerateCityDemo(arg);
     if (hasArg && cmd == "--city-film") return RunCityFilm(arg);

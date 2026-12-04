@@ -19,7 +19,7 @@ inline constexpr float kCityDetailDistance = 210.0f;
 
 class CityWorld {
 public:
-    explicit CityWorld(const CitySettings& settings);
+    explicit CityWorld(const CitySettings& settings, std::shared_ptr<const AssetKit> kit = nullptr);
     ~CityWorld();
     CityWorld(const CityWorld&) = delete;
     CityWorld& operator=(const CityWorld&) = delete;
@@ -27,6 +27,7 @@ public:
     const CityPlan& Plan() const { return *plan_; }
     std::shared_ptr<const CityPlan> SharedPlan() const { return plan_; }
     const CitySettings& Settings() const { return live_; }
+    const AssetKit& Kit() const { return *kit_; }
     /// Traffic, hour... nothing that changes the buildings.
     void ApplyLive(const CitySettings& settings);
 
@@ -61,6 +62,7 @@ private:
     void Worker();
 
     CitySettings live_, applied_;
+    std::shared_ptr<const AssetKit> kit_;
     std::shared_ptr<const CityPlan> plan_;
     CityTraffic traffic_;
     float signalTime_ = 0.0f, hour_ = 14.0f;

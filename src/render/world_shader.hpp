@@ -2,10 +2,13 @@
 
 // Shader pieces shared by the terrain and the city: final colour and sun shadows.
 
+#include "core/gl_loader.hpp"
+#include "procgen/asset_kit.hpp"
 #include "render/renderer_shaders.hpp"
 #include "render/shader.hpp"
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace oge::render_detail {
 
@@ -46,6 +49,31 @@ float SunVisible(vec4 coord) {
     return mix(1.0, s * 0.25, uShadowStrength * e.x * e.y);
 }
 )";
+
+/// Textures made by the user for the generators ("Bases de Blender"), as layers of one array.
+inline GLuint UploadOwnTextures(const AssetKit& kit) {
+    constexpr GLenum kArray = 0x8C1A; // GL_TEXTURE_2D_ARRAY
+    std::vector<uint8_t> px;
+    for (const AssetImage& l : kit.layers) px.insert(px.end(), l.px.begin(), l.px.end());
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(kArray, t);
+    glTexImage3D(kArray, 0, GL_RGBA8, kit.layerSize, kit.layerSize, static_cast<GLsizei>(kit.layers.size()), 0, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glTexParameteri(kArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(kArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(kArray, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(kArray, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGenerateMipmap(kArray);
+    glBindTexture(kArray, 0);
+    return t;
+}
+
+inline void BindOwnTextures(const Shader& sh, GLuint textures) {
+    glActiveTexture(GL_TEXTURE0 + 15);
+    glBindTexture(0x8C1A, textures);
+    sh.SetInt("uOwn", 15);
+    glActiveTexture(GL_TEXTURE0);
+}
 
 /// Compiles a shader after replacing "#pragma oge_lighting", "#pragma finish" and "#pragma shadow".
 inline bool CompileWorldShader(Shader& sh, const std::string& vs, const std::string& fs) {

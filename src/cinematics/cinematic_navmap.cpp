@@ -1,4 +1,5 @@
 #include "cinematics/cinematic_planner.hpp"
+#include "procgen/asset_kit.hpp"
 #include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
@@ -218,7 +219,7 @@ void CinematicNavMap::Build(const Scene& scene, const glm::vec3& boundsMin, cons
                     addTriangles({b.a - side, b.b - side, b.b + side, b.a - side, b.b + side, b.a + side}, false);
                 }
                 for (const auto& g : objects->groups) { // Trunks and rocks are walked around
-                    const TerrainAssetMesh& m = TerrainAssetLibrary::Instance().Get(g.asset, g.variant);
+                    const TerrainAssetMesh& m = tw.Kit().plants.Get(g.asset, g.variant);
                     if (m.trunkRadius <= 0.0f && m.hull.empty()) continue;
                     for (const auto& it : g.items) {
                         const float r = (m.trunkRadius > 0.0f ? m.trunkRadius : m.radius) * it.scale;

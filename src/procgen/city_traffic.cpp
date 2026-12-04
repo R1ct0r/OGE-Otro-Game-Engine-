@@ -44,8 +44,6 @@ bool Conflict(const std::array<V2, 4>& a, const std::array<V2, 4>& b) {
     return false;
 }
 
-float HalfLength(const CityCar& c) { return CityVehicleModelOf(c.type).half.x; }
-
 } // namespace
 
 // ---------------------------------------------------------------------------------------------------------------- Cars
@@ -94,7 +92,7 @@ void CityTraffic::ChooseTurn(CityCar& c) {
 }
 
 void CityTraffic::PlaceCar(CityCar& c, float dt) {
-    const float L = CityVehicleModelOf(c.type).wheelBase;
+    const float L = ModelOf(c).wheelBase;
     auto at = [&](float s) { // Point of the way at s, also before and after this piece
         if (c.turning) {
             if (s < 0.0f) return c.curve[0] + glm::normalize(c.curve[0] - c.curve[1]) * -s;
@@ -197,8 +195,8 @@ void CityTraffic::DriveCar(CityCar& c, float dt, float signalTime, const CitySet
     bool person = false;
     auto avoid = [&](const V3& p, float r, bool isPlayer) {
         const V2 d = V2(p) - V2(c.pos);
-        const float x = glm::dot(d, c.heading), y = glm::dot(d, LeftOf(c.heading)) - 0.5f * std::tan(c.steer) / CityVehicleModelOf(c.type).wheelBase * x * x;
-        if (x < half * 0.6f || x > half + 22.0f || std::abs(y) > CityVehicleModelOf(c.type).half.y + r + 0.25f || std::abs(p.z - c.pos.z - 0.8f) > 2.2f) return;
+        const float x = glm::dot(d, c.heading), y = glm::dot(d, LeftOf(c.heading)) - 0.5f * std::tan(c.steer) / ModelOf(c).wheelBase * x * x;
+        if (x < half * 0.6f || x > half + 22.0f || std::abs(y) > ModelOf(c).half.y + r + 0.25f || std::abs(p.z - c.pos.z - 0.8f) > 2.2f) return;
         consider(std::max(x - half - r - 0.4f, 0.02f), 0.0f);
         if (x - half - r < 6.0f && isPlayer) person = true;
     };

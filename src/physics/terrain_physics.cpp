@@ -65,7 +65,7 @@ JPH::ShapeRefC BuildChunkShape(const std::shared_ptr<TerrainWorld>& world, int i
     };
     const JPH::Quat upright = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), 0.5f * JPH::JPH_PI); // Jolt cylinders stand along Y
     for (const auto& g : cell->groups) {
-        const TerrainAssetMesh& asset = TerrainAssetLibrary::Instance().Get(g.asset, g.variant);
+        const TerrainAssetMesh& asset = world->Kit().plants.Get(g.asset, g.variant);
         for (const auto& it : g.items) {
             if (asset.trunkRadius > 0.0f) {
                 const float half = std::max(asset.trunkHeight * it.scale * 0.5f, 0.1f) + 0.25f; // Sunk into the slope
@@ -215,7 +215,7 @@ void TerrainBodies::UpdateCars(JPH::PhysicsSystem& system, JPH::ObjectLayer laye
                 if (seconds > 0.0f) bi.MoveKinematic(it->second, p, q, seconds);
                 continue;
             }
-            const glm::vec3 h = CityVehicleModelOf(c.type).half;
+            const glm::vec3 h = world->City()->Kit().Vehicle(c.type, c.seed).half;
             const bool box = c.type == CityVehicle::Bus || c.type == CityVehicle::Truck || c.type == CityVehicle::Van;
             JPH::StaticCompoundShapeSettings s;
             const float low = box ? h.z * 0.92f : h.z * 0.60f;

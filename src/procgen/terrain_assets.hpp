@@ -20,7 +20,7 @@ inline constexpr int kTerrainAssetCount = static_cast<int>(TerrainAsset::Count);
 inline constexpr int kTerrainAssetVariants = 2;
 
 /// How a surface reacts to the season.
-enum class TerrainSurface : uint8_t { Fixed = 0, Deciduous = 1, Evergreen = 2, GroundTinted = 3 };
+enum class TerrainSurface : uint8_t { Fixed = 0, Deciduous = 1, Evergreen = 2, GroundTinted = 3, OwnCard = 4, OwnLeaf = 5, OwnGrass = 6 };
 
 struct TerrainAssetVertex {
     glm::vec3 pos{0.0f};
@@ -29,6 +29,8 @@ struct TerrainAssetVertex {
     float shade = 1.0f;   // Painted occlusion
     float sway = 0.0f;    // Wind
     float surface = 0.0f; // TerrainSurface
+    float glow = 0.0f;
+    glm::vec4 own{1.0f, 1.0f, 1.0f, -1.0f}; // Colour, and layer of the user's textures (-1: atlas)
 };
 
 struct TerrainAssetMesh {
@@ -41,10 +43,10 @@ struct TerrainAssetMesh {
 };
 
 struct TerrainAssetLibrary {
-    std::array<TerrainAssetMesh, static_cast<size_t>(kTerrainAssetCount* kTerrainAssetVariants)> meshes;
-    const TerrainAssetMesh& Get(TerrainAsset a, int variant) const {
-        return meshes[static_cast<size_t>(static_cast<int>(a) * kTerrainAssetVariants + variant)];
-    }
+    std::array<std::vector<TerrainAssetMesh>, static_cast<size_t>(kTerrainAssetCount)> meshes; // The first ones are the built-in variants
+    std::array<std::vector<int>, static_cast<size_t>(kTerrainAssetCount)> land, city;          // Variants that each generator uses
+    const TerrainAssetMesh& Get(TerrainAsset a, int variant) const { return meshes[static_cast<size_t>(a)][static_cast<size_t>(variant)]; }
+    /// Built-in style.
     static const TerrainAssetLibrary& Instance();
 };
 
@@ -54,6 +56,9 @@ void BuildTerrainBridge(const TerrainBridge& bridge, std::vector<TerrainAssetVer
 
 inline constexpr int kTerrainAtlasSize = 512;  // 4 x 4 painted tiles of 128 pixels
 inline constexpr int kTerrainGroundSize = 128;
+/// Point of a tile of the atlas (0..1 inside the tile), and back.
+glm::vec2 TerrainAtlasUv(int tile, const glm::vec2& uv);
+int TerrainAtlasTile(const glm::vec2& atlasUv, glm::vec2& outUv);
 /// RGBA atlas used by every model (alpha = cutout).
 std::vector<uint8_t> PaintTerrainAtlas();
 /// RGB, seamless. Layer = TerrainLayer.

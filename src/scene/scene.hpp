@@ -1189,6 +1189,7 @@ inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset pr
 }
 
 class TerrainWorld;
+struct AssetBase;
 
 struct Scene {
     std::string name = "Escena 3D Vacia";
@@ -1209,6 +1210,8 @@ struct Scene {
     OgreRenderSettings ogreSettings;
     TerrainSettings terrain;                    // Procedural terrain (Generadores Procedurales)
     CitySettings city;                          // Procedural city
+    std::shared_ptr<const AssetBase> landBase;  // Assets from "Bases de Blender" (null: built-in style)
+    std::shared_ptr<const AssetBase> cityBase;
     std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain and city, kept in step by SyncTerrain()
     bool fegoSimulationActive = true;
     ThirdPersonCameraConfig thirdPersonCamera;

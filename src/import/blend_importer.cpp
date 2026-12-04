@@ -81,21 +81,21 @@ std::filesystem::path FindBlenderExecutable() {
     return {};
 }
 
-std::filesystem::path FindBridgeScript() {
+std::filesystem::path FindBridgeScript(const std::string& name = "oge_blend_bridge.py") {
     std::error_code ec;
 #ifdef _WIN32
     wchar_t exePath[MAX_PATH] = {};
     if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
         const auto exeDir = std::filesystem::path(exePath).parent_path();
         for (const auto& p : {
-            exeDir / "scripts" / "oge_blend_bridge.py",
-            exeDir / "oge_blend_bridge.py"
+            exeDir / "scripts" / name,
+            exeDir / name
         }) {
             if (std::filesystem::exists(p, ec)) return p;
         }
     }
 #endif
-    const std::filesystem::path fallback = oge::ProjectPath("scripts/oge_blend_bridge.py");
+    const std::filesystem::path fallback = oge::ProjectPath("scripts/" + name);
     if (std::filesystem::exists(fallback, ec)) return fallback;
     return {};
 }
@@ -205,6 +205,66 @@ struct RawObjectLinks {
 };
 
 } // namespace
+
+bool RunBlenderScript(const std::string& script, const std::filesystem::path& blend, const std::vector<std::filesystem::path>& args, int timeoutSeconds, std::string* outError, const std::atomic<bool>* cancel) {
+#ifdef _WIN32
+    const auto exe = FindBlenderExecutable();
+    if (exe.empty()) {
+        SetErr(outError, "No se encontro Blender instalado en este equipo.");
+        return false;
+    }
+    const auto py = FindBridgeScript(script);
+    if (py.empty()) {
+        SetErr(outError, "Falta el archivo scripts/" + script);
+        return false;
+    }
+    std::wstring cmd = L"\"" + exe.wstring() + L"\" -b --factory-startup";
+    if (!blend.empty()) cmd += L" \"" + blend.wstring() + L"\"";
+    cmd += L" --python \"" + py.wstring() + L"\" --";
+    for (const auto& a : args) cmd += L" \"" + a.wstring() + L"\"";
+    cmd.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi)) {
+        SetErr(outError, "No se pudo iniciar Blender.");
+        return false;
+    }
+    bool done = false;
+    for (int i = 0; !done && i < timeoutSeconds * 10 && !(cancel && *cancel); ++i) done = WaitForSingleObject(pi.hProcess, 100) != WAIT_TIMEOUT;
+    DWORD code = 1;
+    if (done) GetExitCodeProcess(pi.hProcess, &code);
+    else TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (done && code == 0) return true;
+    SetErr(outError, done ? "Blender no pudo procesar el archivo." : "Blender tardo demasiado con el archivo.");
+    return false;
+#else
+    (void)script; (void)blend; (void)args; (void)timeoutSeconds; (void)cancel;
+    SetErr(outError, "Blender solo se usa en Windows.");
+    return false;
+#endif
+}
+
+bool OpenInBlender(const std::filesystem::path& blend) {
+#ifdef _WIN32
+    const auto exe = FindBlenderExecutable();
+    if (exe.empty()) return false;
+    std::wstring cmd = L"\"" + exe.wstring() + L"\" \"" + blend.wstring() + L"\"";
+    cmd.push_back(L'\0');
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+    (void)blend;
+    return false;
+#endif
+}
 
 bool ImportBlendScene(const std::string& blendFilePath, Scene& outScene, std::string* outError) {
     const std::filesystem::path blendPath(Utf8ToWide(blendFilePath));

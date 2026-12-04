@@ -173,7 +173,7 @@ private:
     bool EnsureCityRenderer(const Scene& scene);
     void DrawCity(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time);
     void DrawCityDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withCars);
-    void DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene);
+    void DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ground);
     void DrawCityCells(const Shader& sh, const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool depthOnly);
     void DrawCityLife(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool depthOnly);
     void DrawTerrainWater(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time, bool editor);

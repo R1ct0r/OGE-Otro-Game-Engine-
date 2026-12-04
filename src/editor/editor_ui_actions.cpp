@@ -60,6 +60,14 @@ void HandleGeneralActions(GLFWwindow* window, AppState& state, const oge::UIActi
     // Finalize any completed background FBX/Blend sync jobs safely on the main thread
     state.FinalizeCompletedFbxJob();
     state.PollBlendFileWatcherAndSync(dt);
+    if (actions.blenderBaseRequest != oge::BlenderBaseAction::None) {
+        if (actions.blenderBaseRequest == oge::BlenderBaseAction::Restore) state.PushCurrentUndoSnapshot("Estilo original", true);
+        state.blenderBases.Request(state.scene, state.activeOgeFilePath, actions.blenderBaseRequest, actions.blenderBaseCity, state.statusMessage, state.statusIsError);
+    }
+    if (state.blenderBases.Update(state.scene, state.activeOgeFilePath, state.playMode, dt, state.statusMessage, state.statusIsError)) {
+        state.RebuildPhysicsAndBoge();
+    }
+    state.blenderBases.FillStatus(state.scene, state.activeOgeFilePath, state.ui.baseStatus);
     if (actions.syncLinkedBlendRequested) {
         state.StartBlendSync(true);
     }
@@ -1134,8 +1142,10 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
 
             std::string saveErr;
             if (oge::SaveOgeProject(targetPath, projectBundle, &saveErr)) {
+                const std::string previous = state.activeOgeFilePath.empty() ? state.scene.sourcePath : state.activeOgeFilePath;
                 state.activeOgeFilePath = targetPath;
                 state.scene.sourcePath = targetPath;
+                state.blenderBases.Saved(state.scene, targetPath, previous);
                 const std::string fileName = std::filesystem::path(targetPath).filename().string();
                 state.statusMessage = "Guardado: " + fileName;
                 state.statusIsError = false;

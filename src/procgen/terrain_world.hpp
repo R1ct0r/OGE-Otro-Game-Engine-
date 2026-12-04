@@ -20,6 +20,7 @@ namespace oge {
 
 struct Scene;
 class CityWorld;
+struct AssetKit;
 
 inline constexpr int kTerrainQuads = 64;            // Quads per tile side, at every level of detail
 inline constexpr float kTerrainChunk = 64.0f;       // Side of the finest tile (1 m quads): also the physics chunk
@@ -112,13 +113,15 @@ struct TerrainAtmosphere {
 
 class TerrainWorld {
 public:
-    explicit TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city = nullptr);
+    explicit TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city = nullptr, std::shared_ptr<const AssetKit> kit = nullptr);
     ~TerrainWorld();
     TerrainWorld(const TerrainWorld&) = delete;
     TerrainWorld& operator=(const TerrainWorld&) = delete;
 
     const TerrainSettings& Settings() const { return settings_; }
     const TerrainGenerator& Generator() const { return *generator_; }
+    /// Models and textures in use.
+    const AssetKit& Kit() const { return *kit_; }
     /// Null without a city.
     const std::shared_ptr<CityWorld>& City() const { return city_; }
     /// Season, weather, view distances... (nothing that changes the ground).
@@ -175,6 +178,7 @@ private:
     void UpdateAtmosphere(float timeSeconds, bool playing);
 
     TerrainSettings settings_, applied_;
+    std::shared_ptr<const AssetKit> kit_;
     std::shared_ptr<CityWorld> city_;
     std::unique_ptr<TerrainGenerator> generator_;
     bool unbounded_ = false;
