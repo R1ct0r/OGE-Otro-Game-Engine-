@@ -1,0 +1,63 @@
+OGE - OTRO GAME ENGINE
+======================
+
+Un motor para crear juegos 3D sin programar. Es gratis y no se instala.
+
+
+1. DESCOMPRIME ESTA CARPETA
+---------------------------
+Si abriste el .zip con doble clic, haz clic derecho sobre él y elige "Extraer todo".
+Ponla donde quieras, por ejemplo en Documentos.
+No abras OGE desde dentro del .zip, y no separes OGE.exe del resto de archivos.
+
+
+2. INSTALA BLENDER (gratis)
+---------------------------
+OGE lo usa por detrás para traer tus modelos, personajes y animaciones.
+
+   1. Entra en  https://www.blender.org/download/
+   2. Pulsa el botón de descarga para Windows.
+   3. Abre el archivo descargado y pulsa "Next" hasta terminar.
+      No cambies la carpeta que propone: ahí es donde OGE lo busca.
+
+Necesitas Blender 5.0 o posterior. Usa el instalador de esa página: la versión
+de Steam no se detecta sola.
+
+Otra forma, con la terminal de Windows:   winget install BlenderFoundation.Blender
+
+Puedes abrir OGE antes de instalar Blender y probar los generadores de terreno y ciudad.
+
+
+3. ABRE OGE
+-----------
+Haz doble clic en  OGE.exe
+Si Windows muestra un aviso azul, pulsa "Más información" y "Ejecutar de todas formas".
+Aparece porque el programa es nuevo y no tiene firma digital.
+
+
+4. LEE LA DOCUMENTACIÓN
+-----------------------
+Está en la carpeta "documentation". Se abre con doble clic, sin internet:
+
+   1_Manual_de_uso.html               la pantalla, los atajos y todas las funciones
+   2_Como_funciona_por_dentro.html    cómo está hecho OGE
+
+Empieza por "Tu primer juego en 10 minutos", en el manual de uso.
+
+
+REQUISITOS
+----------
+Windows 10 u 11 de 64 bits y una tarjeta gráfica compatible con OpenGL 3.3.
+
+
+QUÉ HAY EN ESTA CARPETA
+-----------------------
+   OGE.exe               el editor
+   OGE_GameRuntime.exe   lo usa OGE para exportar tus juegos (no hace falta abrirlo)
+   scripts, ico          archivos que necesita OGE
+   addons                librería gratuita de texturas y cielos: arrastra el .zip sobre OGE
+   documentation         los manuales
+   licencias             licencias de las bibliotecas que usa OGE
+
+Código fuente y versiones nuevas:
+https://github.com/R1ct0r/OGE-Otro-Game-Engine-

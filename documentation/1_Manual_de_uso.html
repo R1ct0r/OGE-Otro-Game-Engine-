@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGE: manual de uso</title>
+<style>
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2530; --soft: #f1f4f8; --line: #d5dbe4; --link: #1f5fc4; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15181e; --fg: #dde2ea; --soft: #20252e; --line: #363d49; --link: #7fb2ff; } }
+body { background: var(--bg); color: var(--fg); font: 17px/1.6 "Segoe UI", system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2.2em; }
+a { color: var(--link); }
+img { max-width: 100%; border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+th, td { border: 1px solid var(--line); padding: 7px 11px; text-align: left; vertical-align: top; }
+th { background: var(--soft); }
+code { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: .88em; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+pre code { background: none; border: 0; padding: 0; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+</style>
+</head>
+<body>
+<h1 id="oge-manual-de-uso">OGE: manual de uso</h1>
+<p>Todo lo que ves en pantalla, todos los atajos y para qué sirve cada función. Si quieres saber cómo está hecho OGE, lee la segunda parte: <a href="2_Como_funciona_por_dentro.html">Cómo funciona por dentro</a>.</p>
+<p><strong>En este manual</strong></p>
+<ol>
+<li><a href="#1-antes-de-empezar">Antes de empezar</a></li>
+<li><a href="#2-tu-primer-juego-en-10-minutos">Tu primer juego en 10 minutos</a></li>
+<li><a href="#3-la-pantalla">La pantalla</a></li>
+<li><a href="#4-todos-los-atajos">Todos los atajos</a></li>
+<li><a href="#5-llevar-tus-modelos-de-blender-a-oge">Llevar tus modelos de Blender a OGE</a></li>
+<li><a href="#6-el-menú-del-espacio-3d">El menú del espacio 3D</a></li>
+<li><a href="#7-pego-físicas">PEGO: físicas</a></li>
+<li><a href="#8-zonas-triggers">Zonas (triggers)</a></li>
+<li><a href="#9-audio">Audio</a></li>
+<li><a href="#10-personaje">Personaje</a></li>
+<li><a href="#11-npcs-compañero">NPCs: compañero</a></li>
+<li><a href="#12-entorno-lluvia-y-pasto">Entorno: lluvia y pasto</a></li>
+<li><a href="#13-fego-fluidos">FEGO: fluidos</a></li>
+<li><a href="#14-boge-destrucción">BOGE: destrucción</a></li>
+<li><a href="#15-zego-telas">ZEGO: telas</a></li>
+<li><a href="#16-ogre-aspecto-y-luces">OGRE: aspecto y luces</a></li>
+<li><a href="#17-materiales">Materiales</a></li>
+<li><a href="#18-generador-de-terreno">Generador de terreno</a></li>
+<li><a href="#19-generador-de-ciudad">Generador de ciudad</a></li>
+<li><a href="#20-bases-de-blender-tus-propios-modelos-en-los-generadores">Bases de Blender: tus propios modelos en los generadores</a></li>
+<li><a href="#21-cinemáticas">Cinemáticas</a></li>
+<li><a href="#22-addons">Addons</a></li>
+<li><a href="#23-guardar-y-exportar-tu-juego">Guardar y exportar tu juego</a></li>
+<li><a href="#24-si-algo-no-funciona">Si algo no funciona</a></li>
+</ol>
+<hr />
+<h2 id="1-antes-de-empezar">1. Antes de empezar</h2>
+<ul>
+<li><strong>Windows 10 u 11 de 64 bits</strong>, con una tarjeta gráfica compatible con OpenGL 3.3.</li>
+<li><strong>Blender 5.0 o posterior</strong>, gratis en <a href="https://www.blender.org/download/">blender.org/download</a>. Se ha probado con las versiones 5.2 y 5.3. OGE lo usa por detrás, sin que tengas que abrirlo.</li>
+</ul>
+<p>OGE se abre sin Blender, y puedes generar terrenos y ciudades, jugar y exportar. Necesitas Blender para importar escenas <code>.blend</code>, personajes y animaciones <code>.fbx</code>, y para usar tus propios modelos en los generadores.</p>
+<p>OGE mide en metros: 1 unidad es 1 metro. La altura es el eje Z, igual que en Blender.</p>
+<h2 id="2-tu-primer-juego-en-10-minutos">2. Tu primer juego en 10 minutos</h2>
+<ol>
+<li>Abre <code>OGE.exe</code>.</li>
+<li>En el panel <strong>Generadores Procedurales</strong> (abajo a la izquierda), pulsa <strong>Generar Terreno</strong>.</li>
+<li>Arriba a la derecha, cambia el interruptor de <strong>Normal</strong> a <strong>OGRE</strong> para ver el aspecto final.</li>
+<li>Haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Añadir Luz</strong>. En el panel de la luz, cambia el tipo a <strong>Sol (Sun)</strong>.</li>
+<li>Pulsa <code>P</code> para entrar en el juego. Muévete con <code>W A S D</code>, sube con <code>E</code> y baja con <code>Q</code>. <code>Esc</code> vuelve al editor.</li>
+<li>Para jugar con un personaje, consigue uno y sus animaciones en <a href="https://www.mixamo.com">Mixamo</a> (formato FBX) y sigue el apartado <a href="#10-personaje">Personaje</a>.</li>
+<li>Pulsa <code>Ctrl + S</code> para guardar el proyecto.</li>
+<li>Haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Exportar Juego</strong>. Obtienes un <code>.exe</code> que funciona en otros PC con Windows sin instalar nada.</li>
+</ol>
+<h2 id="3-la-pantalla">3. La pantalla</h2>
+<p><img alt="La pantalla de OGE al abrirlo" src="imagenes/interfaz.png" /></p>
+<table>
+<thead>
+<tr>
+<th>Zona</th>
+<th>Qué es</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Barra de arriba a la izquierda</strong></td>
+<td>Nombre de la escena, fotogramas por segundo, objeto seleccionado y modo en el que estás.</td>
+</tr>
+<tr>
+<td><strong>Outliner</strong></td>
+<td>Lista de todos los objetos. Haz clic en uno para seleccionarlo, o escribe en <strong>Filtrar</strong> para buscarlo. <strong>Vincular .blend</strong> conecta la escena con un archivo de Blender.</td>
+</tr>
+<tr>
+<td><strong>Generadores Procedurales</strong></td>
+<td>Crea terrenos y ciudades completos.</td>
+</tr>
+<tr>
+<td><strong>Ejes X, Y, Z</strong></td>
+<td>Haz clic en un eje para ver la escena desde ese lado, o arrastra para girar la vista.</td>
+</tr>
+<tr>
+<td><strong>Interruptor Normal / OGRE</strong></td>
+<td>Normal es la vista de trabajo. OGRE es el aspecto final, con luces, sombras y efectos.</td>
+</tr>
+<tr>
+<td><strong>Panel de pestañas (derecha)</strong></td>
+<td>PEGO, Audio, Personaje, Entorno, FEGO, BOGE, ZEGO, OGRE, NPCs y Cinemáticas. No caben todas a la vez: pon el ratón encima y usa <code>Alt + rueda</code> para recorrerlas.</td>
+</tr>
+<tr>
+<td><strong>Línea de tiempo (abajo)</strong></td>
+<td>Reproduce las animaciones de la escena. Los rombos son fotogramas clave.</td>
+</tr>
+</tbody>
+</table>
+<p>La mayoría de los controles muestran una explicación si dejas el ratón encima.</p>
+<p><strong>Letras del Outliner:</strong> <code>[O]</code> objeto, <code>[M]</code> malla, <code>[P]</code> personaje, <code>[C]</code> compañero o curva, <code>[L]</code> luz, <code>[S]</code> sonido, <code>[T]</code> zona, <code>[N]</code> zona de nado, <code>[F]</code> fluido, <code>[A]</code> agua, <code>[G]</code> rayos de luz, <code>[E]</code> vacío. Una <code>[B]</code> detrás del nombre indica que el objeto se puede romper.</p>
+<h2 id="4-todos-los-atajos">4. Todos los atajos</h2>
+<p>Mientras escribes en un campo de texto los atajos no actúan, salvo <code>Ctrl + S</code>.</p>
+<h3 id="mover-la-vista">Mover la vista</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Botón central + arrastrar</td>
+<td>Girar alrededor de la escena</td>
+</tr>
+<tr>
+<td><code>Shift</code> + botón central + arrastrar</td>
+<td>Desplazar la vista</td>
+</tr>
+<tr>
+<td>Rueda</td>
+<td>Acercar y alejar</td>
+</tr>
+<tr>
+<td><code>1</code> del teclado numérico</td>
+<td>Vista frontal (<code>Ctrl</code>: posterior)</td>
+</tr>
+<tr>
+<td><code>3</code> del teclado numérico</td>
+<td>Vista derecha (<code>Ctrl</code>: izquierda)</td>
+</tr>
+<tr>
+<td><code>7</code> del teclado numérico</td>
+<td>Vista superior (<code>Ctrl</code>: inferior)</td>
+</tr>
+<tr>
+<td><code>5</code> del teclado numérico</td>
+<td>Cambiar entre perspectiva y vista plana</td>
+</tr>
+</tbody>
+</table>
+<h3 id="objetos">Objetos</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clic izquierdo</td>
+<td>Seleccionar. Repite en el mismo punto para elegir lo que hay detrás</td>
+</tr>
+<tr>
+<td><code>G</code></td>
+<td>Mover (*)</td>
+</tr>
+<tr>
+<td><code>R</code></td>
+<td>Rotar (*)</td>
+</tr>
+<tr>
+<td><code>S</code></td>
+<td>Escalar zonas, agua, fluidos y rayos de luz</td>
+</tr>
+<tr>
+<td><code>X</code>, <code>Y</code> o <code>Z</code> mientras mueves, rotas o escalas</td>
+<td>Usar solo ese eje</td>
+</tr>
+<tr>
+<td>Clic izquierdo o <code>Enter</code></td>
+<td>Aceptar el cambio</td>
+</tr>
+<tr>
+<td>Clic derecho o <code>Esc</code></td>
+<td>Cancelar el cambio</td>
+</tr>
+<tr>
+<td><code>Supr</code></td>
+<td>Eliminar la zona, agua, fluido, sonido, rayo de luz o compañero seleccionado</td>
+</tr>
+<tr>
+<td><code>Shift + S</code></td>
+<td>Llevar la última zona (trigger) usada al centro del objeto seleccionado</td>
+</tr>
+<tr>
+<td><code>I</code> con una luz seleccionada</td>
+<td>Guardar un fotograma clave de la luz</td>
+</tr>
+<tr>
+<td><code>H</code></td>
+<td>Ver solo las líneas de los modelos, o volver a la vista normal</td>
+</tr>
+<tr>
+<td><code>Ctrl + Z</code></td>
+<td>Deshacer (hasta 30 pasos)</td>
+</tr>
+</tbody>
+</table>
+<p>(*) Funciona con lo que se crea en OGE: luces, zonas, sonidos, personajes, compañeros, fluidos, agua y rayos de luz. <strong>Los modelos que vienen de Blender se mueven, escalan y borran en Blender.</strong> Con el archivo vinculado, el cambio llega solo a OGE.</p>
+<h3 id="general">General</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Shift + A</code> o clic derecho</td>
+<td>Abrir el menú</td>
+</tr>
+<tr>
+<td><code>Ctrl + S</code></td>
+<td>Guardar el proyecto</td>
+</tr>
+<tr>
+<td><code>Espacio</code></td>
+<td>Reproducir o pausar la línea de tiempo</td>
+</tr>
+<tr>
+<td><code>P</code></td>
+<td>Modo Prueba: jugar dentro del editor</td>
+</tr>
+<tr>
+<td><code>Esc</code> en Modo Prueba</td>
+<td>Volver al editor, con todo como estaba antes de jugar</td>
+</tr>
+<tr>
+<td><code>C</code></td>
+<td>Crear o continuar una cinemática</td>
+</tr>
+<tr>
+<td><code>Alt + rueda</code> sobre el panel derecho</td>
+<td>Cambiar de pestaña</td>
+</tr>
+</tbody>
+</table>
+<h3 id="texturas-y-materiales">Texturas y materiales</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Tab</code></td>
+<td>Entrar o salir del ajuste de textura (UV) del objeto seleccionado</td>
+</tr>
+<tr>
+<td><code>G</code>, <code>R</code>, <code>S</code> en ese modo</td>
+<td>Mover, rotar y escalar la textura</td>
+</tr>
+<tr>
+<td><code>U</code> en ese modo</td>
+<td>Proyección cúbica: recoloca la textura como en Blender</td>
+</tr>
+<tr>
+<td><code>Q</code></td>
+<td>Entrar o salir del asignador de materiales por caras</td>
+</tr>
+<tr>
+<td>Clic o arrastrar un recuadro en ese modo</td>
+<td>Elegir caras (<code>Shift</code> añade, <code>Ctrl</code> quita)</td>
+</tr>
+<tr>
+<td><code>A</code> en ese modo</td>
+<td>Elegir todas las caras, o ninguna</td>
+</tr>
+<tr>
+<td><code>1</code> a <code>9</code> en ese modo</td>
+<td>Poner ese material en las caras elegidas</td>
+</tr>
+</tbody>
+</table>
+<h3 id="editor-de-materiales-con-el-ratón-encima">Editor de materiales (con el ratón encima)</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Shift + A</code></td>
+<td>Añadir un nodo</td>
+</tr>
+<tr>
+<td><code>G</code></td>
+<td>Mover el nodo seleccionado</td>
+</tr>
+<tr>
+<td><code>Supr</code></td>
+<td>Eliminar el nodo seleccionado</td>
+</tr>
+<tr>
+<td><code>Ctrl + T</code> con un nodo Base o Emisivo</td>
+<td>Cargar texturas o videos</td>
+</tr>
+<tr>
+<td>Rueda</td>
+<td>Zoom</td>
+</tr>
+<tr>
+<td>Botón central + arrastrar</td>
+<td>Desplazarse</td>
+</tr>
+</tbody>
+</table>
+<h3 id="pintar-pasto">Pintar pasto</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Clic izquierdo</td>
+<td>Pintar</td>
+</tr>
+<tr>
+<td>Clic derecho o <code>Shift</code> + clic</td>
+<td>Borrar</td>
+</tr>
+<tr>
+<td><code>Enter</code> o <code>Esc</code></td>
+<td>Terminar</td>
+</tr>
+</tbody>
+</table>
+<h3 id="cinemáticas">Cinemáticas</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>I</code></td>
+<td>Guardar un fotograma clave</td>
+</tr>
+<tr>
+<td><code>Ctrl + B</code></td>
+<td>Cámara estática: queda quieta hasta el siguiente fotograma clave de cámara</td>
+</tr>
+<tr>
+<td><code>Shift + S</code></td>
+<td>Poner la cámara donde está la cámara del juego</td>
+</tr>
+<tr>
+<td><code>G</code>, <code>R</code></td>
+<td>Mover y girar</td>
+</tr>
+<tr>
+<td>Clic en un hueso (modo Manual)</td>
+<td>Seleccionarlo para girarlo con <code>R</code></td>
+</tr>
+<tr>
+<td>Flechas izquierda y derecha</td>
+<td>Ir al fotograma anterior o siguiente</td>
+</tr>
+<tr>
+<td>Mantener <code>Shift</code> + flecha derecha (modo Semi-Automático)</td>
+<td>Elegir cuánto dura la acción</td>
+</tr>
+<tr>
+<td><code>Espacio</code></td>
+<td>Reproducir o pausar</td>
+</tr>
+<tr>
+<td><code>Supr</code></td>
+<td>Eliminar el fotograma clave seleccionado</td>
+</tr>
+<tr>
+<td><code>Ctrl + Z</code></td>
+<td>Deshacer</td>
+</tr>
+<tr>
+<td><code>C</code></td>
+<td>Terminar</td>
+</tr>
+</tbody>
+</table>
+<h3 id="durante-el-juego-con-personaje">Durante el juego, con personaje</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>W A S D</code></td>
+<td>Caminar</td>
+</tr>
+<tr>
+<td><code>R</code> + moverse</td>
+<td>Correr</td>
+</tr>
+<tr>
+<td><code>Espacio</code></td>
+<td>Saltar</td>
+</tr>
+<tr>
+<td><code>Ctrl</code></td>
+<td>Agacharse</td>
+</tr>
+<tr>
+<td><code>F</code></td>
+<td>Interactuar</td>
+</tr>
+<tr>
+<td>Ratón</td>
+<td>Mover la cámara</td>
+</tr>
+<tr>
+<td>Rueda</td>
+<td>Acercar y alejar la cámara</td>
+</tr>
+<tr>
+<td><code>Esc</code></td>
+<td>Salir</td>
+</tr>
+</tbody>
+</table>
+<p>Los ataques dependen de las animaciones que importes. Las teclas habituales son clic izquierdo, clic derecho y <code>Shift</code> + clic izquierdo, y las puedes cambiar en la pestaña <strong>Personaje</strong>.</p>
+<h3 id="durante-el-juego-sin-personaje">Durante el juego, sin personaje</h3>
+<table>
+<thead>
+<tr>
+<th>Atajo</th>
+<th>Acción</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>W A S D</code> o flechas</td>
+<td>Mover la cámara</td>
+</tr>
+<tr>
+<td><code>E</code>, <code>Q</code></td>
+<td>Subir y bajar</td>
+</tr>
+<tr>
+<td><code>Shift</code></td>
+<td>Ir más rápido</td>
+</tr>
+<tr>
+<td>Botón central o derecho + arrastrar</td>
+<td>Mirar alrededor</td>
+</tr>
+<tr>
+<td><code>Espacio</code></td>
+<td>Reproducir o pausar las animaciones</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-llevar-tus-modelos-de-blender-a-oge">5. Llevar tus modelos de Blender a OGE</h2>
+<p>OGE no modela objetos: los haces en Blender y OGE los convierte en juego.</p>
+<ol>
+<li>Guarda tu escena en Blender como <code>.blend</code>.</li>
+<li>En OGE, haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Importar escena 3D</strong>. <strong>La escena nueva sustituye a la que tengas abierta</strong>, así que guarda antes.</li>
+<li>La escena llega con sus modelos, modificadores, animaciones y relaciones entre objetos.</li>
+</ol>
+<p>Para seguir editando en Blender, pulsa <strong>Vincular .blend</strong> en el Outliner y elige el archivo. Cada vez que guardes en Blender, OGE actualiza la escena. El botón <strong>Sync</strong> lo hace al momento.</p>
+<h2 id="6-el-menú-del-espacio-3d">6. El menú del espacio 3D</h2>
+<p>Se abre con <code>Shift + A</code> o clic derecho, y cambia según lo que tengas seleccionado.</p>
+<p><strong>Sin nada seleccionado:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Opción</th>
+<th>Para qué sirve</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Abrir Proyecto</td>
+<td>Abre un proyecto <code>.oge</code></td>
+</tr>
+<tr>
+<td>Importar escena 3D</td>
+<td>Trae una escena de Blender</td>
+</tr>
+<tr>
+<td>Vincular archivo .blend</td>
+<td>Mantiene la escena al día con Blender</td>
+</tr>
+<tr>
+<td>Añadir Luz</td>
+<td>Crea una luz de tipo Punto, Sol, Foco o Área</td>
+</tr>
+<tr>
+<td>Añadir Trigger (Zona)</td>
+<td>Crea una zona que reacciona cuando algo entra</td>
+</tr>
+<tr>
+<td>Añadir Trigger de Interacción (F)</td>
+<td>Crea una zona que se activa con la tecla <code>F</code></td>
+</tr>
+<tr>
+<td>Añadir Volumen de Agua</td>
+<td>Crea agua en la que los objetos flotan</td>
+</tr>
+<tr>
+<td>Editar Material</td>
+<td>Abre el editor de materiales (solo en vista OGRE)</td>
+</tr>
+<tr>
+<td>Exportar Juego</td>
+<td>Crea el <code>.exe</code> de tu juego</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Con un objeto seleccionado:</strong> Crear Pasto, Asignar Trigger de Pared, Interactúa con Fluidos y Editar Material. Cada opción aparece o se activa cuando el objeto la admite.</p>
+<h2 id="7-pego-físicas">7. PEGO: físicas</h2>
+<p>Arriba se ajusta el mundo: la <strong>gravedad</strong> (con botones para Tierra, Luna y Cero) y la <strong>precisión</strong>. Sube la precisión si los objetos rápidos atraviesan paredes.</p>
+<p>Selecciona un objeto y elige su <strong>Física</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Tipo</th>
+<th>Úsalo para</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sin Físicas</td>
+<td>Adornos que no chocan con nada</td>
+</tr>
+<tr>
+<td>Rígido Estático</td>
+<td>Suelos, muros y escenarios</td>
+</tr>
+<tr>
+<td>Rígido Dinámico</td>
+<td>Cajas, pelotas y todo lo que se empuja o cae</td>
+</tr>
+<tr>
+<td>Rígido Cinemático</td>
+<td>Plataformas que se mueven solas</td>
+</tr>
+<tr>
+<td>Cuerpo Blando</td>
+<td>Gelatinas e inflables</td>
+</tr>
+<tr>
+<td>Articulado / Motor</td>
+<td>Puertas, molinos, pistones y péndulos</td>
+</tr>
+<tr>
+<td>Volumen de Agua</td>
+<td>Zonas donde las cosas flotan</td>
+</tr>
+</tbody>
+</table>
+<p>Con <strong>Preset</strong> rellenas todos los valores de golpe (madera, metal, goma, hielo...). <strong>Colisión</strong> decide la forma con la que choca el objeto: deja <strong>Automático</strong> si tienes dudas.</p>
+<h2 id="8-zonas-triggers">8. Zonas (triggers)</h2>
+<p>Una zona es una caja invisible que hace algo cuando entra el personaje o un objeto. Créala con el menú, colócala con <code>G</code>, <code>R</code> y <code>S</code>, y elige su <strong>Acción</strong> en la pestaña PEGO:</p>
+<table>
+<thead>
+<tr>
+<th>Acción</th>
+<th>Qué hace</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Solo Detectar</td>
+<td>Cuenta lo que hay dentro</td>
+</tr>
+<tr>
+<td>Impulsar Arriba</td>
+<td>Lanza por el aire lo que entra</td>
+</tr>
+<tr>
+<td>Zona Gravedad Cero</td>
+<td>Lo que entra flota</td>
+</tr>
+<tr>
+<td>Teletransportar al Inicio</td>
+<td>Devuelve al punto de partida</td>
+</tr>
+<tr>
+<td>Activar Sonido</td>
+<td>Reproduce un sonido, al entrar o con <code>F</code></td>
+</tr>
+<tr>
+<td>Box de Nado</td>
+<td>El personaje nada</td>
+</tr>
+<tr>
+<td>Trigger Pared (Manos)</td>
+<td>El personaje apoya las manos en la pared</td>
+</tr>
+<tr>
+<td>Trigger de Interacción (F)</td>
+<td>Con <code>F</code> reproduce la animación o el video de un objeto: puertas, palancas, televisores</td>
+</tr>
+<tr>
+<td>Iniciador de Animación</td>
+<td>Al entrar, reproduce una animación: ascensores, puertas automáticas</td>
+</tr>
+<tr>
+<td>Reproducir Cinemática</td>
+<td>Al entrar, empieza una cinemática</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Fijar a Objeto</strong> deja la zona pegada a un objeto, para que lo siga si se mueve.</p>
+<h2 id="9-audio">9. Audio</h2>
+<ul>
+<li><strong>Sonido General</strong> se oye igual en todas partes: música y ambiente.</li>
+<li><strong>Sonido Localizado</strong> sale de un punto. Se oye más bajo al alejarte y más apagado detrás de una pared.</li>
+</ul>
+<p>Crea el sonido, pulsa <strong>Cargar Audio</strong> (<code>.wav</code>, <code>.mp3</code>, <code>.ogg</code> o <code>.flac</code>) y muévelo con <code>G</code>.</p>
+<p>Para que suene al entrar en una zona, marca <strong>Dependiente de Box Trigger</strong> y elige la zona en la lista. También puedes pulsar <strong>Cuentagotas</strong> y hacer clic en ella.</p>
+<h2 id="10-personaje">10. Personaje</h2>
+<p>Necesitas Blender, un personaje con huesos de Mixamo (<code>.fbx</code>) y una carpeta con sus animaciones (<code>.fbx</code>).</p>
+<ol>
+<li><strong>Importar Personaje (.fbx)</strong>.</li>
+<li><strong>Importar Animaciones (.fbx)</strong> y elige la carpeta.</li>
+<li><strong>Aplicar Físicas de Personaje</strong>.</li>
+<li><strong>Crear Cámara 3ra Persona</strong>.</li>
+<li>Pulsa <code>P</code> y juega.</li>
+</ol>
+<p>OGE reconoce cada animación por el nombre del archivo, en inglés, como los pone Mixamo:</p>
+<table>
+<thead>
+<tr>
+<th>El nombre contiene</th>
+<th>Se usa para</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>idle</td>
+<td>Estar quieto</td>
+</tr>
+<tr>
+<td>walk</td>
+<td>Caminar (con <em>back</em>, hacia atrás; con <em>crouch</em>, agachado)</td>
+</tr>
+<tr>
+<td>run, sprint, jog</td>
+<td>Correr</td>
+</tr>
+<tr>
+<td>crouch</td>
+<td>Agacharse</td>
+</tr>
+<tr>
+<td>jump</td>
+<td>Saltar</td>
+</tr>
+<tr>
+<td>swim, treading</td>
+<td>Nadar</td>
+</tr>
+<tr>
+<td>sword, slash</td>
+<td>Ataque con clic izquierdo</td>
+</tr>
+<tr>
+<td>melee, punch, attack</td>
+<td>Ataque con clic derecho</td>
+</tr>
+<tr>
+<td>shoot, arrow, aim</td>
+<td>Apuntar y disparar con <code>Shift</code> + clic izquierdo</td>
+</tr>
+<tr>
+<td>block</td>
+<td>Bloquear con <code>F</code></td>
+</tr>
+</tbody>
+</table>
+<p>En la lista <strong>Animaciones</strong> puedes cambiar la tecla de cada una. Debajo se ajustan las velocidades, el salto, la cámara y dos ayudas: <strong>Foot IK</strong> adapta los pies al suelo, y <strong>Hand IK</strong> apoya las manos en las paredes.</p>
+<p><strong>Crear Box de Nado</strong> y <strong>Crear Trigger Pared</strong> añaden esas zonas directamente.</p>
+<h2 id="11-npcs-compañero">11. NPCs: compañero</h2>
+<p>Un compañero que te sigue, salta obstáculos bajos, nada y hace sus propias animaciones. Se prepara igual que el personaje:</p>
+<ol>
+<li><strong>Importar Compañero (.fbx)</strong>.</li>
+<li><strong>Importar Animaciones Compañero (.fbx)</strong>.</li>
+<li><strong>Aplicar Físicas de Compañero</strong>.</li>
+</ol>
+<p>Pasa el 60 % del tiempo siguiéndote y el 40 % haciendo las animaciones extra que le pongas. Puedes ajustar a qué distancia te sigue y sus velocidades.</p>
+<h2 id="12-entorno-lluvia-y-pasto">12. Entorno: lluvia y pasto</h2>
+<p><strong>Lluvia:</strong> actívala y ajusta intensidad, viento, niebla y salpicaduras. Bajo techo no llueve ni se moja el suelo.</p>
+<p><strong>Pasto:</strong></p>
+<ol>
+<li>Selecciona una malla y usa clic derecho, <strong>Crear Pasto</strong>.</li>
+<li>En la pestaña Entorno, pulsa <strong>Pintar Zonas de Pasto</strong> y pinta donde lo quieras.</li>
+<li>Pulsa <code>Enter</code> para terminar.</li>
+</ol>
+<p>El pasto se aparta al paso del personaje, los NPC y los objetos.</p>
+<h2 id="13-fego-fluidos">13. FEGO: fluidos</h2>
+<p>Agua, lava, lodo o ácido que fluyen de verdad.</p>
+<ol>
+<li><strong>Agregar Contenedor FEGO</strong>: la caja donde vive el fluido.</li>
+<li><strong>Agregar Emisor</strong>: de dónde sale. <strong>Drenaje</strong> es por donde se va.</li>
+<li>Elige un <strong>Preset PS2</strong>.</li>
+</ol>
+<p>Para que un objeto afecte al fluido y flote en él, selecciónalo y usa clic derecho, <strong>Interactúa con Fluidos</strong>.</p>
+<p><strong>Hornear Fluido</strong> guarda el movimiento actual para que se repita sin fin gastando mucho menos: ideal para cascadas y ríos.</p>
+<h2 id="14-boge-destrucción">14. BOGE: destrucción</h2>
+<p>Selecciona un objeto y pulsa <strong>Convertir en Destructible</strong>. Se rompe en trozos al golpearlo con fuerza o con las acciones del personaje que añadas en <strong>Acciones que Destruyen</strong>.</p>
+<ul>
+<li><strong>Complejidad</strong> y <strong>Fragmentos:</strong> cuántos trozos.</li>
+<li><strong>Resistencia:</strong> cuánto aguanta.</li>
+<li><strong>Anclar Base:</strong> la parte de abajo queda sujeta al suelo.</li>
+<li><strong>Precalcular y Desvanecer Trozos:</strong> los trozos desaparecen al quedar quietos, y el juego va más ligero.</li>
+</ul>
+<h2 id="15-zego-telas">15. ZEGO: telas</h2>
+<p>Cortinas, banderas, manteles y ropa.</p>
+<ol>
+<li>Selecciona una malla traída de Blender y pulsa <strong>Convertir en Tela ZEGO</strong>. También puedes pulsar <strong>Crear Tela Nueva</strong>: aparece en el centro de la vista y no se puede mover después, así que apunta antes la cámara.</li>
+<li>Elige el <strong>Material</strong> (seda, mezclilla, cuero...) y la <strong>Sujeción</strong>: por dónde está colgada.</li>
+<li>Pulsa <code>P</code>. La tela cae, se mueve con el viento y se aparta cuando pasas.</li>
+</ol>
+<p><strong>Hornear con ZOZO</strong> calcula un movimiento de mucha más calidad. Es opcional y necesita un programa aparte:</p>
+<ol>
+<li>Descarga la versión de Windows de <a href="https://github.com/st-tech/ppf-contact-solver/releases">ppf-contact-solver</a>. Ocupa cerca de 1 GB.</li>
+<li>Descomprímela junto a <code>OGE.exe</code>, en una carpeta llamada <code>zego_solver</code>. Dentro deben verse directamente las carpetas <code>python</code> y <code>frontend</code>.</li>
+<li>En la pestaña ZEGO debe aparecer <strong>Motor ZOZO: listo</strong>.</li>
+</ol>
+<p>Funciona mucho más rápido con una tarjeta gráfica NVIDIA.</p>
+<h2 id="16-ogre-aspecto-y-luces">16. OGRE: aspecto y luces</h2>
+<p><img alt="Una escena con luces y sombras en vista OGRE" src="imagenes/ogre.png" /></p>
+<p>OGRE da el aspecto final, inspirado en los juegos de PlayStation 2. Elige un perfil (Shadow of the Colossus, God of War II, Gran Turismo 4, Metal Gear Solid 3...) y retoca lo que quieras:</p>
+<table>
+<thead>
+<tr>
+<th>Sección</th>
+<th>Qué ajusta</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Graphics Synthesizer &amp; CRT</td>
+<td>Resolución y efecto de televisor antiguo</td>
+</tr>
+<tr>
+<td>Bloom &amp; Motion Blur</td>
+<td>Brillos y desenfoque</td>
+</tr>
+<tr>
+<td>Texturas</td>
+<td>Nitidez y grano</td>
+</tr>
+<tr>
+<td>Iluminación, Niebla &amp; Baking</td>
+<td>Contraste, niebla, luz ambiente, luz horneada y sombras</td>
+</tr>
+<tr>
+<td>GodRays</td>
+<td>Rayos de luz visibles que entran por ventanas</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Luces:</strong> créalas con el menú. Al seleccionar una aparece su panel, con tipo, color, intensidad, alcance y sombras. La primera luz Sol o Foco con <strong>Proyectar sombras</strong> genera las sombras en tiempo real.</p>
+<p><strong>Hornear Toda la Escena</strong> calcula luces y sombras por adelantado. Se ve mejor y el juego va más rápido.</p>
+<h2 id="17-materiales">17. Materiales</h2>
+<p>En vista OGRE, selecciona un objeto y usa clic derecho, <strong>Editar Material</strong>. La pantalla se divide: a la izquierda, los nodos del material; a la derecha, tu escena.</p>
+<table>
+<thead>
+<tr>
+<th>Nodo</th>
+<th>Para</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Base</td>
+<td>Casi todo: color, textura, rugosidad y relieve</td>
+</tr>
+<tr>
+<td>Metal, Vidrio, Agua, Pelaje, Volumen</td>
+<td>Esos materiales</td>
+</tr>
+<tr>
+<td>Emisivo</td>
+<td>Cosas que brillan: letreros, pantallas, lava</td>
+</tr>
+<tr>
+<td>Video</td>
+<td>Un video como textura, en un nodo Base o Emisivo</td>
+</tr>
+<tr>
+<td>Horneador de Luces</td>
+<td>Guarda la luz en el propio objeto</td>
+</tr>
+</tbody>
+</table>
+<p>Para conectar dos nodos, arrastra del punto de salida de uno al de entrada del otro. Un objeto puede tener hasta 9 materiales: añade huecos con <strong>+</strong> y repártelos por caras con la tecla <code>Q</code>.</p>
+<p>El interruptor <strong>Objeto / Entorno</strong> cambia al cielo: <strong>Cargar EXR / HDR / Img</strong> pone una imagen como cielo e ilumina la escena con ella.</p>
+<h2 id="18-generador-de-terreno">18. Generador de terreno</h2>
+<p><img alt="Terreno generado por OGE" src="imagenes/terreno.jpg" /></p>
+<p>En <strong>Generadores Procedurales</strong>, pestaña <strong>Terreno</strong>, pulsa <strong>Generar Terreno</strong>. Crea un mundo con colinas, ríos, caminos y vegetación que sigue creciendo mientras caminas.</p>
+<ul>
+<li><strong>Semilla:</strong> el número que identifica el mundo. La misma semilla siempre da el mismo mundo. <strong>Otro mundo</strong> prueba una nueva.</li>
+<li><strong>Relieve:</strong> colinas, montañas, acantilados y la zona llana de inicio, donde están tus objetos.</li>
+<li><strong>Biomas:</strong> pradera, bosque, pantano, sabana, desierto, taiga, tundra y tierras altas.</li>
+<li><strong>Agua:</strong> ríos, cascadas, lagos, estanques y mar. Las zonas de nado se crean solas. <strong>Ancho mínimo</strong> decide qué agua es lo bastante ancha para nadar.</li>
+<li><strong>Caminos:</strong> conectados entre sí, con carteles y ruinas.</li>
+<li><strong>Vegetación y rocas:</strong> cantidad de cada cosa.</li>
+<li><strong>Estación y clima:</strong> fijos, o que cambien solos durante el juego.</li>
+<li><strong>Rendimiento:</strong> hasta dónde se ve. Bájalo si el juego va lento.</li>
+</ul>
+<p>Si cambias algo que exige rehacer el mundo, aparece <strong>Hay cambios sin generar</strong>: pulsa el botón otra vez. Puedes tener terreno y ciudad a la vez.</p>
+<h2 id="19-generador-de-ciudad">19. Generador de ciudad</h2>
+<p><img alt="Ciudad generada por OGE" src="imagenes/ciudad.jpg" /></p>
+<p>En la pestaña <strong>Ciudad</strong>, pulsa <strong>Generar Ciudad</strong>. Los autos que circulan y los peatones aparecen al jugar (<code>P</code>).</p>
+<ul>
+<li><strong>Tipo:</strong> suburbio tranquilo, pueblo, ciudad mediana, gran ciudad moderna, ciudad de neón, puerto industrial o a medida.</li>
+<li><strong>Tamaño</strong> y <strong>Ciudad sin fin</strong>.</li>
+<li><strong>Barrios:</strong> cuánto hay de cada uno.</li>
+<li><strong>Calles y edificios:</strong> manzanas, avenidas, curvas, cuestas, calles peatonales, altura, parques y mobiliario.</li>
+<li><strong>Tráfico y peatones:</strong> cantidad, velocidad y semáforos.</li>
+<li><strong>Día y noche:</strong> la hora, y si el tiempo pasa durante el juego.</li>
+<li><strong>Estación y clima</strong>, y <strong>Rendimiento</strong>, como en el terreno.</li>
+</ul>
+<h2 id="20-bases-de-blender-tus-propios-modelos-en-los-generadores">20. Bases de Blender: tus propios modelos en los generadores</h2>
+<p>Puedes cambiar cada árbol, roca, edificio, auto o textura de los generadores por los tuyos.</p>
+<ol>
+<li>Genera un terreno o una ciudad y guarda el proyecto con <code>Ctrl + S</code>.</li>
+<li>Junto al proyecto aparece un archivo de Blender: <code>MiProyecto - Base Terreno.blend</code> o <code>MiProyecto - Base Ciudad.blend</code>. Tarda un poco en crearse.</li>
+<li>En el panel del generador, abre <strong>Base de Blender</strong> y pulsa <strong>Abrir en Blender</strong>.</li>
+<li>Cada colección es una cosa del generador. Edita sus modelos, añade los tuyos o reemplázalos.</li>
+<li>Guarda en Blender. OGE se actualiza solo.</li>
+</ol>
+<p>OGE se encarga del resto: versiones sencillas para ver de lejos, choques, viento, ruedas que giran y animación al caminar. Si una colección queda vacía, usa el modelo original.</p>
+<p><strong>Dentro del archivo de Blender hay una nota con las instrucciones completas</strong>, incluidos los nombres de material que OGE reconoce (por ejemplo, <code>vidrio</code>, <code>hoja</code> o <code>rueda</code>).</p>
+<p><strong>Estilo original</strong> vuelve al aspecto de OGE sin borrar tu archivo. Tus modelos se guardan dentro del proyecto, así que los juegos exportados no necesitan Blender.</p>
+<h2 id="21-cinemáticas">21. Cinemáticas</h2>
+<p>Pulsa <code>C</code> y elige un modo.</p>
+<h3 id="manual">Manual</h3>
+<p>Mueves la cámara y el personaje tú mismo. Encuadra y pulsa <code>I</code>, avanza en la línea de tiempo, mueve la cámara y pulsa <code>I</code> otra vez. Para animar el cuerpo, haz clic en un hueso, gíralo con <code>R</code> y pulsa <code>I</code>.</p>
+<h3 id="semi-automático">Semi-Automático</h3>
+<p>Colocas al personaje en cada acción y OGE resuelve cómo llega de una a otra, con escaleras, saltos y nado incluidos.</p>
+<ol>
+<li>Junto a <code>OGE.exe</code>, crea la carpeta <code>cinematics</code> y dentro otra llamada <code>1</code>.</li>
+<li>Pon ahí tus animaciones de Mixamo. Las acciones llevan su número delante: <code>1_Sentarse.fbx</code>, <code>2_Saludar.fbx</code>. Las de desplazamiento van sin número: <code>Walking.fbx</code>, <code>Running.fbx</code>.</li>
+<li>En OGE, pulsa <code>C</code> y elige <strong>Carpeta 1</strong>.</li>
+<li>Coloca cada acción con <code>G</code> y <code>R</code>.</li>
+<li>Pulsa <code>Espacio</code> para verla.</li>
+</ol>
+<h3 id="sonidos-animaciones-y-final">Sonidos, animaciones y final</h3>
+<p>Marca una animación o un sonido y arrastra su barra en la línea de tiempo para elegir cuándo empieza. <strong>Única Reproducción</strong> suena solo en la cinemática; <strong>In Game</strong> sigue sonando después.</p>
+<p>Pulsa <code>C</code> para terminar y guardar la cinemática, y después <code>Ctrl + S</code> para guardar el proyecto.</p>
+<p>En la pestaña <strong>Cinemáticas</strong> puedes:</p>
+<ul>
+<li>Marcar la que inicia el juego.</li>
+<li>Crear una zona que la reproduzca, con <strong>Crear Box de Cinemática</strong>.</li>
+<li>Editarla o eliminarla.</li>
+</ul>
+<h2 id="22-addons">22. Addons</h2>
+<p>Para instalar un addon, arrastra su archivo <code>.zip</code> sobre la ventana de OGE. Queda activo para siempre.</p>
+<p>OGE incluye uno, <code>addons/polyhaven_library.zip</code>: miles de texturas y cielos gratuitos de <a href="https://polyhaven.com">Poly Haven</a>. Tras instalarlo, abre el editor de materiales y arrastra una miniatura al lienzo. Necesita internet la primera vez que usas cada textura.</p>
+<h2 id="23-guardar-y-exportar-tu-juego">23. Guardar y exportar tu juego</h2>
+<p><strong>Guardar:</strong> <code>Ctrl + S</code>. El archivo <code>.oge</code> contiene la escena, los materiales, las texturas y los sonidos. Para abrirlo, usa <strong>Abrir Proyecto</strong> o arrastra el archivo sobre <code>OGE.exe</code>.</p>
+<p><strong>Exportar:</strong> haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Exportar Juego</strong>. El resultado es un único <code>.exe</code>. Quien lo reciba no necesita OGE ni Blender.</p>
+<p>Al ser un programa nuevo y sin firma digital, Windows puede mostrar un aviso la primera vez. Se abre con <strong>Más información</strong> y <strong>Ejecutar de todas formas</strong>.</p>
+<h2 id="24-si-algo-no-funciona">24. Si algo no funciona</h2>
+<table>
+<thead>
+<tr>
+<th>Problema</th>
+<th>Solución</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>«No se encontró Blender»</td>
+<td>Instala Blender con el instalador de <a href="https://www.blender.org/download/">blender.org</a> en la carpeta que propone. La versión de Steam no se detecta sola.</td>
+</tr>
+<tr>
+<td>No puedo mover o borrar un modelo</td>
+<td>Los modelos de Blender se cambian en Blender. Pulsa <strong>Vincular .blend</strong> en el Outliner para que OGE se actualice al guardar.</td>
+</tr>
+<tr>
+<td>No puedo borrar una luz</td>
+<td><code>Supr</code> no borra luces. Deshaz con <code>Ctrl + Z</code> si la acabas de crear, o baja su intensidad al mínimo.</td>
+</tr>
+<tr>
+<td>El menú no muestra «Abrir Proyecto» o «Exportar Juego»</td>
+<td>Tienes un objeto seleccionado. Haz clic en un punto vacío y abre el menú otra vez.</td>
+</tr>
+<tr>
+<td>No aparece «Editar Material»</td>
+<td>Cambia el interruptor de arriba a <strong>OGRE</strong>.</td>
+</tr>
+<tr>
+<td>Los atajos no responden</td>
+<td>Estás escribiendo en un campo: pulsa <code>Enter</code> o haz clic en la escena. Con una cinemática abierta o pintando pasto también cambian las teclas.</td>
+</tr>
+<tr>
+<td>El juego va lento</td>
+<td>Baja <strong>Vista</strong>, <strong>Vista árboles</strong> y <strong>Vista pasto</strong> en los generadores, y la resolución de las sombras en OGRE.</td>
+</tr>
+<tr>
+<td>Un objeto atraviesa el suelo</td>
+<td>Ponle al suelo física <strong>Rígido Estático</strong> y sube la <strong>Precisión</strong> en PEGO.</td>
+</tr>
+<tr>
+<td>El personaje no se mueve al jugar</td>
+<td>Pulsa <strong>Aplicar Físicas de Personaje</strong>.</td>
+</tr>
+<tr>
+<td>El objeto importado sale muy grande o muy pequeño</td>
+<td>En Blender, 1 unidad debe ser 1 metro. Aplica la escala con <code>Ctrl + A</code> antes de guardar.</td>
+</tr>
+</tbody>
+</table>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Build outputs
-build/
-out/
+/build/
+/out/
 .vs/
 CMakeUserPresets.json
 

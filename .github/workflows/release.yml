@@ -1,0 +1,33 @@
+# Builds OGE and publishes the .zip in the Releases tab when a version tag is pushed (git tag v0.2.0 ; git push origin v0.2.0)
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -B build -A x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build --config Release --target OGE OGE_GameRuntime -- -m -v:m
+
+      - name: Package
+        run: ./scripts/release/package.ps1 -Version $env:GITHUB_REF_NAME
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create $env:GITHUB_REF_NAME
+          "build/release/OGE-$env:GITHUB_REF_NAME-windows.zip"
+          --title "OGE $env:GITHUB_REF_NAME"
+          --notes-file scripts/release/notes.md

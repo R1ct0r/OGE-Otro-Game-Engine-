@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OGE: cómo funciona por dentro</title>
+<style>
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2530; --soft: #f1f4f8; --line: #d5dbe4; --link: #1f5fc4; }
+@media (prefers-color-scheme: dark) { :root { --bg: #15181e; --fg: #dde2ea; --soft: #20252e; --line: #363d49; --link: #7fb2ff; } }
+body { background: var(--bg); color: var(--fg); font: 17px/1.6 "Segoe UI", system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { margin-top: 2.2em; }
+a { color: var(--link); }
+img { max-width: 100%; border-radius: 6px; }
+table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+th, td { border: 1px solid var(--line); padding: 7px 11px; text-align: left; vertical-align: top; }
+th { background: var(--soft); }
+code { background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: .88em; }
+pre { background: var(--soft); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; }
+pre code { background: none; border: 0; padding: 0; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+</style>
+</head>
+<body>
+<h1 id="oge-cómo-funciona-por-dentro">OGE: cómo funciona por dentro</h1>
+<p>Qué ocurre detrás de cada función del <a href="1_Manual_de_uso.html">manual de uso</a>. Cada apartado empieza con una explicación sencilla y termina con los archivos donde está el código, por si quieres modificarlo.</p>
+<p><strong>En este documento</strong></p>
+<ol>
+<li><a href="#1-la-idea-general">La idea general</a></li>
+<li><a href="#2-las-piezas">Las piezas</a></li>
+<li><a href="#3-qué-pasa-en-cada-fotograma">Qué pasa en cada fotograma</a></li>
+<li><a href="#4-la-escena-y-el-archivo-oge">La escena y el archivo .oge</a></li>
+<li><a href="#5-la-conexión-con-blender">La conexión con Blender</a></li>
+<li><a href="#6-cómo-se-dibuja-la-imagen">Cómo se dibuja la imagen</a></li>
+<li><a href="#7-pego-boge-fego-y-zego">PEGO, BOGE, FEGO y ZEGO</a></li>
+<li><a href="#8-personaje-y-compañero">Personaje y compañero</a></li>
+<li><a href="#9-cinemáticas">Cinemáticas</a></li>
+<li><a href="#10-sonido">Sonido</a></li>
+<li><a href="#11-generadores-de-terreno-y-ciudad">Generadores de terreno y ciudad</a></li>
+<li><a href="#12-bases-de-blender">Bases de Blender</a></li>
+<li><a href="#13-addons">Addons</a></li>
+<li><a href="#14-cómo-se-exporta-un-juego">Cómo se exporta un juego</a></li>
+<li><a href="#15-compilar-oge">Compilar OGE</a></li>
+<li><a href="#16-pruebas-automáticas">Pruebas automáticas</a></li>
+<li><a href="#17-publicar-una-versión-nueva">Publicar una versión nueva</a></li>
+</ol>
+<hr />
+<h2 id="1-la-idea-general">1. La idea general</h2>
+<p>OGE son dos programas que comparten el mismo motor:</p>
+<ul>
+<li><strong><code>OGE.exe</code></strong>, el editor.</li>
+<li><strong><code>OGE_GameRuntime.exe</code></strong>, un reproductor sin editor. Cuando exportas, OGE le mete dentro tu juego y el resultado es tu <code>.exe</code>.</li>
+</ul>
+<p>Como el motor es el mismo, el Modo Prueba (<code>P</code>) y el juego exportado se comportan igual.</p>
+<pre><code class="language-text">Blender  --(modelos y animaciones)--&gt;  OGE.exe  --(Exportar Juego)--&gt;  Tu juego .exe
+                                         |
+                                      Ctrl + S
+                                         |
+                                   Proyecto .oge
+</code></pre>
+<p>OGE está escrito en C++20 y dibuja con OpenGL 3.3.</p>
+<h2 id="2-las-piezas">2. Las piezas</h2>
+<p>El código propio está en <code>src/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Carpeta</th>
+<th>Se ocupa de</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>core</code></td>
+<td>Rutas de archivos, ventanas para abrir y guardar, arranque de OpenGL</td>
+</tr>
+<tr>
+<td><code>scene</code></td>
+<td>La escena, la cámara y el formato <code>.oge</code></td>
+</tr>
+<tr>
+<td><code>editor</code></td>
+<td>Teclado, ratón, menús y deshacer</td>
+</tr>
+<tr>
+<td><code>ui</code></td>
+<td>Los paneles que ves en pantalla</td>
+</tr>
+<tr>
+<td><code>render</code></td>
+<td>El dibujo de la imagen</td>
+</tr>
+<tr>
+<td><code>material</code></td>
+<td>Materiales, texturas, videos y luz horneada</td>
+</tr>
+<tr>
+<td><code>physics</code></td>
+<td>Físicas, destrucción, fluidos y telas</td>
+</tr>
+<tr>
+<td><code>character</code></td>
+<td>Importación y animación de personajes</td>
+</tr>
+<tr>
+<td><code>cinematics</code></td>
+<td>Cinemáticas</td>
+</tr>
+<tr>
+<td><code>animation</code></td>
+<td>Línea de tiempo y fotogramas clave</td>
+</tr>
+<tr>
+<td><code>audio</code></td>
+<td>Sonido</td>
+</tr>
+<tr>
+<td><code>environment</code></td>
+<td>Lluvia y pasto</td>
+</tr>
+<tr>
+<td><code>procgen</code></td>
+<td>Generadores de terreno y ciudad</td>
+</tr>
+<tr>
+<td><code>import</code>, <code>export</code></td>
+<td>Entrada desde Blender y salida a <code>.exe</code></td>
+</tr>
+<tr>
+<td><code>addons</code></td>
+<td>Addons y librería de Poly Haven</td>
+</tr>
+<tr>
+<td><code>runtime</code></td>
+<td>El juego en marcha, dentro y fuera del editor</td>
+</tr>
+<tr>
+<td><code>tests</code></td>
+<td>Pruebas automáticas</td>
+</tr>
+</tbody>
+</table>
+<p>En <code>third_party/</code> están las bibliotecas externas:</p>
+<table>
+<thead>
+<tr>
+<th>Biblioteca</th>
+<th>Para qué</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Jolt Physics</td>
+<td>Físicas y colisiones</td>
+</tr>
+<tr>
+<td>NVIDIA Blast</td>
+<td>Romper objetos en trozos</td>
+</tr>
+<tr>
+<td>GLFW</td>
+<td>Ventana, teclado y ratón</td>
+</tr>
+<tr>
+<td>Dear ImGui</td>
+<td>Los paneles del editor</td>
+</tr>
+<tr>
+<td>GLM</td>
+<td>Matemáticas 3D</td>
+</tr>
+<tr>
+<td>miniaudio</td>
+<td>Sonido</td>
+</tr>
+<tr>
+<td>stb, TinyEXR</td>
+<td>Leer imágenes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-qué-pasa-en-cada-fotograma">3. Qué pasa en cada fotograma</h2>
+<p>En cada imagen del juego, OGE sigue este orden:</p>
+<ol>
+<li>Lee el teclado y el ratón.</li>
+<li>Mueve al personaje o a la cámara, o avanza la cinemática.</li>
+<li>Avanza la línea de tiempo y coloca los objetos animados.</li>
+<li>Calcula las físicas (PEGO).</li>
+<li>Rompe lo que haya recibido un golpe fuerte (BOGE).</li>
+<li>Mueve los fluidos (FEGO) y hace flotar los objetos.</li>
+<li>Mueve las telas (ZEGO), cuando los cuerpos ya están en su sitio.</li>
+<li>Actualiza los sonidos.</li>
+<li>Dibuja la imagen.</li>
+</ol>
+<p>Si un fotograma tarda demasiado, OGE cuenta como máximo 0,1 segundos. Así un tirón no hace que el personaje atraviese el suelo.</p>
+<p>Al pulsar <code>P</code>, el editor guarda una copia de los objetos. Al pulsar <code>Esc</code>, la recupera: por eso nada de lo que pase jugando estropea tu escena.</p>
+<p><em>Código: <code>src/main.cpp</code>, <code>src/runtime/game_runner.cpp</code> (<code>StepPlaySimulation</code>), <code>src/editor/app_state.hpp</code>.</em></p>
+<h2 id="4-la-escena-y-el-archivo-oge">4. La escena y el archivo .oge</h2>
+<p>Una escena es una lista de objetos. Cada uno tiene su posición, forma, material y los datos de los sistemas que use. Los objetos con padre se mueven con él.</p>
+<p>El archivo <code>.oge</code> guarda todo junto: escena, materiales, texturas, sonidos, luz horneada y telas horneadas. Es un formato binario propio con tres partes:</p>
+<ul>
+<li>Una <strong>cabecera</strong> con el número de versión, que hoy es la 30.</li>
+<li>El <strong>contenido</strong>.</li>
+<li>Una <strong>suma de comprobación</strong> (CRC32), que detecta archivos dañados.</li>
+</ul>
+<p>Las versiones nuevas de OGE abren los proyectos antiguos: al leer, se saltan los datos que aún no existían.</p>
+<p><em>Código: <code>src/scene/scene.hpp</code>, <code>src/scene/oge_format.cpp</code>, <code>src/runtime/game_pack.cpp</code>.</em></p>
+<h2 id="5-la-conexión-con-blender">5. La conexión con Blender</h2>
+<p>OGE no lee los archivos <code>.blend</code> ni <code>.fbx</code> por su cuenta. Abre Blender sin ventana, le pide que ejecute un pequeño programa en Python y recoge el resultado.</p>
+<table>
+<thead>
+<tr>
+<th>Archivo en <code>scripts/</code></th>
+<th>Convierte</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>oge_blend_bridge.py</code></td>
+<td>Escenas <code>.blend</code></td>
+</tr>
+<tr>
+<td><code>oge_fbx_bridge.py</code></td>
+<td>Personajes y animaciones <code>.fbx</code></td>
+</tr>
+<tr>
+<td><code>oge_base_bridge.py</code></td>
+<td>Bases de Blender de los generadores</td>
+</tr>
+</tbody>
+</table>
+<p>OGE busca Blender en las carpetas de instalación habituales y usa la versión más alta que encuentre.</p>
+<p>Con un <code>.blend</code> vinculado, OGE vigila la fecha del archivo. Cuando cambia, lo vuelve a convertir en segundo plano.</p>
+<p><em>Código: <code>src/import/blend_importer.cpp</code>, <code>src/character/fbx_importer.cpp</code>.</em></p>
+<h2 id="6-cómo-se-dibuja-la-imagen">6. Cómo se dibuja la imagen</h2>
+<p><strong>Vista Normal:</strong> dibuja la escena directamente, con una iluminación sencilla.</p>
+<p><strong>Vista OGRE:</strong> imita el camino de la imagen en una PlayStation 2, en varios pasos:</p>
+<ol>
+<li>Calcula las sombras desde el punto de vista de la luz principal.</li>
+<li>Dibuja la escena a la resolución elegida, por ejemplo 640 × 448.</li>
+<li>Extrae las zonas brillantes y las difumina (bloom).</li>
+<li>Añade desenfoque y mezcla un poco de la imagen anterior (motion blur).</li>
+<li>Amplía el resultado a tu pantalla y añade los efectos de televisor.</li>
+</ol>
+<p><strong>Materiales:</strong> cada material es un grafo de nodos. OGE lo resume en unos pocos valores (color, rugosidad, brillo...) que la tarjeta gráfica entiende.</p>
+<p><strong>Luz horneada:</strong> para cada vértice, OGE lanza rayos que comprueban qué luz le llega y guarda el resultado. Si hay animación, lo guarda para cada fotograma.</p>
+<p><strong>Rayos de luz (GodRays):</strong> se recorre el interior de la caja a pequeños pasos, sumando luz donde no hay sombra.</p>
+<p>En portátiles con dos tarjetas gráficas, OGE pide usar la más potente.</p>
+<p><em>Código: <code>src/render/renderer_frame.cpp</code>, <code>src/render/renderer_shaders.hpp</code>, <code>src/material/</code>.</em></p>
+<h2 id="7-pego-boge-fego-y-zego">7. PEGO, BOGE, FEGO y ZEGO</h2>
+<h3 id="pego-físicas">PEGO: físicas</h3>
+<p>PEGO prepara los objetos para Jolt Physics y, en cada paso, trae de vuelta sus posiciones. Las zonas (triggers) son sensores: avisan de lo que entra y sale, sin chocar con nada.</p>
+<p><em>Código: <code>src/physics/physics_world.cpp</code>.</em></p>
+<h3 id="boge-destrucción">BOGE: destrucción</h3>
+<p>Antes de jugar, NVIDIA Blast divide el objeto en trozos con un patrón de Voronoi, parecido al de un cristal roto. Cuando un golpe supera la resistencia, los trozos afectados se separan y pasan a ser objetos físicos.</p>
+<p>Con <strong>Precalcular y Desvanecer Trozos</strong>, OGE calcula toda la caída en el momento de la rotura y después solo la reproduce.</p>
+<p><em>Código: <code>src/physics/boge_world.cpp</code>.</em></p>
+<h3 id="fego-fluidos">FEGO: fluidos</h3>
+<p>El fluido es una cuadrícula vista desde arriba. Cada celda guarda cuánta agua tiene y hacia dónde va, y la pasa a sus vecinas más bajas. Es mucho más rápido que simular gotas. A cambio, el agua no puede formar cuevas ni chorros en el aire.</p>
+<p><em>Código: <code>src/physics/fego_fluid.cpp</code>.</em></p>
+<h3 id="zego-telas">ZEGO: telas</h3>
+<p>Hay dos cálculos distintos:</p>
+<ul>
+<li><strong>Horneado con ZOZO:</strong> un programa externo simula la tela con mucha precisión, y OGE guarda el resultado.</li>
+<li><strong>En vivo:</strong> mientras juegas, OGE calcula solo las telas que tienen a alguien cerca. Se apartan y luego vuelven a su movimiento horneado. Las demás no consumen nada.</li>
+</ul>
+<p><em>Código: <code>src/physics/zego_cloth.cpp</code>, <code>src/physics/zego_live.cpp</code>, <code>src/editor/zego_bake_runner.cpp</code>.</em></p>
+<h3 id="cómo-se-combinan">Cómo se combinan</h3>
+<table>
+<thead>
+<tr>
+<th>Combinación</th>
+<th>Qué ocurre</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Objetos y fluidos</td>
+<td>Los objetos marcados flotan y levantan olas</td>
+</tr>
+<tr>
+<td>Golpes y destrucción</td>
+<td>Los objetos físicos rompen los destructibles</td>
+</tr>
+<tr>
+<td>Personajes y telas</td>
+<td>El cuerpo se aproxima con cápsulas que empujan la tela</td>
+</tr>
+<tr>
+<td>Terreno y todo lo demás</td>
+<td>El suelo generado es sólido para físicas, fluidos, telas y cinemáticas</td>
+</tr>
+</tbody>
+</table>
+<p>Un objeto convertido en tela deja de usar los otros sistemas, para que no se lo disputen.</p>
+<h2 id="8-personaje-y-compañero">8. Personaje y compañero</h2>
+<ul>
+<li><strong>Movimiento:</strong> el personaje es una cápsula invisible en Jolt. Puede saltar hasta un instante después de dejar una plataforma, y el salto cuenta aunque pulses un poco antes de tocar el suelo.</li>
+<li><strong>Animación:</strong> OGE mezcla las animaciones al cambiar de una a otra y hace coincidir el paso al pasar de caminar a correr.</li>
+<li><strong>Pies y manos:</strong> después de animar, coloca los pies sobre el desnivel real del suelo y las manos sobre la pared (cinemática inversa, IK).</li>
+<li><strong>Cámara:</strong> va unida a un brazo invisible que se acorta si hay una pared en medio.</li>
+<li><strong>Compañero:</strong> reparte su tiempo entre seguirte y sus animaciones extra. Si un escalón bajo lo frena, comprueba si puede subir y salta.</li>
+</ul>
+<p><em>Código: <code>src/character/als_animator.cpp</code>, <code>src/runtime/game_runner.cpp</code>, <code>src/runtime/npc_navigation.cpp</code>.</em></p>
+<h2 id="9-cinemáticas">9. Cinemáticas</h2>
+<p>En modo Manual, OGE une los fotogramas clave que guardas.</p>
+<p>En modo Semi-Automático, construye un mapa de los lugares por donde se puede pasar: suelo, escaleras, bordes, huecos, techos bajos y agua. Busca el mejor camino entre tus acciones y elige la animación de cada tramo por el nombre de su archivo. La velocidad se toma de la propia animación, para que los pies no resbalen.</p>
+<p><em>Código: <code>src/cinematics/</code>, <code>src/editor/cinematic_editor.cpp</code>.</em></p>
+<h2 id="10-sonido">10. Sonido</h2>
+<p>OGE mezcla todas las fuentes y, para cada sonido localizado, lanza rayos hasta la cámara. Cada obstáculo baja el volumen y quita los agudos, como una pared de verdad. Los cambios de volumen son graduales, para evitar chasquidos.</p>
+<p><em>Código: <code>src/audio/audio_engine.cpp</code>.</em></p>
+<h2 id="11-generadores-de-terreno-y-ciudad">11. Generadores de terreno y ciudad</h2>
+<p><strong>La semilla lo decide todo.</strong> Cada punto del mundo se calcula a partir de la semilla y su posición, sin depender de los demás. Por eso el mundo puede crecer sin fin y ser siempre el mismo, vengas por donde vengas.</p>
+<p><strong>Solo existe lo que está cerca.</strong> El mundo se divide en piezas. Varios hilos del procesador construyen las que hacen falta, con menos detalle a lo lejos, mientras el juego sigue. El suelo bajo cada personaje está siempre listo.</p>
+<p><strong>La ciudad</strong> parte de una red de calles ligeramente torcida. Cada manzana recibe un barrio, y el barrio decide sus edificios.</p>
+<p><strong>El tráfico</strong> existe solo alrededor del jugador. Los autos mantienen la distancia con un modelo usado en estudios de tráfico real (Intelligent Driver Model). Solo entran en un cruce si hay sitio al otro lado, y así no lo bloquean.</p>
+<p><em>Código: <code>src/procgen/</code>, <code>src/render/renderer_terrain.cpp</code>, <code>src/render/renderer_city.cpp</code>, <code>src/physics/terrain_physics.cpp</code>.</em></p>
+<h2 id="12-bases-de-blender">12. Bases de Blender</h2>
+<ol>
+<li>Al guardar, OGE crea un <code>.blend</code> con los modelos originales, uno por colección.</li>
+<li>Cuando ese archivo cambia, lo lee y se queda <strong>solo con lo que has modificado o añadido</strong>.</li>
+<li>A cada modelo nuevo le crea versiones sencillas para lejos, choques y animación.</li>
+<li>Guarda el resultado dentro del <code>.oge</code>.</li>
+</ol>
+<p>OGE nunca sobrescribe un <code>.blend</code> tuyo. <strong>Estilo original</strong> conserva el anterior con otro nombre.</p>
+<p><em>Código: <code>src/procgen/asset_base.cpp</code>, <code>src/procgen/asset_kit.cpp</code>, <code>src/editor/blender_bases.cpp</code>.</em></p>
+<h2 id="13-addons">13. Addons</h2>
+<p>Un addon es un <code>.zip</code> con un archivo <code>oge_addon.json</code>. Contiene datos, no programas: solo activa funciones que OGE ya sabe hacer. Por ahora hay un tipo, la librería de Poly Haven.</p>
+<p>Se instala en <code>addons/</code>, y sus descargas quedan en la carpeta <code>cache</code> del propio addon.</p>
+<p><em>Código: <code>src/addons/</code>. Ejemplo: <code>scripts/addons/polyhaven_library/</code>.</em></p>
+<h2 id="14-cómo-se-exporta-un-juego">14. Cómo se exporta un juego</h2>
+<ol>
+<li>OGE empaqueta la escena, los materiales, las texturas y los sonidos.</li>
+<li>Copia <code>OGE_GameRuntime.exe</code> con el nombre de tu juego.</li>
+<li>Mete el paquete dentro de la copia.</li>
+</ol>
+<p>Al abrirlo, el programa busca el paquete en su interior y empieza. En un PC preparado para compilar OGE, crea el <code>.exe</code> con el compilador de Visual Studio; el resultado es equivalente.</p>
+<p><em>Código: <code>src/export/game_exporter.cpp</code>, <code>src/runtime/runtime_main.cpp</code>.</em></p>
+<h2 id="15-compilar-oge">15. Compilar OGE</h2>
+<p>Solo hace falta si quieres cambiar el código. Necesitas <a href="https://visualstudio.microsoft.com/es/">Visual Studio</a> con <strong>Desarrollo para el escritorio con C++</strong>, que incluye CMake.</p>
+<pre><code>git clone https://github.com/R1ct0r/OGE-Otro-Game-Engine-.git
+cd OGE-Otro-Game-Engine-
+cmake -B build -A x64
+cmake --build build --config Release
+</code></pre>
+<p>El resultado queda en <code>build/bin/Release/</code>. <code>Ejecutar_OGE.bat</code> lo abre.</p>
+<h2 id="16-pruebas-automáticas">16. Pruebas automáticas</h2>
+<p><code>OGE_Tests.exe</code> comprueba que todo sigue funcionando:</p>
+<pre><code>build\bin\Release\OGE_Tests.exe --all
+</code></pre>
+<p>También puedes probar una sola parte, por ejemplo <code>--verify-terrain</code>, <code>--verify-city</code>, <code>--verify-bases</code>, <code>--verify-audio</code> o <code>--verify-cinematics</code>. La lista completa está en <code>src/tests/tests_main.cpp</code>.</p>
+<p>Algunas pruebas usan modelos, Blender o el motor ZOZO. Si falta alguno, esas pruebas pueden fallar u omitirse.</p>
+<h2 id="17-publicar-una-versión-nueva">17. Publicar una versión nueva</h2>
+<p>GitHub compila OGE y publica el <code>.zip</code> cuando recibe una etiqueta que empieza por <code>v</code>:</p>
+<pre><code>git tag v0.2.0
+git push origin v0.2.0
+</code></pre>
+<p>El proceso está en <code>.github/workflows/release.yml</code>, y el contenido del <code>.zip</code> se decide en <code>scripts/release/package.ps1</code>.</p>
+<p>Si cambias esta documentación, ejecuta <code>python scripts/release/build_docs.py</code> para actualizar las versiones HTML. Necesita <code>pip install markdown</code>.</p>
+</body>
+</html>
