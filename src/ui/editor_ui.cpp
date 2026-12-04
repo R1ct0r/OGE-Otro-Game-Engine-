@@ -654,6 +654,12 @@ void EditorUI::DrawPegoAndAudioPanel(
                 DrawInspectorTabNpcs(tabCtx);
                 ImGui::PopStyleVar();
             }
+
+            if (ImGui::BeginTabItem("Cinemáticas", nullptr, tabFlagsFor(9))) {
+                PushInspectorTabFade(9);
+                DrawInspectorTabCinematics(tabCtx);
+                ImGui::PopStyleVar();
+            }
             pendingInspectorTabSelectIdx_ = -1;
             ImGui::EndTabBar();
         }

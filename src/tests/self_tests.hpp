@@ -25,6 +25,7 @@ int RunEnvironmentSelfTest();
 int RunAudioSelfTest();
 int RunZegoSelfTest(const std::string& savePath = std::string());
 int RunZegoLiveSelfTest(const std::string& savePath = std::string());
+int RunCinematicsSelfTest(const std::string& projectPath = std::string());
 int RunAddonsSelfTest(const std::string& savePath = std::string());
 } // namespace oge_editor
 

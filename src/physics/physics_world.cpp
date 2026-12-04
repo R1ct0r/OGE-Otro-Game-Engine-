@@ -1571,6 +1571,14 @@ bool PhysicsWorld::SnapCharacterToGround(
     return true;
 }
 
+void PhysicsWorld::TeleportCharacter(uint32_t objectId, const glm::vec3& position) {
+    if (!impl_ || !impl_->physicsSystem) return;
+    auto it = impl_->characters.find(objectId);
+    if (it == impl_->characters.end() || !it->second.controller) return;
+    it->second.controller->SetPosition(JPH::RVec3(position.x, position.y, position.z));
+    it->second.controller->SetLinearVelocity(JPH::Vec3::sZero());
+}
+
 void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
     if (!impl_->physicsSystem || scene.objects.empty() || !scene.pegoGlobal.simulationActive) {
         return;

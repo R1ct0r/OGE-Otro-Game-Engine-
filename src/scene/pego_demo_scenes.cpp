@@ -7,6 +7,7 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
+#include "cinematics/cinematic_planner.hpp"
 #include "physics/zego_cloth.hpp"
 #include <array>
 #include <cmath>
@@ -1163,6 +1164,111 @@ bool CreateEnvironmentDemoScene(int demoIndex, Scene& outScene, std::string* out
 const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitles[i] : ""; }
 const char* PegoDemoDescription(int i) { return (i >= 0 && i < kPegoDemoCount) ? kDescriptions[i] : ""; }
 const char* PegoDemoFileName(int i) { return (i >= 0 && i < kPegoDemoCount) ? kFiles[i] : ""; }
+
+bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
+    s = Scene{};
+    s.name = "Cinematica 1 - La Llegada";
+    s.cameraTarget = glm::vec3(0.0f, 1.0f, 1.0f);
+    s.cameraDistance = 19.0f;
+    s.cameraYaw = -1.5708f;
+    s.cameraPitch = 0.42f;
+    s.timeline.frameStart = 1;
+    s.timeline.frameEnd = 72;
+    SceneBuilder b(s);
+    const glm::vec3 stone(0.46f, 0.43f, 0.40f), brick(0.58f, 0.34f, 0.26f), wood(0.50f, 0.33f, 0.18f);
+    b.Box("Suelo", {0, 0, -0.25f}, {16.0f, 14.0f, 0.25f}, {0.34f, 0.40f, 0.33f}, MotionType::Static);
+    AddSun(b);
+    SceneObject& sun = s.objects.back(); // From behind the opening view
+    sun.light.intensity = 5.0f;
+    sun.localEulerXYZ = glm::radians(glm::vec3(45.0f, 25.0f, 0.0f));
+    b.Box("Pared de Inicio", {-8.0f, -1.0f, 1.5f}, {0.2f, 2.5f, 1.5f}, brick, MotionType::Static);
+    b.Box("Muro a Rodear", {-4.2f, -2.0f, 0.9f}, {0.2f, 2.0f, 0.9f}, stone, MotionType::Static);
+    for (int i = 0; i < 4; ++i) {
+        const float h = 0.16f * static_cast<float>(i + 1) * 0.5f;
+        b.Box("Escalon " + std::to_string(i + 1), {-0.8f + 0.4f * static_cast<float>(i), -1.0f, h}, {0.2f, 1.8f, h}, stone, MotionType::Static);
+    }
+    b.Box("Plataforma", {4.6f, -1.0f, 0.32f}, {4.0f, 5.5f, 0.32f}, stone, MotionType::Static);
+    b.Box("Muro Porton Izquierdo", {2.2f, 3.6f, 2.0f}, {1.6f, 0.2f, 1.4f}, brick, MotionType::Static);
+    b.Box("Muro Porton Derecho", {7.0f, 3.6f, 2.0f}, {1.6f, 0.2f, 1.4f}, brick, MotionType::Static);
+    SceneObject& gate = b.Box("Porton", {4.6f, 3.6f, 1.9f}, {0.8f, 0.12f, 1.26f}, wood, MotionType::Kinematic);
+    const uint32_t gateId = gate.id;
+    AddKey(gate, AnimTargetProperty::Location, 2, 1.0f, 1.9f);
+    AddKey(gate, AnimTargetProperty::Location, 2, 48.0f, 4.3f);
+
+    SceneObject& box = b.Trigger("Box de Cinematica 2", TriggerActionType::PlayCinematic, {4.6f, 1.6f, 1.7f}, {1.6f, 0.8f, 1.1f});
+    box.trigger.cinematicNumber = 2;
+
+    if (!AddPlayableCharacter(s, b, {-7.4f, -1.0f, 0.0f}, 3.1416f)) {
+        if (outError) *outError = "Falta character_and_animations/ChICO.fbx";
+        return false;
+    }
+    const CharacterAsset& ch = s.characterAssets.back();
+    auto lookAt = [](float frame, const glm::vec3& from, const glm::vec3& to) {
+        const glm::vec3 d = from - to;
+        const float dist = glm::length(d);
+        return CinematicCameraKey{frame, from, std::atan2(d.y, d.x), std::asin(d.z / dist), dist};
+    };
+
+    auto set = std::make_shared<CinematicClipSet>();
+    for (const auto& bone : ch.bones) {
+        set->boneNames.push_back(bone.name);
+        set->boneParents.push_back(bone.parentIndex);
+    }
+    for (const auto& clip : ch.animations) {
+        std::string name;
+        if (clip.role == CharacterAnimRole::Idle && set->clips.empty()) name = "1_Esperar";
+        else if (clip.role == CharacterAnimRole::Walk) name = "Walking";
+        if (name.empty()) continue;
+        set->clips.push_back(clip);
+        set->clips.back().name = name;
+        if (name == "1_Esperar") {
+            set->clips.push_back(clip);
+            set->clips.back().name = "2_Observar";
+        }
+    }
+
+    // 1: opening. Waits by the wall, goes around the low wall, up the steps and stops on the platform
+    Cinematic intro;
+    intro.number = 1;
+    intro.mode = CinematicMode::SemiAuto;
+    intro.clipSet = set;
+    const auto idle = std::find_if(set->clips.begin(), set->clips.end(), [](const CharacterAnimClip& c) { return c.name == "1_Esperar"; });
+    if (idle == set->clips.end()) {
+        if (outError) *outError = "El personaje no tiene animacion de reposo";
+        return false;
+    }
+    const int32_t idleClip = static_cast<int32_t>(idle - set->clips.begin());
+    const glm::vec3 stops[] = {{-7.2f, -1.0f, 0.0f}, {3.2f, -1.0f, 0.64f}};
+    const float yaws[] = {1.5708f, 3.1416f};
+    for (int i = 0; i < 2; ++i) {
+        CinematicAction a;
+        a.clip = idleClip + i; // 1_Esperar, 2_Observar
+        a.position = stops[i];
+        a.yaw = yaws[i];
+        a.durationFrames = 48.0f;
+        intro.actions.push_back(a);
+    }
+    CinematicNavMap nav;
+    PlanCinematic(intro, s, ch, nav);
+    const float end = intro.lengthFrames;
+    intro.cameraKeys.push_back(lookAt(1.0f, {-4.8f, -5.0f, 1.6f}, {-7.2f, -1.0f, 1.2f}));
+    intro.cameraKeys.push_back(lookAt(intro.actions[0].durationFrames, {-4.0f, -6.0f, 2.2f}, {-6.6f, -0.8f, 1.1f}));
+    intro.cameraKeys.push_back(lookAt(glm::mix(48.0f, end, 0.55f), {-1.5f, -8.0f, 3.2f}, {-1.5f, -0.5f, 1.0f}));
+    intro.cameraKeys.push_back(lookAt(end, {3.5f, -6.2f, 2.4f}, {3.4f, -1.0f, 1.6f}));
+
+    // 2: played by the box. The camera shows the gate while it opens
+    Cinematic open;
+    open.number = 2;
+    open.mode = CinematicMode::Manual;
+    open.lengthFrames = 96.0f;
+    open.cameraKeys.push_back(lookAt(1.0f, {7.6f, -2.4f, 2.4f}, {4.6f, 3.4f, 1.8f}));
+    open.cameraKeys.push_back(lookAt(84.0f, {2.2f, -2.0f, 3.0f}, {4.6f, 3.4f, 2.2f}));
+    open.meshAnims.push_back({gateId, "Porton", 18.0f}); // Starts a moment after the camera arrives
+
+    s.cinematics = {intro, open};
+    s.startCinematicNumber = 1;
+    return true;
+}
 
 bool CreatePegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
     outScene = Scene{};

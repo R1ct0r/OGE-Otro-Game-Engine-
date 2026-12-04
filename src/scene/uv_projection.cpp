@@ -6,6 +6,7 @@ namespace oge {
 
 void CubeProjectMeshUvs(MeshAsset& mesh, float cubeSize) {
     const size_t n = mesh.vertices.size();
+    mesh.cubeProjectedUvs = true;
     mesh.uvs.assign(n, glm::vec2(0.0f));
     if (n < 3) return;
     const float inv = 1.0f / (std::abs(cubeSize) > 1e-6f ? cubeSize : 2.0f);
@@ -37,6 +38,17 @@ void CubeProjectMeshUvs(MeshAsset& mesh, float cubeSize) {
         }
     }
     // A trailing partial triangle (malformed data) keeps (0,0) so the counts still match
+}
+
+bool MeshUvsAreCubeProjected(const MeshAsset& mesh) {
+    if (mesh.vertices.size() < 3 || mesh.uvs.size() != mesh.vertices.size()) return false;
+    MeshAsset probe;
+    probe.vertices = mesh.vertices;
+    CubeProjectMeshUvs(probe);
+    for (size_t i = 0; i < mesh.uvs.size(); ++i) {
+        if (glm::length(mesh.uvs[i] - probe.uvs[i]) > 1e-4f) return false;
+    }
+    return true;
 }
 
 } // namespace oge

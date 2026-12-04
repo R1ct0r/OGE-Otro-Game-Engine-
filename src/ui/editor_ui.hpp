@@ -33,6 +33,12 @@ struct UIActions {
     bool loadAudioFileRequested = false;
     bool addWaterVolumeRequested = false;
     bool addInteractTriggerRequested = false;
+
+    // Cinematics tab
+    bool openCinematicMenuRequested = false;
+    int32_t createCinematicBoxNumber = 0;
+    int32_t editCinematicNumber = 0;
+    int32_t deleteCinematicNumber = 0;
     uint32_t selectObjectIdRequested = 0;
 
     // Personaje / ALS Character panel actions
@@ -264,6 +270,7 @@ private:
     void DrawInspectorTabZego(InspectorTabContext& ctx);
     void DrawInspectorTabOgre(InspectorTabContext& ctx);
     void DrawInspectorTabNpcs(InspectorTabContext& ctx);
+    void DrawInspectorTabCinematics(InspectorTabContext& ctx);
     // Fade/slide-in of the inspector tab contents when switching tabs (pair with ImGui::PopStyleVar()).
     void PushInspectorTabFade(int tabIdx);
 
@@ -339,7 +346,8 @@ private:
     int zegoSheetRes_ = 48;
     bool zegoSheetVertical_ = false;
     int pendingInspectorTabSelectIdx_ = -1;
-    static constexpr int kInspectorTabCount = 9;
+    static constexpr int kInspectorTabCount = 10;
+    int32_t selectedCinematic_ = 0;
 
     // UI animation state
     float postFxPanelBottomY_ = 0.0f; // bottom edge of the OGRE effects panel (relative to the work area)

@@ -209,7 +209,10 @@ int main(int argc, char** argv) {
                     dt
                 );
             }
-            if (!state.scene.characterAssets.empty()) {
+            if (state.cinematicPlayer.Step(state.scene, state.physics, state.camera, state.characterSession, dt)) {
+                state.playMouseDx = 0.0f;
+                state.playMouseDy = 0.0f;
+            } else if (!state.scene.characterAssets.empty()) {
                 const oge::CharacterInputState cinp = oge::PlayCharacterSession::PollInput(
                     window, state.playPrevLmb, state.playPrevRmb, state.playPrevSpace, state.playPrevInteract
                 );
@@ -227,7 +230,10 @@ int main(int argc, char** argv) {
                 state.playMouseDx = 0.0f;
                 state.playMouseDy = 0.0f;
             }
+            state.cinematicPlayer.BlendToGameplay(state.camera, dt);
         }
+
+        state.cinematicEditor.Update(state, dt);
 
         oge::StepPlaySimulation(
             state.scene, state.physics, state.animatedBakedLights, state.renderer, dt, &state.audio, &state.camera,
@@ -362,7 +368,7 @@ int main(int argc, char** argv) {
             state.ogreBloomIntensity,
             state.ogreBlurIntensity,
             guide,
-            state.playMode
+            state.playMode || state.cinematicEditor.Editing()
         );
 
         const bool uiHadActiveItem = !state.playMode && state.uiDragTracking;
@@ -418,7 +424,10 @@ int main(int argc, char** argv) {
         const glm::vec2 boxMax(std::max(state.matAssignBoxStart.x, state.matAssignBoxEnd.x),
                                std::max(state.matAssignBoxStart.y, state.matAssignBoxEnd.y));
         oge::SceneObject* selectedObj = state.scene.FindById(state.selectedObjectId);
-        const oge::UIActions actions = state.ui.Draw(
+        const bool cinematicWasOpen = state.cinematicEditor.Open();
+        const bool cinematicEditing = state.cinematicEditor.Editing();
+        oge::UIActions actions;
+        if (!cinematicEditing) actions = state.ui.Draw(
             state.scene,
             selectedObj,
             state.materials,
@@ -446,13 +455,14 @@ int main(int argc, char** argv) {
             boxMin,
             boxMax
         );
-        state.activeMaterialSlotIdx = actions.activeMaterialSlotIdx;
+        if (!cinematicEditing) state.activeMaterialSlotIdx = actions.activeMaterialSlotIdx;
+        state.cinematicEditor.DrawUi(state, cinematicEditing ? uiMsg : std::string(), uiErr);
         const bool anyItemActiveNow = !state.playMode && state.ui.IsAnyItemActive();
         state.scene.ogreSettings.bloomIntensity = state.ogreBloomIntensity;
         state.scene.ogreSettings.defocusBlur = state.ogreBlurIntensity;
         state.ui.EndFrame();
 
-        if (!state.playMode && !state.scene.timeline.isPlaying) {
+        if (!state.playMode && !state.scene.timeline.isPlaying && !cinematicWasOpen) {
             if (!uiHadActiveItem && anyItemActiveNow) {
                 state.uiDragStartUndo = std::move(preUiSnapshot);
                 state.uiDragTracking = true;
@@ -484,7 +494,8 @@ int main(int argc, char** argv) {
             state.uiDragTracking = false;
         }
 
-        HandleUiActions(window, state, actions, dt, lastTime);
+        // Imports, saves and syncs wait until the cinematic is closed and the scene is back as it was
+        if (!cinematicEditing && !state.cinematicEditor.Editing()) HandleUiActions(window, state, actions, dt, lastTime);
 
         glfwSwapBuffers(window);
     }

@@ -11,6 +11,7 @@
 #include "core/file_dialog.hpp"
 #include "core/gl_loader.hpp"
 #include "core/paths.hpp"
+#include "editor/cinematic_editor.hpp"
 #include "editor/zego_bake_runner.hpp"
 #include "environment/env_systems.hpp"
 #include "export/game_exporter.hpp"
@@ -24,10 +25,12 @@
 #include "render/renderer.hpp"
 #include "runtime/game_pack.hpp"
 #include "runtime/game_runner.hpp"
+#include "cinematics/cinematic_player.hpp"
 #include "scene/camera.hpp"
 #include "scene/demo_scene.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/scene.hpp"
+#include "scene/uv_projection.hpp"
 #include "tests/test_report.hpp"
 #include "ui/editor_ui.hpp"
 #define GLFW_INCLUDE_NONE
@@ -190,6 +193,8 @@ struct AppState {
         uint32_t selectedObjectId = 0;
         uint32_t lastActiveTriggerId = 0;
         std::vector<UndoCharMeta> charMeta;
+        std::vector<oge::Cinematic> cinematics;
+        int32_t startCinematicNumber = 0;
         bool hasFullStructuralAssets = false;
         std::vector<oge::MeshAsset> meshAssets;
         std::vector<oge::CharacterAsset> characterAssets;
@@ -245,6 +250,8 @@ struct AppState {
         e.ogreBlurIntensity = ogreBlurIntensity;
         e.selectedObjectId = selectedObjectId;
         e.lastActiveTriggerId = lastActiveTriggerId;
+        e.cinematics = scene.cinematics;
+        e.startCinematicNumber = scene.startCinematicNumber;
         for (const auto& ca : scene.characterAssets) {
             UndoCharMeta cm;
             cm.id = ca.id;
@@ -275,6 +282,10 @@ struct AppState {
     static bool UndoEntriesDiffer(const UndoEntry& a, const UndoEntry& b) {
         if (a.hasFullStructuralAssets || b.hasFullStructuralAssets) return true;
         if (a.objects.size() != b.objects.size()) return true;
+        if (a.startCinematicNumber != b.startCinematicNumber || a.cinematics.size() != b.cinematics.size()) return true;
+        for (size_t i = 0; i < a.cinematics.size(); ++i) {
+            if (a.cinematics[i].number != b.cinematics[i].number || a.cinematics[i].revision != b.cinematics[i].revision) return true;
+        }
         if (a.renderMode != b.renderMode ||
             a.materialEditorOpen != b.materialEditorOpen ||
             std::abs(a.ogreBloomIntensity - b.ogreBloomIntensity) > 1e-4f ||
@@ -343,6 +354,8 @@ struct AppState {
                 oa.trigger.playVideoOnInteract != ob.trigger.playVideoOnInteract ||
                 oa.trigger.animTriggerLoop != ob.trigger.animTriggerLoop ||
                 oa.trigger.audioActivation != ob.trigger.audioActivation ||
+                oa.trigger.cinematicNumber != ob.trigger.cinematicNumber ||
+                oa.trigger.cinematicOnce != ob.trigger.cinematicOnce ||
                 oa.trigger.lockedToObject != ob.trigger.lockedToObject ||
                 glm::length(oa.trigger.lockedLocalOffset - ob.trigger.lockedLocalOffset) > 1e-4f ||
                 oa.audio.spatialMode != ob.audio.spatialMode ||
@@ -549,6 +562,8 @@ struct AppState {
         ogreBlurIntensity = e.ogreBlurIntensity;
         selectedObjectId = e.selectedObjectId;
         lastActiveTriggerId = e.lastActiveTriggerId;
+        scene.cinematics = std::move(e.cinematics);
+        scene.startCinematicNumber = e.startCinematicNumber;
 
         oge::EvaluateSceneAtFrame(scene, scene.timeline.currentFrame);
         if (rebuildGpuAndPhysics) {
@@ -660,8 +675,20 @@ struct AppState {
         uint32_t nextAssetId = 1;
         for (const auto& ma : scene.meshAssets) nextAssetId = std::max(nextAssetId, ma.id + 1);
 
-        std::unordered_map<uint32_t, uint32_t> blendToOgeAssetId;
+        std::unordered_map<uint64_t, uint32_t> blendToOgeAssetId; // (Blender asset, cube projected in OGE) -> OGE asset
         std::vector<oge::MeshAsset> nextMeshAssets;
+        // UVs made in OGE with U live in the mesh: Blender's fresh copy must get them again
+        auto hasOgeUvs = [&](const oge::SceneObject& o) {
+            auto flagged = [&](uint32_t aid) {
+                auto it = oldAssetMap.find(aid);
+                return it != oldAssetMap.end() && it->second->cubeProjectedUvs;
+            };
+            if (flagged(o.meshAssetId)) return true;
+            for (const auto& mf : o.meshFrames) {
+                if (flagged(mf.meshAssetId)) return true;
+            }
+            return false;
+        };
 
         // First match existing objects against blendScene.objects by name
         std::vector<bool> blendMatched(blendScene.objects.size(), false);
@@ -704,17 +731,19 @@ struct AppState {
             }
         }
 
-        auto ensureBlendAssetRemapped = [&](uint32_t blendAid) -> uint32_t {
+        auto ensureBlendAssetRemapped = [&](uint32_t blendAid, bool cubeUvs = false) -> uint32_t {
             if (blendAid == 0) return 0;
-            auto it = blendToOgeAssetId.find(blendAid);
+            const uint64_t key = (static_cast<uint64_t>(blendAid) << 1) | (cubeUvs ? 1u : 0u);
+            auto it = blendToOgeAssetId.find(key);
             if (it != blendToOgeAssetId.end()) return it->second;
             auto bIt = blendAssetMap.find(blendAid);
             if (bIt == blendAssetMap.end()) return 0;
             oge::MeshAsset copy = *bIt->second;
             copy.id = nextAssetId++;
-            blendToOgeAssetId[blendAid] = copy.id;
+            if (cubeUvs && copy.vertices.size() >= 3) oge::CubeProjectMeshUvs(copy);
+            blendToOgeAssetId[key] = copy.id;
             nextMeshAssets.push_back(std::move(copy));
-            return blendToOgeAssetId[blendAid];
+            return blendToOgeAssetId[key];
         };
 
         // Keep existing mesh assets needed by OGE-created (unmatched non-blend) objects
@@ -744,10 +773,11 @@ struct AppState {
             oge::SceneObject& cur = scene.objects[oi];
             if (oldMatched[oi]) {
                 const oge::SceneObject& src = blendScene.objects[oldToBlendIdx[oi]];
+                const bool ogeUvs = hasOgeUvs(cur);
                 cur.fromBlendSource = true;
                 cur.shape = src.shape;
                 cur.halfExtents = src.halfExtents;
-                cur.meshAssetId = ensureBlendAssetRemapped(src.meshAssetId);
+                cur.meshAssetId = ensureBlendAssetRemapped(src.meshAssetId, ogeUvs);
                 cur.parentInverse = src.parentInverse;
                 cur.localPosition = src.localPosition;
                 cur.localEulerXYZ = src.localEulerXYZ;
@@ -766,7 +796,7 @@ struct AppState {
                 cur.pathDuration = src.pathDuration;
                 cur.initialPathEvalTime = src.initialPathEvalTime;
                 cur.meshFrames = src.meshFrames;
-                for (auto& mf : cur.meshFrames) mf.meshAssetId = ensureBlendAssetRemapped(mf.meshAssetId);
+                for (auto& mf : cur.meshFrames) mf.meshAssetId = ensureBlendAssetRemapped(mf.meshAssetId, ogeUvs);
                 cur.instanceFrames = src.instanceFrames;
                 for (auto& inf : cur.instanceFrames) inf.prototypeAssetId = ensureBlendAssetRemapped(inf.prototypeAssetId);
                 if (src.shape == oge::ShapeType::Light) {
@@ -1131,6 +1161,8 @@ struct AppState {
     // Play Mode (P = Enter, Escape = Exit) state snapshot
     GLFWwindow* window = nullptr;
     oge::PlayCharacterSession characterSession;
+    oge::CinematicPlayer cinematicPlayer;
+    CinematicEditor cinematicEditor;
     bool playMode = false;
     bool thirdPersonMouseCaptured = false;
     bool playPrevLmb = false;
@@ -1527,6 +1559,7 @@ struct AppState {
         audio.ResetPlaySessionAudio(scene);
         characterSession.Reset(scene);
         zegoLive.Clear();
+        cinematicPlayer.BeginSession(scene, camera);
         statusMessage.clear();
     }
 
@@ -1559,6 +1592,7 @@ struct AppState {
         audio.ResetPlaySessionAudio(scene);
         characterSession.Reset(scene);
         zegoLive.Clear();
+        cinematicPlayer.Clear();
 
         statusMessage = "Modo Prueba finalizado";
         statusIsError = false;

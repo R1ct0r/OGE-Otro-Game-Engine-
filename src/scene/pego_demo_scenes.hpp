@@ -56,6 +56,13 @@ const char* ZegoDemoTitle(int demoIndex);
 const char* ZegoDemoDescription(int demoIndex);
 const char* ZegoDemoFileName(int demoIndex);
 bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError = nullptr);
+
+// ---------------------------------------------------------------------------------------------
+// Cinematics showcase: opening cinematic (Semi-Auto) and a box that plays a second one (Manual).
+// ---------------------------------------------------------------------------------------------
+inline constexpr const char* kCinematicDemoFileName = "cinematica_1_llegada.oge";
+bool CreateCinematicDemoScene(Scene& outScene, std::string* outError = nullptr);
+
 // True when the demo is meant to be baked with ZOZO (false: its cloths are simulated live in game).
 bool ZegoDemoNeedsBake(int demoIndex);
 

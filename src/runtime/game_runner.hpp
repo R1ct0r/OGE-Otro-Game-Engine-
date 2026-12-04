@@ -126,6 +126,12 @@ public:
         BogeBlastWorld* bogeBlast = nullptr
     );
 
+    /// Gives the character back to the player after a cinematic, from its last pose.
+    void ResumeFromPose(uint32_t characterId, float yaw, const std::vector<AlsAnimator::BoneLocalPose>& pose) {
+        facingYawByObj_[characterId] = yaw;
+        animators_[characterId].StartFromPose(pose);
+    }
+
     const std::string& LastDebugState() const { return lastDebugState_; }
 
     enum class NpcBehaviorMode : uint8_t {

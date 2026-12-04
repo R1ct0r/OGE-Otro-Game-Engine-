@@ -116,9 +116,15 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
     // belongs to the field. Editor shortcuts (P = Modo Prueba, Shift+A menus, Shift+S, G/R/S, Q, H, I,
     // Supr, Espacio...) must never fire while writing. Only Ctrl+S keeps saving the project.
     if (state->ui.WantCaptureKeyboard()) {
-        if (key == GLFW_KEY_S && (mods & GLFW_MOD_CONTROL) != 0) {
+        if (key == GLFW_KEY_S && (mods & GLFW_MOD_CONTROL) != 0 && !state->cinematicEditor.Editing()) {
             state->requestSaveProject = true;
         }
+        return;
+    }
+
+    // Cinematics creation mode: it owns the keyboard while open
+    if (state->cinematicEditor.Open()) {
+        state->cinematicEditor.OnKey(*state, key, mods);
         return;
     }
 
@@ -212,6 +218,11 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
             ApplyModal3DTransform(window, *state, mx, my);
             return;
         }
+    }
+
+    if (key == GLFW_KEY_C && mods == 0 && !state->ui.IsMouseOverNodeEditor()) {
+        state->cinematicEditor.OpenMenu(*state);
+        return;
     }
 
     if (key == GLFW_KEY_Z && (mods & GLFW_MOD_CONTROL) != 0) {
@@ -464,6 +475,8 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*
         }
         return;
     }
+
+    if (state->cinematicEditor.Open() && state->cinematicEditor.OnMouseButton(*state, button, action == GLFW_PRESS)) return;
 
     // Handle 3D modal Grab/Rotate confirmation or cancellation first
     if (state->transformMode != Transform3DMode::None && action == GLFW_PRESS) {

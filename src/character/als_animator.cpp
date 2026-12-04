@@ -1080,10 +1080,36 @@ AlsStepResult AlsAnimator::Update(
 
     currentPose_ = currPose;
 
+    // 4. Skin the character mesh into local Z-up space
+    SkinPose(character, currPose, out.vertices);
+
+    out.stateDebugLabel = stateLabel_;
+    return out;
+}
+
+void AlsAnimator::PoseBoneMatrices(const CharacterAsset& character, const std::vector<BoneLocalPose>& pose, std::vector<glm::mat4>& outMats) {
+    std::vector<glm::mat4> localMats(character.bones.size());
+    for (size_t i = 0; i < character.bones.size(); ++i) {
+        localMats[i] = (i < pose.size()) ? ComposeRigMat(pose[i].pos, pose[i].rot)
+                                         : ComposeRigMat(character.bones[i].restLocalPos, character.bones[i].restLocalRot);
+    }
+    outMats.clear();
+    ComputeWorldBoneMatrices(character, localMats, outMats);
+}
+
+void AlsAnimator::StartFromPose(const std::vector<BoneLocalPose>& pose) {
+    currentPose_ = pose;
+    prevPoseSnapshot_ = pose;
+    currBaseClipId_ = 0;
+    currBaseStateKey_ = 0; // The next update starts a new base clip, cross-fading from this pose
+}
+
+void AlsAnimator::SkinPose(const CharacterAsset& character, const std::vector<BoneLocalPose>& pose,
+                           std::vector<SkinnedRenderVertex>& outVertices, bool includeHidden) {
     // 4. Compute Skinning Matrices & Skin Character Mesh into Local Z-up Space
     std::vector<glm::mat4> localMats(character.bones.size());
     for (size_t i = 0; i < character.bones.size(); ++i) {
-        localMats[i] = ComposeRigMat(currPose[i].pos, currPose[i].rot);
+        localMats[i] = ComposeRigMat(pose[i].pos, pose[i].rot);
     }
     std::vector<glm::mat4> worldMats;
     ComputeWorldBoneMatrices(character, localMats, worldMats);
@@ -1121,29 +1147,26 @@ AlsStepResult AlsAnimator::Update(
         return {pos, (nLen > 1e-5f) ? (norm / nLen) : glm::vec3(0.0f, 0.0f, 1.0f), sv.color, sv.uv};
     };
 
-    if (character.submeshes.empty()) {
-        out.vertices.resize(character.bindVertices.size());
+    if (character.submeshes.empty() || includeHidden) {
+        outVertices.resize(character.bindVertices.size());
         for (size_t vIdx = 0; vIdx < character.bindVertices.size(); ++vIdx) {
-            out.vertices[vIdx] = skinSingleVertex(character.bindVertices[vIdx]);
+            outVertices[vIdx] = skinSingleVertex(character.bindVertices[vIdx]);
         }
     } else {
         size_t visCount = 0;
         for (const auto& sm : character.submeshes) {
             if (sm.visible) visCount += sm.vertexCount;
         }
-        out.vertices.reserve(visCount);
+        outVertices.reserve(visCount);
         for (const auto& sm : character.submeshes) {
             if (!sm.visible) continue;
             const size_t start = sm.vertexStart;
             const size_t end = std::min(start + sm.vertexCount, character.bindVertices.size());
             for (size_t vIdx = start; vIdx < end; ++vIdx) {
-                out.vertices.push_back(skinSingleVertex(character.bindVertices[vIdx]));
+                outVertices.push_back(skinSingleVertex(character.bindVertices[vIdx]));
             }
         }
     }
-
-    out.stateDebugLabel = stateLabel_;
-    return out;
 }
 
 } // namespace oge

@@ -2,6 +2,7 @@
 
 #include "character/als_animator.hpp"
 #include "character/character_data.hpp"
+#include "cinematics/cinematic_data.hpp"
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -159,6 +160,7 @@ struct MeshAsset {
     std::vector<glm::vec3> curveSegments;  // Line segment pairs (v0, v1, ...) for ShapeType::Curve
     std::vector<glm::vec3> curvePath;      // Ordered path points for FollowPath constraint
     bool curveClosed = false;
+    bool cubeProjectedUvs = false;         // UVs made in OGE (U key): redone after a .blend sync instead of lost
     glm::vec3 boundsMin{-0.5f};
     glm::vec3 boundsMax{0.5f};
 };
@@ -280,7 +282,8 @@ enum class TriggerActionType : uint8_t {
     WaterSwimVolume = 5,   // Box de Nado (surface swimming for CharacterVirtual)
     WallTouchIK = 6,       // Procedural wall-hand reach trigger
     InteractCharacter = 7, // Interactable event/animation trigger (F key)
-    AnimationTrigger = 8   // Automatic animation initiator on player entry (no F key needed)
+    AnimationTrigger = 8,  // Automatic animation initiator on player entry (no F key needed)
+    PlayCinematic = 9      // Plays a cinematic when the player enters
 };
 
 /// How a TriggerAudio volume is fired
@@ -329,6 +332,8 @@ struct TriggerData {
     bool togglePlayOnInteract = true;
     bool playVideoOnInteract = true; // Play assigned material video(s) in loop when interacting (F)
     bool animTriggerLoop = false;    // For AnimationTrigger: true = loop continuous, false = play once start to end
+    int32_t cinematicNumber = 0;     // For PlayCinematic
+    bool cinematicOnce = true;       // Play only the first time the player enters
     bool triggeredByInteract = false;
     bool lockedToObject = false;     // "Fijar a Objeto": permanently linked to target & ignored by later Shift+S
     bool matchTargetShape = false;   // Copies & syncs target mesh proxy shape/rotation/scale (WallTouchIK)
@@ -1192,6 +1197,22 @@ struct Scene {
     std::vector<MeshAsset> meshAssets;
     std::vector<CharacterAsset> characterAssets;
     std::vector<SceneObject> objects;
+    std::vector<Cinematic> cinematics;
+    int32_t startCinematicNumber = 0; // Cinematic that opens the game (0 = none)
+
+    Cinematic* FindCinematic(int32_t number) {
+        for (auto& c : cinematics) {
+            if (c.number == number) return &c;
+        }
+        return nullptr;
+    }
+
+    const Cinematic* FindCinematic(int32_t number) const {
+        for (const auto& c : cinematics) {
+            if (c.number == number) return &c;
+        }
+        return nullptr;
+    }
 
     CharacterAsset* FindCharacterAsset(uint32_t assetId) {
         for (auto& c : characterAssets) {

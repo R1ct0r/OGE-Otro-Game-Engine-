@@ -1,5 +1,7 @@
 #include "scene/oge_format.hpp"
 
+#include "scene/uv_projection.hpp"
+
 #include "character/fbx_importer.hpp"
 #include "core/units.hpp"
 
@@ -55,6 +57,7 @@ constexpr uint32_t kFormatVersionV21 = 21; // v20 + Character SkinnedVertex::uv 
 constexpr uint32_t kFormatVersionV22 = 22; // v21 + OGRE ambient/fog range/real-time shadows + MeshAsset UVs
 constexpr uint32_t kFormatVersionV23 = 23; // v22 + ZEGO cloth (ZOZO solver) settings + baked cloth cache
 constexpr uint32_t kFormatVersionV24 = 24; // v23 + TriggerData::audioActivation (enter / F key)
+constexpr uint32_t kFormatVersionV25 = 25; // v24 + cinematics + UVs made in OGE
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -259,6 +262,245 @@ bool ParseV1Payload(BinaryReader& reader, uint32_t objectCount, Scene& parsed, s
         obj.InferPegoTypeFromLegacy();
 
         parsed.objects.push_back(std::move(obj));
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// v25: UVs made in OGE, cinematic trigger boxes and cinematics
+// ---------------------------------------------------------------------------------------------
+void WriteCinematicClips(BinaryWriter& w, const CinematicClipSet& set) {
+    const uint32_t bones = static_cast<uint32_t>(set.boneNames.size());
+    w.WritePod(bones);
+    for (uint32_t b = 0; b < bones; ++b) {
+        w.WriteString(set.boneNames[b]);
+        w.WritePod(b < set.boneParents.size() ? set.boneParents[b] : int32_t{-1});
+    }
+    w.WritePod(static_cast<uint32_t>(set.clips.size()));
+    for (const auto& c : set.clips) {
+        w.WriteString(c.name);
+        w.WritePod(static_cast<uint8_t>(c.role));
+        w.WritePod(c.fps);
+        const bool valid = c.frameCount > 0 && c.boneCount == static_cast<int32_t>(bones) &&
+                           c.samples.size() == static_cast<size_t>(c.frameCount) * bones;
+        const int32_t frames = valid ? c.frameCount : 0;
+        w.WritePod(frames);
+        if (frames == 0) continue;
+        for (uint32_t b = 0; b < bones; ++b) w.WritePod(static_cast<uint8_t>(c.samples[b].hasTrack ? 1 : 0));
+        for (size_t i = 0; i < c.samples.size(); ++i) {
+            const size_t b = i % bones;
+            // Only root bones translate; the rest keep their rest offset, so rotation is enough
+            if (b >= set.boneParents.size() || set.boneParents[b] < 0) w.WriteVec3(c.samples[i].localPos);
+            const glm::quat q = glm::normalize(c.samples[i].localRot);
+            const int16_t packed[4] = {
+                static_cast<int16_t>(std::lround(std::clamp(q.w, -1.0f, 1.0f) * 32767.0f)),
+                static_cast<int16_t>(std::lround(std::clamp(q.x, -1.0f, 1.0f) * 32767.0f)),
+                static_cast<int16_t>(std::lround(std::clamp(q.y, -1.0f, 1.0f) * 32767.0f)),
+                static_cast<int16_t>(std::lround(std::clamp(q.z, -1.0f, 1.0f) * 32767.0f))};
+            w.WriteBytes(packed, sizeof(packed));
+        }
+    }
+}
+
+bool ReadCinematicClips(BinaryReader& r, CinematicClipSet& set) {
+    uint32_t bones = 0, clips = 0;
+    if (!r.ReadPod(bones) || bones > 512) return false;
+    set.boneNames.resize(bones);
+    set.boneParents.resize(bones);
+    for (uint32_t b = 0; b < bones; ++b) {
+        if (!r.ReadString(set.boneNames[b]) || !r.ReadPod(set.boneParents[b])) return false;
+    }
+    if (!r.ReadPod(clips) || clips > 512) return false;
+    set.clips.resize(clips);
+    uint32_t nextId = 1;
+    for (auto& c : set.clips) {
+        uint8_t role = 0;
+        c.id = nextId++;
+        if (!r.ReadString(c.name) || !r.ReadPod(role) || !r.ReadPod(c.fps) || !r.ReadPod(c.frameCount) ||
+            c.frameCount < 0 || c.frameCount > 200000) {
+            return false;
+        }
+        c.role = static_cast<CharacterAnimRole>(role);
+        c.boneCount = static_cast<int32_t>(bones);
+        if (c.frameCount == 0) continue;
+        std::vector<uint8_t> tracks(bones);
+        if (!r.ReadBytes(tracks.data(), tracks.size())) return false;
+        const size_t total = static_cast<size_t>(c.frameCount) * bones;
+        if (total > 20000000) return false;
+        c.samples.resize(total);
+        for (size_t i = 0; i < total; ++i) {
+            const size_t b = i % bones;
+            auto& s = c.samples[i];
+            s.hasTrack = tracks[b] != 0;
+            if (set.boneParents[b] < 0 && !r.ReadVec3(s.localPos)) return false;
+            int16_t packed[4] = {};
+            if (!r.ReadBytes(packed, sizeof(packed))) return false;
+            const glm::quat q(packed[0] / 32767.0f, packed[1] / 32767.0f, packed[2] / 32767.0f, packed[3] / 32767.0f);
+            s.localRot = (glm::dot(q, q) > 1e-6f) ? glm::normalize(q) : glm::quat(1, 0, 0, 0);
+        }
+    }
+    return true;
+}
+
+void WriteV25Block(BinaryWriter& w, const Scene& scene) {
+    w.WritePod(static_cast<uint32_t>(scene.meshAssets.size()));
+    for (const auto& a : scene.meshAssets) w.WritePod(static_cast<uint8_t>(a.cubeProjectedUvs ? 1 : 0));
+    for (const auto& o : scene.objects) {
+        w.WritePod(o.trigger.cinematicNumber);
+        w.WritePod(static_cast<uint8_t>(o.trigger.cinematicOnce ? 1 : 0));
+    }
+    w.WritePod(scene.startCinematicNumber);
+    w.WritePod(static_cast<uint32_t>(scene.cinematics.size()));
+    for (const auto& c : scene.cinematics) {
+        w.WritePod(c.number);
+        w.WritePod(static_cast<uint8_t>(c.mode));
+        w.WritePod(c.fps);
+        w.WritePod(c.lengthFrames);
+        w.WritePod(static_cast<uint32_t>(c.cameraKeys.size()));
+        for (const auto& k : c.cameraKeys) {
+            w.WritePod(k.frame);
+            w.WriteVec3(k.position);
+            w.WritePod(k.yaw);
+            w.WritePod(k.pitch);
+            w.WritePod(k.distance);
+        }
+        w.WritePod(static_cast<uint32_t>(c.poseKeys.size()));
+        for (const auto& k : c.poseKeys) {
+            w.WritePod(k.frame);
+            w.WriteVec3(k.position);
+            w.WritePod(k.yaw);
+            const uint32_t n = static_cast<uint32_t>(std::min(k.bonePos.size(), k.boneRot.size()));
+            w.WritePod(n);
+            for (uint32_t i = 0; i < n; ++i) {
+                w.WriteVec3(k.bonePos[i]);
+                w.WriteQuat(k.boneRot[i]);
+            }
+        }
+        w.WritePod(static_cast<uint32_t>(c.actions.size()));
+        for (const auto& a : c.actions) {
+            w.WritePod(a.clip);
+            w.WriteVec3(a.position);
+            w.WritePod(a.yaw);
+            w.WritePod(a.durationFrames);
+            w.WritePod(a.travelClip);
+            w.WritePod(a.startFrame);
+            w.WritePod(a.travelStartFrame);
+            w.WriteString(a.travelSummary);
+            w.WritePod(static_cast<uint8_t>(a.travelBlocked ? 1 : 0));
+        }
+        w.WritePod(static_cast<uint32_t>(c.spans.size()));
+        for (const auto& s : c.spans) {
+            w.WritePod(s.clip);
+            w.WritePod(static_cast<uint8_t>(s.timing));
+            w.WritePod(s.startFrame);
+            w.WritePod(s.endFrame);
+            w.WritePod(s.blendFrames);
+            w.WritePod(s.metersPerSecond);
+            w.WritePod(s.clipIn);
+            w.WritePod(s.clipOut);
+            w.WritePod(s.distanceOffset);
+            w.WritePod(static_cast<uint8_t>(s.stripRootMotion ? 1 : 0));
+        }
+        w.WritePod(static_cast<uint32_t>(c.rootKeys.size()));
+        for (const auto& k : c.rootKeys) {
+            w.WritePod(k.frame);
+            w.WriteVec3(k.position);
+            w.WritePod(k.yaw);
+            w.WritePod(k.distance);
+        }
+        w.WritePod(static_cast<uint32_t>(c.meshAnims.size()));
+        for (const auto& m : c.meshAnims) {
+            w.WritePod(m.objectId);
+            w.WriteString(m.objectName);
+            w.WritePod(m.shiftFrames);
+        }
+        w.WritePod(static_cast<uint8_t>(c.clipSet ? 1 : 0));
+        if (c.clipSet) WriteCinematicClips(w, *c.clipSet);
+    }
+}
+
+bool ReadV25Block(BinaryReader& r, Scene& scene) {
+    uint32_t n = 0;
+    uint8_t b = 0;
+    if (!r.ReadPod(n) || n != scene.meshAssets.size()) return false;
+    for (auto& a : scene.meshAssets) {
+        if (!r.ReadPod(b)) return false;
+        a.cubeProjectedUvs = (b != 0);
+    }
+    for (auto& o : scene.objects) {
+        if (!r.ReadPod(o.trigger.cinematicNumber) || !r.ReadPod(b)) return false;
+        o.trigger.cinematicOnce = (b != 0);
+    }
+    if (!r.ReadPod(scene.startCinematicNumber) || !r.ReadPod(n) || n > 4096) return false;
+    scene.cinematics.resize(n);
+    auto readCount = [&](uint32_t& out) { return r.ReadPod(out) && out <= 1000000; };
+    for (auto& c : scene.cinematics) {
+        uint32_t k = 0;
+        if (!r.ReadPod(c.number) || !r.ReadPod(b) || !r.ReadPod(c.fps) || !r.ReadPod(c.lengthFrames)) return false;
+        c.mode = (b == 1) ? CinematicMode::SemiAuto : CinematicMode::Manual;
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicCameraKey key;
+            if (!r.ReadPod(key.frame) || !r.ReadVec3(key.position) || !r.ReadPod(key.yaw) || !r.ReadPod(key.pitch) ||
+                !r.ReadPod(key.distance)) {
+                return false;
+            }
+            c.cameraKeys.push_back(key);
+        }
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicPoseKey key;
+            uint32_t bones = 0;
+            if (!r.ReadPod(key.frame) || !r.ReadVec3(key.position) || !r.ReadPod(key.yaw) || !r.ReadPod(bones) || bones > 512) return false;
+            key.bonePos.resize(bones);
+            key.boneRot.resize(bones);
+            for (uint32_t j = 0; j < bones; ++j) {
+                if (!r.ReadVec3(key.bonePos[j]) || !r.ReadQuat(key.boneRot[j])) return false;
+            }
+            c.poseKeys.push_back(std::move(key));
+        }
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicAction a;
+            if (!r.ReadPod(a.clip) || !r.ReadVec3(a.position) || !r.ReadPod(a.yaw) || !r.ReadPod(a.durationFrames) ||
+                !r.ReadPod(a.travelClip) || !r.ReadPod(a.startFrame) || !r.ReadPod(a.travelStartFrame) ||
+                !r.ReadString(a.travelSummary) || !r.ReadPod(b)) {
+                return false;
+            }
+            a.travelBlocked = (b != 0);
+            c.actions.push_back(std::move(a));
+        }
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicSpan s;
+            uint8_t strip = 1;
+            if (!r.ReadPod(s.clip) || !r.ReadPod(b) || !r.ReadPod(s.startFrame) || !r.ReadPod(s.endFrame) ||
+                !r.ReadPod(s.blendFrames) || !r.ReadPod(s.metersPerSecond) || !r.ReadPod(s.clipIn) ||
+                !r.ReadPod(s.clipOut) || !r.ReadPod(s.distanceOffset) || !r.ReadPod(strip)) {
+                return false;
+            }
+            s.timing = static_cast<CinematicSpanTiming>(std::min<uint8_t>(b, 2));
+            s.stripRootMotion = (strip != 0);
+            c.spans.push_back(s);
+        }
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicRootKey key;
+            if (!r.ReadPod(key.frame) || !r.ReadVec3(key.position) || !r.ReadPod(key.yaw) || !r.ReadPod(key.distance)) return false;
+            c.rootKeys.push_back(key);
+        }
+        if (!readCount(k)) return false;
+        for (uint32_t i = 0; i < k; ++i) {
+            CinematicMeshAnim m;
+            if (!r.ReadPod(m.objectId) || !r.ReadString(m.objectName) || !r.ReadPod(m.shiftFrames)) return false;
+            c.meshAnims.push_back(std::move(m));
+        }
+        if (!r.ReadPod(b)) return false;
+        if (b != 0) {
+            auto set = std::make_shared<CinematicClipSet>();
+            if (!ReadCinematicClips(r, *set)) return false;
+            c.clipSet = std::move(set);
+        }
     }
     return true;
 }
@@ -1342,6 +1584,15 @@ bool ParseV2OrV3Payload(
                 std::min<uint8_t>(activationRaw, static_cast<uint8_t>(TriggerAudioActivation::EnterOrInteract)));
         }
     }
+    if (version >= kFormatVersionV25) {
+        if (!ReadV25Block(reader, parsed)) {
+            SetError(outError, "Datos v25 de Cinematicas corruptos.");
+            return false;
+        }
+    } else {
+        // Older projects did not record which UVs were made in OGE: recognise them by their values
+        for (auto& asset : parsed.meshAssets) asset.cubeProjectedUvs = MeshUvsAreCubeProjected(asset);
+    }
     return true;
 }
 
@@ -1950,11 +2201,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
         payload.WritePod(static_cast<uint8_t>(obj.trigger.audioActivation));
     }
 
+    WriteV25Block(payload, scene);
+
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV24;
+    header.formatVersion = kFormatVersionV25;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2012,7 +2265,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV21 &&
         header.formatVersion != kFormatVersionV22 &&
         header.formatVersion != kFormatVersionV23 &&
-        header.formatVersion != kFormatVersionV24) {
+        header.formatVersion != kFormatVersionV24 &&
+        header.formatVersion != kFormatVersionV25) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2149,7 +2403,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV24) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV25) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

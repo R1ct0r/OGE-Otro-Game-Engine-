@@ -1049,6 +1049,7 @@ void PlayCharacterSession::Step(
 
     bool inWallTouch = false;
     SceneObject* activeInteractTrigger = nullptr;
+    bool inSoundTriggerWithKey = false; // inside a sound trigger that listens to F
     for (auto& trig : scene.objects) {
         if (trig.shape != ShapeType::Trigger) continue;
         if (!IsPointNearTriggerVolume(scene, charObj->position + glm::vec3(0.0f, 0.0f, 0.90f), trig, 0.45f, 0.35f)) {
@@ -1058,9 +1059,12 @@ void PlayCharacterSession::Step(
             inWallTouch = true;
         } else if (trig.trigger.action == TriggerActionType::InteractCharacter) {
             activeInteractTrigger = &trig;
-        } else if (trig.trigger.action == TriggerActionType::TriggerAudio && input.interactPressed && audio &&
+        } else if (trig.trigger.action == TriggerActionType::TriggerAudio &&
                    trig.trigger.audioActivation != TriggerAudioActivation::OnEnter) {
-            audio->TriggerByTriggerBox(scene, trig.id, trig.trigger.targetAudioObjectId);
+            inSoundTriggerWithKey = true;
+            if (input.interactPressed && audio) {
+                audio->TriggerByTriggerBox(scene, trig.id, trig.trigger.targetAudioObjectId);
+            }
         }
     }
 
@@ -1138,7 +1142,8 @@ void PlayCharacterSession::Step(
     alsPhys.inWater = postPhys.inWater;
     alsPhys.waterSurfaceZ = postPhys.waterSurfaceZ;
     alsPhys.inWallTouchTrigger = inWallTouch;
-    alsPhys.inInteractTrigger = (activeInteractTrigger != nullptr);
+    // F belongs to the trigger while inside it: the character's own F animation stays suspended
+    alsPhys.inInteractTrigger = (activeInteractTrigger != nullptr) || inSoundTriggerWithKey;
     alsPhys.gravityZ = scene.pegoGlobal.gravityZ;
 
     const SceneRaycastCallback rayCb = [&](const glm::vec3& orig, const glm::vec3& dir, float maxDist) {

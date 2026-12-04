@@ -10,4 +10,8 @@ namespace oge {
 /// Mesh vertices are triangle lists, so every face keeps its own UVs (same seams as Blender).
 void CubeProjectMeshUvs(MeshAsset& mesh, float cubeSize = 2.0f);
 
+/// True when the mesh UVs are exactly the ones CubeProjectMeshUvs makes (projects saved before .oge v25
+/// did not record it).
+bool MeshUvsAreCubeProjected(const MeshAsset& mesh);
+
 } // namespace oge

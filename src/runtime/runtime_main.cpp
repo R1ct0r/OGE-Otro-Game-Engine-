@@ -3,6 +3,7 @@
 #include "core/high_performance_gpu.hpp"
 #include "physics/physics_world.hpp"
 #include "render/renderer.hpp"
+#include "cinematics/cinematic_player.hpp"
 #include "runtime/game_pack.hpp"
 #include "runtime/game_runner.hpp"
 #include "scene/camera.hpp"
@@ -33,6 +34,7 @@ struct RuntimeState {
     oge::FegoFluidWorld fegoFluids;
     oge::GameBundle bundle;
     oge::PlayCharacterSession characterSession;
+    oge::CinematicPlayer cinematics;
     bool draggingOrbit = false;
     bool draggingPan = false;
     bool firstDragSample = true;
@@ -158,6 +160,7 @@ bool InitializeBundleScene(RuntimeState& st, oge::TextureManager& texMgr) {
         st.bundle.scene.cameraYaw,
         st.bundle.scene.cameraPitch
     );
+    st.cinematics.BeginSession(st.bundle.scene, st.camera);
     return true;
 }
 
@@ -307,7 +310,10 @@ int main(int argc, char** argv) {
             );
         }
 
-        if (!st->bundle.scene.characterAssets.empty()) {
+        if (st->cinematics.Step(st->bundle.scene, st->physics, st->camera, st->characterSession, dt)) {
+            st->frameMouseDx = 0.0f;
+            st->frameMouseDy = 0.0f;
+        } else if (!st->bundle.scene.characterAssets.empty()) {
             const oge::CharacterInputState cinp = oge::PlayCharacterSession::PollInput(
                 window, st->prevLmb, st->prevRmb, st->prevSpace, st->prevInteract
             );
@@ -325,6 +331,7 @@ int main(int argc, char** argv) {
             st->frameMouseDx = 0.0f;
             st->frameMouseDy = 0.0f;
         }
+        st->cinematics.BlendToGameplay(st->camera, dt);
 
         oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast, &st->zegoLive);
         textures.StepVideos(dt, true, oge::BuildTriggerVideoActiveMap(st->bundle.scene, st->bundle.materials));

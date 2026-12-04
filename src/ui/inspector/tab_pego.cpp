@@ -90,17 +90,28 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
             "Box de Nado (Agua)",
             "Trigger Pared (Manos)",
             "Trigger de Interacción (F)",
-            "Iniciador de Animación"
+            "Iniciador de Animación",
+            "Reproducir Cinemática"
         };
         int actIdx = static_cast<int>(selectedObject->trigger.action);
         ImGui::SetNextItemWidth(188.0f);
-        if (ImGui::Combo("Acción", &actIdx, trigActions, 9)) {
+        if (ImGui::Combo("Acción", &actIdx, trigActions, 10)) {
             selectedObject->trigger.action = static_cast<TriggerActionType>(actIdx);
         }
         if (selectedObject->trigger.action == TriggerActionType::ImpulseUp) {
             ImGui::SetNextItemWidth(155.0f);
             ImGui::DragFloat("Impulso Z", &selectedObject->trigger.strength, 0.25f, 1.0f, 50.0f, "%.1f m/s");
             hint("Velocidad vertical aplicada al objeto o personaje que entra en la zona.");
+        } else if (selectedObject->trigger.action == TriggerActionType::PlayCinematic) {
+            const int32_t current = selectedObject->trigger.cinematicNumber;
+            ImGui::SetNextItemWidth(175.0f);
+            if (ImGui::BeginCombo("Cinemática", current > 0 ? std::to_string(current).c_str() : "(Ninguna)")) {
+                for (const auto& c : scene.cinematics) {
+                    if (ImGui::Selectable(std::to_string(c.number).c_str(), c.number == current)) selectedObject->trigger.cinematicNumber = c.number;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::Checkbox("Solo una vez", &selectedObject->trigger.cinematicOnce);
         } else if (selectedObject->trigger.action == TriggerActionType::TriggerAudio) {
             std::string previewAudio = "(Ninguno)";
             for (const auto& ao : scene.objects) {

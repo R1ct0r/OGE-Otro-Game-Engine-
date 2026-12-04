@@ -122,11 +122,27 @@ public:
         return boneIndex < currentPose_.size() ? currentPose_[boneIndex].pos : glm::vec3(0.0f);
     }
 
-private:
     struct BoneLocalPose {
         glm::vec3 pos{0.0f};
         glm::quat rot{1.0f, 0.0f, 0.0f, 0.0f};
     };
+
+    // Pose building blocks, shared with the cinematics
+    void SamplePose(const CharacterAsset& ch, const CharacterAnimClip& clip, float timeSec, bool loop,
+                    std::vector<BoneLocalPose>& outPose, const CharacterAsset* clipSourceRig = nullptr) const {
+        SampleClipPose(ch, clip, timeSec, loop, outPose, clipSourceRig);
+    }
+    void MixPoses(const std::vector<BoneLocalPose>& a, const std::vector<BoneLocalPose>& b, float alpha, std::vector<BoneLocalPose>& out) const {
+        BlendPoses(a, b, alpha, out);
+    }
+    /// Bone matrices in character space.
+    static void PoseBoneMatrices(const CharacterAsset& ch, const std::vector<BoneLocalPose>& pose, std::vector<glm::mat4>& outMats);
+    static void SkinPose(const CharacterAsset& ch, const std::vector<BoneLocalPose>& pose,
+                         std::vector<SkinnedRenderVertex>& outVertices, bool includeHidden = false);
+    /// Next update cross-fades from `pose` (end of a cinematic) instead of jumping to the gameplay animation.
+    void StartFromPose(const std::vector<BoneLocalPose>& pose);
+
+private:
 
     const CharacterAnimClip* FindClipByRole(const CharacterAsset& ch, CharacterAnimRole role) const;
     const CharacterAnimClip* FindCustomTriggeredClip(const CharacterAsset& ch, const CharacterInputState& input, bool moving, bool& outUpperOnly) const;

@@ -447,6 +447,23 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
     if (actions.createWallTouchTriggerRequested) {
         spawnTriggerBox("Trigger Pared (Manos)", oge::TriggerActionType::WallTouchIK, glm::vec3(1.4f, 1.4f, 1.2f), glm::vec3(0.0f, -2.5f, 1.1f));
     }
+    if (actions.openCinematicMenuRequested) state.cinematicEditor.OpenMenu(state);
+    if (actions.editCinematicNumber > 0) state.cinematicEditor.Edit(state, actions.editCinematicNumber);
+    if (actions.createCinematicBoxNumber > 0) {
+        // In front of the view, resting on the height the camera is looking at
+        glm::vec3 pos = state.camera.Target();
+        const glm::vec3 half(1.2f, 1.2f, 1.1f);
+        pos.z += half.z * 0.5f;
+        spawnTriggerBox("Box de Cinemática " + std::to_string(actions.createCinematicBoxNumber) + " -", oge::TriggerActionType::PlayCinematic, half, pos);
+        state.scene.objects.back().trigger.cinematicNumber = actions.createCinematicBoxNumber;
+    }
+    if (actions.deleteCinematicNumber > 0) {
+        state.PushCurrentUndoSnapshot("Eliminar Cinemática", false);
+        std::erase_if(state.scene.cinematics, [&](const oge::Cinematic& c) { return c.number == actions.deleteCinematicNumber; });
+        if (state.scene.startCinematicNumber == actions.deleteCinematicNumber) state.scene.startCinematicNumber = 0;
+        state.statusMessage = "Cinemática " + std::to_string(actions.deleteCinematicNumber) + " eliminada (Ctrl+Z para recuperarla)";
+        state.statusIsError = false;
+    }
     if (actions.addInteractTriggerRequested) {
         spawnTriggerBox("Trigger Interaccion (F)", oge::TriggerActionType::InteractCharacter, glm::vec3(1.3f, 1.3f, 1.2f), glm::vec3(2.5f, 0.0f, 1.1f));
     }

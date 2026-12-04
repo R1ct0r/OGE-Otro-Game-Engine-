@@ -84,6 +84,9 @@ public:
         float probeDownMeters = 4.5f
     );
 
+    /// Places a character controller somewhere else, standing still (cinematics).
+    void TeleportCharacter(uint32_t objectId, const glm::vec3& position);
+
     /// Casts a ray against solid non-sensor scene colliders (for Foot IK, Wall Hand IK, 3rd-person camera spring-arm).
     RaycastHit RaycastScene(
         const Scene& scene,

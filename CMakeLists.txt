@@ -180,6 +180,14 @@ add_library(OGE_Core STATIC
     src/character/fbx_importer.cpp
     src/character/als_animator.hpp
     src/character/als_animator.cpp
+    src/cinematics/cinematic_data.hpp
+    src/cinematics/cinematic_eval.hpp
+    src/cinematics/cinematic_eval.cpp
+    src/cinematics/cinematic_navmap.cpp
+    src/cinematics/cinematic_planner.hpp
+    src/cinematics/cinematic_planner.cpp
+    src/cinematics/cinematic_player.hpp
+    src/cinematics/cinematic_player.cpp
     src/material/texture_manager.hpp
     src/material/texture_manager.cpp
     src/material/ogre_material.hpp
@@ -296,6 +304,7 @@ add_library(OGE_EditorLib STATIC
     src/ui/inspector/tab_zego.cpp
     src/ui/inspector/tab_ogre.cpp
     src/ui/inspector/tab_npcs.cpp
+    src/ui/inspector/tab_cinematics.cpp
     src/editor/app_state.hpp
     src/editor/editor_actions.hpp
     src/editor/editor_transform.cpp
@@ -304,6 +313,9 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_ui_actions.hpp
     src/editor/editor_ui_actions.cpp
     src/editor/editor_addon_actions.cpp
+    src/editor/cinematic_editor.hpp
+    src/editor/cinematic_editor.cpp
+    src/editor/cinematic_editor_ui.cpp
     src/editor/zego_bake_runner.hpp
     src/editor/zego_bake_runner.cpp
 )
@@ -341,6 +353,7 @@ add_executable(OGE_Tests
     src/tests/test_zego.cpp
     src/tests/test_zego_live.cpp
     src/tests/test_addons.cpp
+    src/tests/test_cinematics.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )
