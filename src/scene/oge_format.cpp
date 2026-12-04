@@ -61,6 +61,7 @@ constexpr uint32_t kFormatVersionV25 = 25; // v24 + cinematics + UVs made in OGE
 constexpr uint32_t kFormatVersionV26 = 26; // v25 + cinematic sounds + static cameras
 constexpr uint32_t kFormatVersionV27 = 27; // v26 + cinematic animations that stay as they end
 constexpr uint32_t kFormatVersionV28 = 28; // v27 + procedural terrain
+constexpr uint32_t kFormatVersionV29 = 29; // v28 + procedural city
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -522,22 +523,32 @@ void WriteV26Block(BinaryWriter& w, const Scene& scene) {
     }
 }
 
-/// v28: every terrain parameter in 4 bytes, preceded by how many there are (newer parameters go at the end).
-void WriteV28Block(BinaryWriter& w, const Scene& scene) {
+/// Every parameter in 4 bytes, preceded by how many there are (newer parameters go at the end).
+template <typename Visit>
+void WriteParameters(BinaryWriter& w, Visit&& visit) {
     uint32_t count = 0;
-    VisitTerrainSettings(scene.terrain, [&](const auto&) { ++count; });
+    visit([&](const auto&) { ++count; });
     w.WritePod(count);
-    VisitTerrainSettings(scene.terrain, [&](const auto& v) {
+    visit([&](const auto& v) {
         if constexpr (std::is_same_v<std::decay_t<decltype(v)>, float>) w.WritePod(v);
         else w.WritePod(static_cast<int32_t>(v));
     });
 }
 
-bool ReadV28Block(BinaryReader& r, Scene& scene) {
+void WriteV28Block(BinaryWriter& w, const Scene& scene) {
+    WriteParameters(w, [&](auto&& f) { VisitTerrainSettings(scene.terrain, f); });
+}
+
+void WriteV29Block(BinaryWriter& w, const Scene& scene) {
+    WriteParameters(w, [&](auto&& f) { VisitCitySettings(scene.city, f); });
+}
+
+template <typename Visit>
+bool ReadParameters(BinaryReader& r, Visit&& visit) {
     uint32_t count = 0, i = 0;
     if (!r.ReadPod(count) || count > 1024) return false;
     bool ok = true;
-    VisitTerrainSettings(scene.terrain, [&](auto& v) {
+    visit([&](auto& v) {
         if (i++ >= count || !ok) return;
         using T = std::decay_t<decltype(v)>;
         if constexpr (std::is_same_v<T, float>) {
@@ -549,7 +560,18 @@ bool ReadV28Block(BinaryReader& r, Scene& scene) {
             else v = raw;
         }
     });
+    return ok;
+}
+
+bool ReadV28Block(BinaryReader& r, Scene& scene) {
+    const bool ok = ReadParameters(r, [&](auto&& f) { VisitTerrainSettings(scene.terrain, f); });
     if (ok) ClampTerrainSettings(scene.terrain);
+    return ok;
+}
+
+bool ReadV29Block(BinaryReader& r, Scene& scene) {
+    const bool ok = ReadParameters(r, [&](auto&& f) { VisitCitySettings(scene.city, f); });
+    if (ok) ClampCitySettings(scene.city);
     return ok;
 }
 
@@ -1681,6 +1703,10 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v28 de Terreno corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV29 && !ReadV29Block(reader, parsed)) {
+        SetError(outError, "Datos v29 de Ciudad corruptos.");
+        return false;
+    }
     return true;
 }
 
@@ -2298,12 +2324,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     }
 
     WriteV28Block(payload, scene);
+    WriteV29Block(payload, scene);
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV28;
+    header.formatVersion = kFormatVersionV29;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2365,7 +2392,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV25 &&
         header.formatVersion != kFormatVersionV26 &&
         header.formatVersion != kFormatVersionV27 &&
-        header.formatVersion != kFormatVersionV28) {
+        header.formatVersion != kFormatVersionV28 &&
+        header.formatVersion != kFormatVersionV29) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2502,7 +2530,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV28) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV29) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

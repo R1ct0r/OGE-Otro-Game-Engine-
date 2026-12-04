@@ -243,7 +243,7 @@ int main(int argc, char** argv) {
             state.playMode ? &state.zegoLive : nullptr
         );
         oge::SyncTerrain(state.scene);
-        state.camera.SetFarPlane(state.scene.terrain.enabled ? state.scene.terrain.viewDistance + 250.0f : 300.0f);
+        state.camera.SetFarPlane(state.scene.terrainWorld ? state.scene.terrain.viewDistance + 250.0f : 300.0f);
         state.textures.StepVideos(
             dt,
             state.playMode,

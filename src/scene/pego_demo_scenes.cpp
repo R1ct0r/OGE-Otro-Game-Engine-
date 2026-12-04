@@ -1165,6 +1165,39 @@ const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitl
 const char* PegoDemoDescription(int i) { return (i >= 0 && i < kPegoDemoCount) ? kDescriptions[i] : ""; }
 const char* PegoDemoFileName(int i) { return (i >= 0 && i < kPegoDemoCount) ? kFiles[i] : ""; }
 
+bool CreateCityDemoScene(Scene& s, std::string* outError) {
+    s = Scene{};
+    s.name = "Ciudad Procedural";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.4f);
+    s.cameraDistance = 14.0f;
+    s.cameraYaw = -1.9f;
+    s.cameraPitch = 0.2f;
+    s.city.enabled = true;
+    s.city.hourAuto = true;
+    s.terrain.weatherAuto = true;
+    s.terrain.viewDistance = 1000.0f;
+    s.ogreSettings.interlaceScanlines = 0.12f;
+    s.ogreSettings.motionBlurAmount = 0.1f;
+    s.ogreSettings.shadowDistanceMeters = 70.0f;
+    s.ogreSettings.ambientSkyColor = glm::vec3(0.42f, 0.45f, 0.52f);
+    s.ogreSettings.ambientGroundColor = glm::vec3(0.27f, 0.25f, 0.23f);
+    SceneBuilder b(s);
+    AddSun(b);
+    SceneObject& sun = s.objects.back();
+    sun.light.intensity = 5.0f;
+    sun.light.color = glm::vec3(1.0f, 0.93f, 0.80f);
+    sun.localEulerXYZ = glm::radians(glm::vec3(40.0f, 26.0f, 0.0f));
+    sun.rotation = glm::quat(sun.localEulerXYZ);
+    for (int i = 0; i < 3; ++i) {
+        b.Box("Caja " + std::to_string(i + 1), {6.0f, 2.0f, 0.5f + 1.01f * static_cast<float>(i)}, glm::vec3(0.48f), {0.56f, 0.40f, 0.25f}, MotionType::Dynamic);
+    }
+    if (!AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 3.1416f)) {
+        if (outError) *outError = "Falta character_and_animations/ChICO.fbx";
+        return false;
+    }
+    return true;
+}
+
 bool CreateTerrainDemoScene(Scene& s, std::string* outError) {
     s = Scene{};
     s.name = "Terreno Procedural";

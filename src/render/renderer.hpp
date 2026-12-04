@@ -170,6 +170,12 @@ private:
     void DrawTerrainGround(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& lodCenter, float maxDistance);
     void DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool withPlants);
     void DrawTerrainDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withTrees);
+    bool EnsureCityRenderer(const Scene& scene);
+    void DrawCity(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time);
+    void DrawCityDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withCars);
+    void DrawCityGlow(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene);
+    void DrawCityCells(const Shader& sh, const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool depthOnly);
+    void DrawCityLife(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool depthOnly);
     void DrawTerrainWater(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time, bool editor);
 
     void DrawSceneObjectGeometry(
@@ -348,6 +354,7 @@ private:
     bool shadowReady_ = false;
 
     std::shared_ptr<struct TerrainRenderData> terrain_;
+    std::shared_ptr<struct CityRenderData> city_;
     Ps2RainSettings rainNow_; // Rain of the scene, or the one the terrain weather brings
 
     int lastCulledCount_ = 0;

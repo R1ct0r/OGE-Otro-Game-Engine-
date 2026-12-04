@@ -37,6 +37,7 @@ void PrintHelp() {
         "  --all                              Ejecuta toda la bateria y muestra un resumen\n"
         "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
         "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
+        "  --verify-city                      Ciudad procedural: manzanas, trafico, semaforos y personaje\n"
         "  --verify-terrain                   Terreno procedural: mundo, caminos, nado y todas las fisicas juntas\n"
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
         "  --generate-pego-demos <carpeta>    Genera los archivos .oge de las demos PEGO\n"
@@ -117,6 +118,7 @@ int RunAll() {
         {"Addons (instalacion .zip + PolyHaven)", {{"--verify-addons"}}},
         {"Cinematicas + UV tras editar el .blend", {{"--verify-cinematics"}}},
         {"Terreno procedural (mundo, nado, fisicas juntas)", {{"--verify-terrain"}}},
+        {"Ciudad procedural (manzanas, trafico, fisicas)", {{"--verify-city"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -197,6 +199,10 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-cinematics") return RunCinematicsSelfTest(hasArg ? arg : std::string());
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (cmd == "--verify-terrain") return RunTerrainSelfTest();
+    if (cmd == "--verify-city") return RunCitySelfTest();
+    if (hasArg && cmd == "--generate-city-demo") return GenerateCityDemo(arg);
+    if (hasArg && cmd == "--city-film") return RunCityFilm(arg);
+    if (hasArg && cmd == "--city-shot") return RunCityShots(arg);
     if (hasArg && cmd == "--generate-terrain-demo") return GenerateTerrainDemo(arg);
     if (hasArg && cmd == "--terrain-places") return ListTerrainPlaces(std::atoi(arg.c_str()));
     if (hasArg && cmd == "--terrain-film") return RunTerrainFilm(arg);

@@ -1,6 +1,6 @@
 #include "physics/physics_world.hpp"
 #include "physics/terrain_physics.hpp"
-#include "procgen/terrain_world.hpp"
+#include "procgen/city_world.hpp"
 
 #include "core/units.hpp"
 
@@ -1086,25 +1086,33 @@ struct PhysicsWorld::Impl {
     std::unordered_set<uint32_t> charactersAboveTerrain;
 
     /// Solid procedural ground under everything that moves.
-    void UpdateTerrain(const Scene& scene) {
-        std::vector<TerrainBodies::Focus> focus;
+    void UpdateTerrain(const Scene& scene, float deltaSeconds = 0.0f, float stepSeconds = 0.0f) {
+        std::vector<TerrainBodies::Focus> focus, people;
+        std::vector<CityObstacle> obstacles; // What the traffic brakes for
+        CityWorld* city = scene.terrainWorld ? scene.terrainWorld->City().get() : nullptr;
         if (scene.terrainWorld) {
             for (const auto& c : characters) {
                 const glm::vec3 p = ToGlmVec(c.second.controller->GetPosition());
                 focus.push_back({glm::vec2(p), 40.0f});
+                people.push_back(focus.back());
+                obstacles.push_back({p + glm::vec3(0.0f, 0.0f, 0.9f), 0.4f, true});
             }
             JPH::BodyIDVector ids;
             physicsSystem->GetBodies(ids);
             for (const JPH::BodyID& id : ids) {
                 JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), id);
-                if (!lock.Succeeded() || lock.GetBody().IsStatic() || lock.GetBody().IsSensor()) continue;
+                if (!lock.Succeeded() || lock.GetBody().IsStatic() || lock.GetBody().IsSensor() || terrain.IsCar(id)) continue;
                 const JPH::AABox box = lock.GetBody().GetWorldSpaceBounds();
                 const JPH::Vec3 c = box.GetCenter(), e = box.GetExtent();
                 if (!(std::abs(c.GetX()) < 1e6f && std::abs(c.GetY()) < 1e6f)) continue;
                 const float r = std::min(std::max(e.GetX(), e.GetY()), 60.0f);
                 focus.push_back({{c.GetX(), c.GetY()}, 8.0f + r});
+                const glm::vec3 at = ToGlmVec(c);
+                if (city && r > 0.15f && r < 4.0f && obstacles.size() < 40 && glm::distance(at, city->Eye()) < 90.0f) obstacles.push_back({at, r, false});
             }
         }
+        if (city && deltaSeconds > 0.0f) city->UpdateLife(deltaSeconds, obstacles);
+        terrain.UpdateCars(*physicsSystem, Layers::kMoving, scene.terrainWorld.get(), people, stepSeconds);
         terrain.Update(*physicsSystem, Layers::kNonMoving, scene.terrainWorld, focus);
     }
 };
@@ -1631,7 +1639,7 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
     constexpr float kFixedStep = 1.0f / 60.0f;
     const float clampedDt = std::clamp(deltaTimeSeconds, 0.0f, 0.1f);
     accumulator_ += clampedDt;
-    impl_->UpdateTerrain(scene);
+    impl_->UpdateTerrain(scene, clampedDt, std::floor(accumulator_ / kFixedStep) * kFixedStep);
 
     JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
     const int substeps = std::clamp(scene.pegoGlobal.solverSubsteps, 1, 8);

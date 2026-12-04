@@ -662,6 +662,7 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
         ++count;
     }
     shader.SetInt("uLightCount", count);
+    shader.SetVec3("uHourTint", scene.terrainWorld ? scene.terrainWorld->Atmosphere().dayTint : glm::vec3(1.0f));
     shader.SetVec3("uAmbientSky", scene.ogreSettings.ambientSkyColor * sky);
     shader.SetVec3("uAmbientGround", scene.ogreSettings.ambientGroundColor * sky);
     shader.SetInt("uShadowLightIndex", shadowReady_ ? shadowLightIndex_ : -1);

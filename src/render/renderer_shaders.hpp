@@ -191,6 +191,7 @@ uniform float uLightSpotInner[8]; // spot inner cos (from Spot Blend)
 uniform vec3 uAmbientSky;
 uniform vec3 uAmbientGround;
 uniform int uShadowLightIndex;    // -1 = no shadow-mapped light
+uniform vec3 uHourTint = vec3(1.0); // Day and night for scenes without lights
 
 const vec3 kOgreDefaultKeyDir = vec3(0.5550, -0.4843, 0.8274);
 
@@ -228,8 +229,8 @@ void ComputeEmotionEngineLighting(
 
     if (uLightCount == 0) {
         vec3 fillDir = normalize(vec3(-0.65, 0.55, 0.25));
-        baseLight += max(dot(N, kOgreDefaultKeyDir), 0.0) * vec3(0.88, 0.84, 0.75);
-        baseLight += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42);
+        baseLight += max(dot(N, kOgreDefaultKeyDir), 0.0) * vec3(0.88, 0.84, 0.75) * uHourTint;
+        baseLight += max(dot(N, fillDir), 0.0) * vec3(0.24, 0.29, 0.42) * uHourTint;
         keyDir = kOgreDefaultKeyDir;
         keyColor = vec3(1.0);
         return;

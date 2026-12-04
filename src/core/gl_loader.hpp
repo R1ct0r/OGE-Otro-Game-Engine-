@@ -125,6 +125,8 @@ using PFNGLBINDRENDERBUFFERPROC = void(APIENTRY*)(GLenum, GLuint);
 using PFNGLRENDERBUFFERSTORAGEPROC = void(APIENTRY*)(GLenum, GLenum, GLsizei, GLsizei);
 using PFNGLACTIVETEXTUREPROC = void(APIENTRY*)(GLenum);
 using PFNGLGENERATEMIPMAPPROC = void(APIENTRY*)(GLenum);
+using PFNGLDRAWELEMENTSINSTANCEDPROC = void(APIENTRY*)(GLenum, GLsizei, GLenum, const void*, GLsizei);
+using PFNGLTEXIMAGE3DPROC = void(APIENTRY*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
 
 namespace oge {
 
@@ -185,3 +187,5 @@ extern PFNGLBINDRENDERBUFFERPROC glBindRenderbuffer;
 extern PFNGLRENDERBUFFERSTORAGEPROC glRenderbufferStorage;
 extern PFNGLACTIVETEXTUREPROC glActiveTexture;
 extern PFNGLGENERATEMIPMAPPROC glGenerateMipmap;
+extern PFNGLTEXIMAGE3DPROC glTexImage3D;
+extern PFNGLDRAWELEMENTSINSTANCEDPROC glDrawElementsInstanced;

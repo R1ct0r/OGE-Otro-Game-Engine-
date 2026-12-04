@@ -339,6 +339,9 @@ private:
     bool proceduralExpanded_ = true;
     TerrainSettings terrainDraft_; // Parameters being edited, applied by "Generar Terreno"
     TerrainSettings terrainSeen_;
+    CitySettings cityDraft_, citySeen_;
+    void DrawCityTab(Scene& scene, UIActions& actions);
+    void ApplyTerrainLook(Scene& scene);
     char outlinerFilter_[64] = {};
     int activeMaterialSlot_ = 0;
     uint32_t lastSelectedSlotObjId_ = 0;

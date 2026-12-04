@@ -3,9 +3,9 @@
 #include "render/renderer.hpp"
 
 #include "environment/env_systems.hpp"
-#include "procgen/terrain_world.hpp"
+#include "procgen/city_world.hpp"
 #include "render/renderer_internal.hpp"
-#include "render/renderer_shaders.hpp"
+#include "render/world_shader.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,44 +22,6 @@ namespace {
 constexpr int kMeshCount = kTerrainAssetCount * kTerrainAssetVariants;
 constexpr float kPlantDistance = 115.0f;
 constexpr float kTreeDetailNear = 65.0f, kTreeDetailFar = 105.0f; // The two versions of a tree blend in between
-
-const char* kFinishGlsl = R"(
-uniform int uOgreMode;
-uniform float uExposure;
-uniform vec3 uColorGradeTint;
-uniform float uGsDitherStrength;
-uniform int uGs16BitQuantize;
-float Bayer4x4(ivec2 p) {
-    const int kBayer[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
-    return float(kBayer[(p.y & 3) * 4 + (p.x & 3)]) / 16.0 - 0.5;
-}
-vec3 Finish(vec3 col) {
-    if (uOgreMode == 0) return clamp(col, 0.0, 1.0);
-    col *= uExposure * uColorGradeTint;
-    col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
-    col = clamp(col + Bayer4x4(ivec2(gl_FragCoord.xy)) * (uGsDitherStrength / 31.0), 0.0, 1.0);
-    if (uGs16BitQuantize == 1) col = floor(col * 31.0 + 0.5) / 31.0;
-    return col;
-}
-)";
-
-const char* kShadowGlsl = R"(
-uniform int uShadowEnabled;
-uniform sampler2DShadow uShadowMap;
-uniform vec2 uShadowTexel;
-uniform float uShadowStrength;
-uniform float uShadowBias;
-float SunVisible(vec4 coord) {
-    if (uShadowEnabled == 0) return 1.0;
-    vec3 p = coord.xyz / coord.w * 0.5 + 0.5;
-    if (p.x <= 0.0 || p.y <= 0.0 || p.x >= 1.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
-    p.z -= uShadowBias * 2.0;
-    float s = 0.0;
-    for (int i = 0; i < 4; ++i) s += texture(uShadowMap, p + vec3((vec2(i & 1, i >> 1) - 0.5) * 1.4 * uShadowTexel, 0.0));
-    vec2 e = smoothstep(vec2(0.0), vec2(0.08), min(p.xy, 1.0 - p.xy)); // Fades out at the border of the map
-    return mix(1.0, s * 0.25, uShadowStrength * e.x * e.y);
-}
-)";
 
 const char* kGroundVs = R"(
 #version 330 core
@@ -499,19 +461,7 @@ struct TerrainRenderData {
     uint32_t frame = 0;
 
     bool Initialize() {
-        auto build = [](Shader& sh, const char* vs, const char* fs) {
-            auto expand = [](const char* src) {
-                std::string s(src);
-                const std::pair<const char*, const char*> parts[3] = {{"#pragma oge_lighting", kOgreLightingGlsl}, {"#pragma finish", kFinishGlsl}, {"#pragma shadow", kShadowGlsl}};
-                for (const auto& [key, text] : parts) {
-                    const size_t at = s.find(key);
-                    if (at != std::string::npos) s.replace(at, std::string(key).size(), text);
-                }
-                return s;
-            };
-            return sh.CompileFromSource(expand(vs).c_str(), expand(fs).c_str());
-        };
-        if (!build(ground, kGroundVs, kGroundFs) || !build(prop, kPropVs, kPropFs) || !build(water, kWaterVs, kWaterFs) || !build(sky, kSkyVs, kSkyFs)) return false;
+        if (!CompileWorldShader(ground, kGroundVs, kGroundFs) || !CompileWorldShader(prop, kPropVs, kPropFs) || !CompileWorldShader(water, kWaterVs, kWaterFs) || !CompileWorldShader(sky, kSkyVs, kSkyFs)) return false;
         for (int l = 0; l < kTerrainLayerCount; ++l) layers[l] = UploadTexture(kTerrainGroundSize, GL_RGB, PaintTerrainGround(l), true, 7);
         atlas = UploadTexture(kTerrainAtlasSize, GL_RGBA, PaintTerrainAtlas(), false, 3);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -642,7 +592,7 @@ void Renderer::BindTerrainShader(const Shader& sh, const Scene& scene, const glm
     sh.SetVec3("uHaze", a.skyHorizon);
     sh.SetVec2("uHazeRange", glm::vec2(a.hazeStart, a.hazeEnd));
     sh.SetVec3("uSkyTop", a.skyTop);
-    sh.SetVec3("uLightTint", a.lightTint);
+    sh.SetVec3("uLightTint", a.lightTint / a.dayTint); // The hour is already in the default lights
     sh.SetVec3("uGroundTint", a.groundTint);
     sh.SetVec3("uLeafTint", a.leafTint);
     sh.SetFloat("uLeafTurn", a.leafTurn);
@@ -735,9 +685,8 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
         const float r = glm::length(glm::vec3(c.size * 0.5f + 4.0f, c.size * 0.5f + 4.0f, (c.maxZ - c.minZ) * 0.5f));
         return c.maxZ >= c.minZ && glm::length(m - eye) - r < maxDistance && IsSphereInFrustum(fr, m, r);
     };
-    for (const auto& c : world.Cells()) {
-        if (!visible(*c)) continue;
-        for (const auto& g : c->groups) {
+    auto collect = [&](const std::vector<TerrainPropGroup>& groups) {
+        for (const auto& g : groups) {
             const bool plant = g.asset >= TerrainAsset::Bush || g.asset == TerrainAsset::RockSmall;
             if (plant && !withPlants) continue;
             const size_t id = static_cast<size_t>(static_cast<int>(g.asset) * kTerrainAssetVariants + g.variant);
@@ -750,6 +699,16 @@ void Renderer::DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, c
                 if (!tree || dist < swap) d.batches[id].push_back(i);
                 if (tree && (withPlants ? dist > kTreeDetailNear : dist >= swap)) d.batches[id + kMeshCount].push_back(i);
             }
+        }
+    };
+    for (const auto& c : world.Cells()) {
+        if (visible(*c)) collect(c->groups);
+    }
+    if (world.City()) { // Trees of streets, parks and gardens
+        for (const auto& c : world.City()->Cells()) {
+            const glm::vec3 m = (c->lo + c->hi) * 0.5f;
+            const float r = glm::length(c->hi - c->lo) * 0.5f + 4.0f;
+            if (!c->plants.empty() && glm::distance(m, eye) - r < maxDistance && IsSphereInFrustum(fr, m, r)) collect(c->plants);
         }
     }
     if (withPlants) {
@@ -874,6 +833,7 @@ void Renderer::DrawTerrain(const glm::mat4& viewProj, const glm::vec3& camPos, c
     terrain_->bodies.swap(bodies);
     terrain_->lastTime = time;
     DrawTerrainProps(viewProj, scene, camPos, scene.terrainWorld->Settings().treeDistance, true);
+    if (scene.terrainWorld->City()) DrawCity(viewProj, camPos, scene, ogreMode, time);
 }
 
 void Renderer::DrawTerrainDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withTrees) {
@@ -882,6 +842,7 @@ void Renderer::DrawTerrainDepth(const glm::mat4& viewProj, const glm::vec3& cent
     BindTerrainShader(g, scene, viewProj, center, false, 0.0f);
     g.SetInt("uDepthOnly", 1);
     DrawTerrainGround(viewProj, scene, center, radius);
+    if (scene.terrainWorld->City()) DrawCityDepth(viewProj, center, scene, radius, withTrees);
     if (!withTrees) return;
     const Shader& p = terrain_->prop;
     BindTerrainShader(p, scene, viewProj, center, false, 0.0f);
@@ -905,6 +866,7 @@ void Renderer::DrawTerrainWater(const glm::mat4& viewProj, const glm::vec3& camP
         glDrawElements(GL_TRIANGLES, g.waterCount, GL_UNSIGNED_INT, nullptr);
     }
     glBindVertexArray(0);
+    if (scene.terrainWorld->City()) DrawCityGlow(viewProj, camPos, scene);
     glDepthMask(GL_TRUE);
     if (!editor || !scene.terrainWorld->showSwimBoxes) return;
 

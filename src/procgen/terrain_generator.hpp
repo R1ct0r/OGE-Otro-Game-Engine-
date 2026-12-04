@@ -14,6 +14,8 @@
 
 namespace oge {
 
+class CityPlan;
+
 /// Ground textures blended per vertex.
 enum TerrainLayer : int {
     kLayerGrass = 0, kLayerForest, kLayerDirt, kLayerRock, kLayerSand, kLayerSnow, kLayerPath, kLayerMud, kTerrainLayerCount
@@ -28,6 +30,7 @@ struct TerrainSample {
     float path = 0.0f;                // 1 on a path
     float pathDist = 1e9f;            // Metres to the edge of the nearest path
     float temperature = 0.0f, humidity = 0.0f;
+    float cityDrop = 0.0f;            // The city has its own ground: this one hides below it
     std::array<float, kTerrainBiomeCount> biome{};
     int MainBiome() const;
     bool UnderWater() const { return shore < 0.0f && waterLevel > height; }
@@ -52,7 +55,7 @@ struct TerrainPathRoute {
 
 class TerrainGenerator {
 public:
-    explicit TerrainGenerator(const TerrainSettings& settings);
+    explicit TerrainGenerator(const TerrainSettings& settings, std::shared_ptr<const CityPlan> city = nullptr);
 
     /// Rivers, lakes, hills and paths near an area, collected once and reused for all its points.
     struct Context;
@@ -104,6 +107,7 @@ private:
     std::shared_ptr<const TerrainPathRoute> BuildRoute(const glm::vec2& a, const glm::vec2& b, uint32_t seed) const;
 
     TerrainSettings s_;
+    std::shared_ptr<const CityPlan> city_;
     uint32_t seed_ = 1;
     float macro0_ = 0.0f;
     float sea_ = -1e6f;

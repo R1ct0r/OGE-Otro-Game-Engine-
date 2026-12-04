@@ -716,7 +716,7 @@ void Renderer::RenderScene(
 
     rainNow_ = scene.rain;
     if (scene.terrainWorld) {
-        scene.terrainWorld->Update(camera.Position(), elapsedSeconds, playMode);
+        scene.terrainWorld->Update(camera.Position(), elapsedSeconds, playMode, camera.Target() - camera.Position());
         const TerrainAtmosphere& air = scene.terrainWorld->Atmosphere();
         if (!rainNow_.enabled && (air.rain > 0.02f || air.snowfall > 0.02f)) {
             rainNow_ = Ps2RainSettings{};

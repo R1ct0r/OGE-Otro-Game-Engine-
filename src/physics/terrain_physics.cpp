@@ -1,6 +1,6 @@
 #include "physics/terrain_physics.hpp"
 
-#include "procgen/terrain_world.hpp"
+#include "procgen/city_world.hpp"
 
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -78,6 +78,15 @@ JPH::ShapeRefC BuildChunkShape(const std::shared_ptr<TerrainWorld>& world, int i
             }
         }
     }
+    if (world->City()) { // Streets, buildings, parked cars...
+        std::vector<glm::vec3> solid;
+        world->City()->CollectSolids(tile->origin, tile->origin + glm::vec2(kTerrainChunk), solid);
+        JPH::TriangleList list;
+        list.reserve(solid.size() / 3);
+        auto point = [&](const glm::vec3& p) { return JPH::Float3(p.x - origin.x, p.y - origin.y, p.z); };
+        for (size_t i = 0; i + 2 < solid.size(); i += 3) list.push_back(JPH::Triangle(point(solid[i]), point(solid[i + 1]), point(solid[i + 2])));
+        if (!list.empty()) add(JPH::MeshShapeSettings(list), origin, JPH::Quat::sIdentity());
+    }
     for (const auto& b : cell->bridges) {
         const glm::vec3 d = b.b - b.a;
         const float len = glm::length(d);
@@ -99,6 +108,8 @@ JPH::ShapeRefC BuildChunkShape(const std::shared_ptr<TerrainWorld>& world, int i
 
 void TerrainBodies::Forget() {
     bodies_.clear();
+    cars_.clear();
+    carIds_.clear();
     above_.clear();
     walls_ = JPH::BodyID();
     wallsAt_ = 0.0f;
@@ -187,6 +198,47 @@ void TerrainBodies::Update(JPH::PhysicsSystem& system, JPH::ObjectLayer layer, c
         return true;
     });
     if (shapes_.size() > 160) std::erase_if(shapes_, [&](const auto& s) { return !bodies_.count(s.first); });
+}
+
+void TerrainBodies::UpdateCars(JPH::PhysicsSystem& system, JPH::ObjectLayer layer, const TerrainWorld* world, const std::vector<Focus>& focus, float seconds) {
+    JPH::BodyInterface& bi = system.GetBodyInterface();
+    std::unordered_set<uint32_t> keep;
+    if (world && world->City()) {
+        for (const CityCar& c : world->City()->Traffic().Cars()) {
+            const bool close = std::any_of(focus.begin(), focus.end(), [&](const Focus& f) { return glm::distance(f.pos, glm::vec2(c.pos)) < 34.0f; });
+            if (!close) continue;
+            keep.insert(c.id);
+            const JPH::Quat q = JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), std::atan2(c.heading.y, c.heading.x)) * JPH::Quat::sRotation(JPH::Vec3::sAxisY(), -c.pitch);
+            const JPH::RVec3 p(c.pos.x, c.pos.y, c.pos.z);
+            const auto it = cars_.find(c.id);
+            if (it != cars_.end()) {
+                if (seconds > 0.0f) bi.MoveKinematic(it->second, p, q, seconds);
+                continue;
+            }
+            const glm::vec3 h = CityVehicleModelOf(c.type).half;
+            const bool box = c.type == CityVehicle::Bus || c.type == CityVehicle::Truck || c.type == CityVehicle::Van;
+            JPH::StaticCompoundShapeSettings s;
+            const float low = box ? h.z * 0.92f : h.z * 0.60f;
+            s.AddShape(JPH::Vec3(0.0f, 0.0f, low + 0.16f), JPH::Quat::sIdentity(), new JPH::BoxShape(JPH::Vec3(h.x, h.y, low), 0.05f));
+            if (!box) s.AddShape(JPH::Vec3(-0.12f * h.x, 0.0f, h.z * 1.55f), JPH::Quat::sIdentity(), new JPH::BoxShape(JPH::Vec3(h.x * 0.42f, h.y * 0.74f, h.z * 0.42f), 0.05f));
+            else s.AddShape(JPH::Vec3(0.0f, 0.0f, 0.3f), JPH::Quat::sIdentity(), new JPH::BoxShape(JPH::Vec3(h.x * 0.8f, h.y * 0.8f, 0.2f), 0.05f));
+            const auto r = s.Create();
+            if (!r.IsValid()) continue;
+            JPH::BodyCreationSettings bs(r.Get(), p, q, JPH::EMotionType::Kinematic, layer);
+            bs.mFriction = 0.4f;
+            const JPH::BodyID id = bi.CreateAndAddBody(bs, JPH::EActivation::Activate);
+            if (id.IsInvalid()) continue;
+            cars_[c.id] = id;
+            carIds_.insert(id.GetIndexAndSequenceNumber());
+        }
+    }
+    std::erase_if(cars_, [&](const auto& c) {
+        if (keep.count(c.first)) return false;
+        carIds_.erase(c.second.GetIndexAndSequenceNumber());
+        bi.RemoveBody(c.second);
+        bi.DestroyBody(c.second);
+        return true;
+    });
 }
 
 void TerrainBodies::Rescue(JPH::PhysicsSystem& system, const TerrainWorld& world) {

@@ -183,6 +183,7 @@ struct AppState {
         oge::ZegoGlobalSettings zegoGlobal;
         oge::Ps2RainSettings rain;
         oge::TerrainSettings terrain;
+        oge::CitySettings city;
         oge::OgreRenderSettings ogreSettings;
         bool fegoSimulationActive = true;
         oge::ThirdPersonCameraConfig thirdPersonCamera;
@@ -242,6 +243,7 @@ struct AppState {
         e.zegoGlobal = scene.zegoGlobal;
         e.rain = scene.rain;
         e.terrain = scene.terrain;
+        e.city = scene.city;
         e.ogreSettings = scene.ogreSettings;
         e.fegoSimulationActive = scene.fegoSimulationActive;
         e.thirdPersonCamera = scene.thirdPersonCamera;
@@ -309,6 +311,7 @@ struct AppState {
             std::abs(a.zegoGlobal.liveMaxDistance - b.zegoGlobal.liveMaxDistance) > 1e-3f ||
             a.zegoGlobal.livePresettle != b.zegoGlobal.livePresettle ||
             !(a.terrain == b.terrain) ||
+            !(a.city == b.city) ||
             a.rain.enabled != b.rain.enabled ||
             std::abs(a.rain.intensity - b.rain.intensity) > 1e-3f ||
             std::abs(a.rain.fallSpeed - b.rain.fallSpeed) > 1e-2f ||
@@ -552,6 +555,7 @@ struct AppState {
         scene.zegoGlobal = e.zegoGlobal;
         scene.rain = e.rain;
         scene.terrain = e.terrain;
+        scene.city = e.city;
         scene.ogreSettings = e.ogreSettings;
         scene.fegoSimulationActive = e.fegoSimulationActive;
         scene.thirdPersonCamera = e.thirdPersonCamera;

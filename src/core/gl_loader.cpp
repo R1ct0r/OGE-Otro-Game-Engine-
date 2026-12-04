@@ -57,6 +57,8 @@ PFNGLBINDRENDERBUFFERPROC glBindRenderbuffer = nullptr;
 PFNGLRENDERBUFFERSTORAGEPROC glRenderbufferStorage = nullptr;
 PFNGLACTIVETEXTUREPROC glActiveTexture = nullptr;
 PFNGLGENERATEMIPMAPPROC glGenerateMipmap = nullptr;
+PFNGLTEXIMAGE3DPROC glTexImage3D = nullptr;
+PFNGLDRAWELEMENTSINSTANCEDPROC glDrawElementsInstanced = nullptr;
 
 namespace {
 
@@ -128,6 +130,8 @@ bool LoadOpenGLFunctions() {
     ok &= LoadProc(glRenderbufferStorage, "glRenderbufferStorage");
     ok &= LoadProc(glActiveTexture, "glActiveTexture");
     ok &= LoadProc(glGenerateMipmap, "glGenerateMipmap");
+    ok &= LoadProc(glTexImage3D, "glTexImage3D");
+    ok &= LoadProc(glDrawElementsInstanced, "glDrawElementsInstanced");
     return ok;
 }
 

@@ -211,7 +211,14 @@ add_library(OGE_Core STATIC
     src/procgen/terrain_generator.cpp
     src/procgen/terrain_assets.cpp
     src/procgen/terrain_world.cpp
+    src/procgen/city_plan.cpp
+    src/procgen/city_assets.cpp
+    src/procgen/city_textures.cpp
+    src/procgen/city_build.cpp
+    src/procgen/city_traffic.cpp
+    src/procgen/city_world.cpp
     src/render/renderer_terrain.cpp
+    src/render/renderer_city.cpp
     src/audio/audio_engine.hpp
     src/audio/audio_engine.cpp
     src/render/shader.hpp
@@ -355,6 +362,7 @@ add_executable(OGE_Tests
     src/tests/test_ogre_demos.cpp
     src/tests/test_triggers.cpp
     src/tests/test_terrain.cpp
+    src/tests/test_city.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp

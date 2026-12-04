@@ -1,5 +1,6 @@
 #include "procgen/terrain_world.hpp"
 
+#include "procgen/city_world.hpp"
 #include "procgen/terrain_noise.hpp"
 #include "scene/scene.hpp"
 #include <algorithm>
@@ -87,9 +88,9 @@ void TerrainSurfaceAt(const TerrainSample& s, const glm::vec2& p, float slope, u
 
 // --------------------------------------------------------------------------------------------------------- Life cycle
 
-TerrainWorld::TerrainWorld(const TerrainSettings& settings) : settings_(settings), applied_(settings) {
+TerrainWorld::TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city) : settings_(settings), applied_(settings), city_(std::move(city)) {
     ClampTerrainSettings(settings_);
-    generator_ = std::make_unique<TerrainGenerator>(settings_);
+    generator_ = std::make_unique<TerrainGenerator>(settings_, city_ ? city_->SharedPlan() : nullptr);
     season_ = static_cast<float>(settings_.season);
     weather_[static_cast<size_t>(settings_.weather)] = 1.0f;
     UpdateAtmosphere(0.0f, false);
@@ -272,8 +273,9 @@ void TerrainWorld::Select(int level, int ix, int iy, const glm::vec3& eye) {
     }
 }
 
-void TerrainWorld::Update(const glm::vec3& eye, float timeSeconds, bool playing) {
+void TerrainWorld::Update(const glm::vec3& eye, float timeSeconds, bool playing, const glm::vec3& look) {
     UpdateAtmosphere(timeSeconds, playing);
+    if (city_) city_->Update(eye, look, std::min(settings_.viewDistance, atmosphere_.hazeEnd), lastDt_, playing);
     const int slot = playing && settings_.weatherAuto ? static_cast<int>(playClock_ / (settings_.weatherMinutes * 60.0f)) : -1;
     const bool choose = slot >= 0 && slot != weatherSlot_; // Once per period: another biome does not change it halfway
     weatherSlot_ = slot;
@@ -353,7 +355,9 @@ std::shared_ptr<TerrainTile> TerrainWorld::BuildTile(int level, int ix, int iy) 
                                       t->origin + glm::vec2(static_cast<float>(ex - 2), static_cast<float>(ey - 2)) * step);
             for (int y = by; y < ey; ++y) {
                 for (int x = bx; x < ex; ++x) {
-                    s[static_cast<size_t>(y * kW + x)] = g.Sample(t->origin + glm::vec2(static_cast<float>(x - 1), static_cast<float>(y - 1)) * step, *ctx);
+                    TerrainSample& q = s[static_cast<size_t>(y * kW + x)];
+                    q = g.Sample(t->origin + glm::vec2(static_cast<float>(x - 1), static_cast<float>(y - 1)) * step, *ctx);
+                    q.height -= q.cityDrop;
                 }
             }
         }
@@ -627,7 +631,7 @@ std::shared_ptr<TerrainCell> TerrainWorld::BuildObjects(int ix, int iy) const {
                 const auto r = g.PathEdge(n.x, n.y, d);
                 if (!r) continue;
                 for (const auto& br : r->bridges) {
-                    if (!inside(glm::vec2(br.a + br.b) * 0.5f)) continue;
+                    if (!inside(glm::vec2(br.a + br.b) * 0.5f) || (city_ && city_->Plan().Mask(glm::vec2(br.a + br.b) * 0.5f) > 0.2f)) continue;
                     cell->bridges.push_back(br);
                     BuildTerrainBridge(br, cell->bridgeMesh);
                     cell->minZ = std::min(cell->minZ, std::min(br.a.z, br.b.z) - 3.0f);
@@ -692,6 +696,11 @@ std::shared_ptr<const TerrainTile> TerrainWorld::FindTile(int level, int ix, int
 }
 
 float TerrainWorld::HeightAt(const glm::vec2& p) const {
+    if (city_) {
+        float in = 0.0f;
+        const CityPlan& plan = city_->Plan();
+        if (plan.Mask(p) >= 1.0f && plan.Covered(p, in)) return plan.StreetHeight(p) + (in > 0.0f ? kCityCurb : 0.0f);
+    }
     const int ix = FloorDiv(p.x, kTerrainChunk), iy = FloorDiv(p.y, kTerrainChunk);
     const auto t = FindTile(0, ix, iy);
     if (!t) return generator_->Sample(p).height;
@@ -778,6 +787,7 @@ void TerrainWorld::CollectTriangles(const glm::vec2& lo, const glm::vec2& hi, st
 void TerrainWorld::UpdateAtmosphere(float timeSeconds, bool playing) {
     const float dt = lastTime_ >= 0.0f ? std::clamp(timeSeconds - lastTime_, 0.0f, 0.1f) : 0.0f;
     lastTime_ = timeSeconds;
+    lastDt_ = dt;
     playClock_ = playing ? playClock_ + dt : 0.0f;
     if (!playing) settings_.weather = applied_.weather; // The automatic weather only exists in the game
     season_ = static_cast<float>(settings_.season);
@@ -844,19 +854,66 @@ void TerrainWorld::UpdateAtmosphere(float timeSeconds, bool playing) {
     a.hazeEnd = std::exp(view) * 0.98f;
     a.hazeStart = a.hazeEnd * Lerp(0.6f, 0.02f, settings_.haze);
     a.wind = settings_.windStrength * (1.0f + a.rain);
+    if (city_) { // The city has day and night
+        const float h = city_->Hour();
+        const float day = Smooth(5.4f, 7.6f, h) * Smooth(20.6f, 18.2f, h);
+        const float gold = std::max(Smooth(1.5f, 0.0f, std::abs(h - 6.6f)), Smooth(1.7f, 0.0f, std::abs(h - 19.0f))) * (1.0f - 0.7f * a.cloud);
+        a.night = 1.0f - day;
+        a.dayTint = glm::mix(glm::vec3(0.34f, 0.37f, 0.56f), glm::vec3(1.0f), day) * glm::mix(glm::vec3(1.0f), glm::vec3(1.12f, 0.80f, 0.58f), gold);
+        a.lightTint *= a.dayTint;
+        a.skyTop = glm::mix(glm::vec3(0.020f, 0.030f, 0.075f) + a.skyTop * 0.03f, a.skyTop, day);
+        a.skyHorizon = glm::mix(glm::vec3(0.105f, 0.095f, 0.135f) + a.skyHorizon * 0.05f, a.skyHorizon, day); // Glow of the city lights
+        a.skyTop = glm::mix(a.skyTop, glm::vec3(0.34f, 0.26f, 0.40f), 0.45f * gold);
+        a.skyHorizon = glm::mix(a.skyHorizon, glm::vec3(0.95f, 0.52f, 0.28f), 0.62f * gold);
+    }
     atmosphere_ = a;
 }
 
+/// The ground around a city when there is no procedural terrain: calm countryside. Season, weather and view distances are shared.
+static TerrainSettings GroundOf(const Scene& scene) {
+    TerrainSettings t = scene.terrain;
+    if (scene.city.enabled) {
+        if (!t.enabled) {
+            TerrainSettings calm;
+            calm.seed = scene.city.seed;
+            calm.hillHeight = 9.0f;
+            calm.mountainAmount = calm.cliffAmount = calm.landmarkHills = 0.0f;
+            calm.riverAmount = calm.seaAmount = calm.lakeSize = calm.pondAmount = 0.0f;
+            calm.paths = false;
+            double v[64] = {};
+            int n = 0;
+            VisitTerrainShape(calm, [&](auto& q) { v[n++] = static_cast<double>(q); });
+            n = 0;
+            VisitTerrainShape(t, [&](auto& q) { q = static_cast<std::decay_t<decltype(q)>>(v[n++]); });
+            t.seed = calm.seed;
+            t.infinite = true;
+            t.baseSizeMeters = scene.city.sizeMeters + (scene.city.infinite ? 0.0f : 500.0f);
+        } else {
+            t.infinite = t.infinite || scene.city.infinite;
+            t.baseSizeMeters = std::max(t.baseSizeMeters, scene.city.sizeMeters + 200.0f);
+        }
+    }
+    t.enabled = true;
+    ClampTerrainSettings(t);
+    return t;
+}
+
 void SyncTerrain(Scene& scene) {
-    if (!scene.terrain.enabled) {
+    if (!scene.terrain.enabled && !scene.city.enabled) {
         scene.terrainWorld.reset();
         return;
     }
     ClampTerrainSettings(scene.terrain);
-    if (!scene.terrainWorld || !SameTerrainShape(scene.terrainWorld->Generator().Settings(), scene.terrain)) {
-        scene.terrainWorld = std::make_shared<TerrainWorld>(scene.terrain);
+    ClampCitySettings(scene.city);
+    const TerrainSettings ground = GroundOf(scene);
+    std::shared_ptr<CityWorld> city = scene.terrainWorld ? scene.terrainWorld->City() : nullptr;
+    const bool sameCity = scene.city.enabled ? city && SameCityShape(city->Plan().Settings(), scene.city) : !city;
+    if (!sameCity) city = scene.city.enabled ? std::make_shared<CityWorld>(scene.city) : nullptr;
+    if (city) city->ApplyLive(scene.city);
+    if (!scene.terrainWorld || !sameCity || !SameTerrainShape(scene.terrainWorld->Generator().Settings(), ground)) {
+        scene.terrainWorld = std::make_shared<TerrainWorld>(ground, city);
     } else {
-        scene.terrainWorld->ApplyLook(scene.terrain);
+        scene.terrainWorld->ApplyLook(ground);
     }
 }
 

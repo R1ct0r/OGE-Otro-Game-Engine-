@@ -2,6 +2,7 @@
 
 #include "ui/editor_ui.hpp"
 
+#include "procgen/city_world.hpp"
 #include "procgen/terrain_world.hpp"
 #include "ui/editor_ui_internal.hpp"
 #include "ui/ui_theme.hpp"
@@ -28,7 +29,149 @@ bool Percent(const char* label, float& v, float hi, const char* help) {
     return changed;
 }
 
+/// Season, weather and views are the same for the terrain and the city.
+bool ClimateControls(TerrainSettings& d) {
+    bool look = false;
+    ImGui::SetNextItemWidth(104.0f);
+    look |= ImGui::Combo("Estación", &d.season, "Primavera\0Verano\0Otoño\0Invierno\0");
+    look |= ImGui::Checkbox("Cambia sola en el juego##Season", &d.seasonAuto);
+    if (d.seasonAuto) look |= Slider("Duración##Season", d.seasonMinutes, 0.5f, 120.0f, "%.1f min", "Minutos de juego de cada estación");
+    ImGui::SetNextItemWidth(104.0f);
+    look |= ImGui::Combo("Clima", &d.weather, "Despejado\0Nublado\0Lluvia\0Tormenta\0Niebla\0Nieve\0");
+    look |= ImGui::Checkbox("Cambia solo en el juego##Weather", &d.weatherAuto);
+    if (d.weatherAuto) look |= Slider("Duración##Weather", d.weatherMinutes, 0.5f, 60.0f, "%.1f min", "Minutos de juego de cada clima");
+    look |= Percent("Bruma", d.haze, 1.0f, "Bruma suave a lo lejos");
+    look |= Percent("Viento", d.windStrength, 1.0f, "Movimiento de árboles y pasto");
+    return look;
+}
+
+bool ViewControls(TerrainSettings& d) {
+    bool look = false;
+    look |= Slider("Vista", d.viewDistance, 300.0f, 2500.0f, "%.0f m", "Hasta dónde se ve el terreno");
+    look |= Slider("Vista árboles", d.treeDistance, 120.0f, 800.0f, "%.0f m", "Hasta dónde se ven los árboles");
+    look |= Slider("Vista pasto", d.grassDistance, 0.0f, 100.0f, "%.0f m", "Hasta dónde se ve el pasto");
+    return look;
+}
+
 } // namespace
+
+/// Everything except the shape goes straight to the scene.
+void EditorUI::ApplyTerrainLook(Scene& scene) {
+    if (!scene.terrain.enabled && !scene.city.enabled) return;
+    // Everything except the shape goes straight to the scene
+    TerrainSettings now = terrainDraft_;
+    TerrainSettings shape = scene.terrain;
+    float values[64] = {};
+    int n = 0;
+    VisitTerrainShape(shape, [&](auto& v) { values[n++] = static_cast<float>(v); });
+    const int32_t seed = shape.seed;
+    n = 0;
+    VisitTerrainShape(now, [&](auto& v) { v = static_cast<std::remove_reference_t<decltype(v)>>(values[n++]); });
+    now.seed = seed;
+    now.baseSizeMeters = scene.terrain.baseSizeMeters;
+    scene.terrain = now;
+    terrainSeen_ = now;
+}
+
+void EditorUI::DrawCityTab(Scene& scene, UIActions& actions) {
+    if (!(scene.city == citySeen_)) { // Another project, Ctrl+Z...
+        citySeen_ = scene.city;
+        cityDraft_ = scene.city;
+    }
+    CitySettings& d = cityDraft_;
+    const bool pending = !scene.city.enabled || !SameCityShape(d, scene.city);
+    ImGui::PushStyleColor(ImGuiCol_Button, pending ? ImVec4(0.22f, 0.42f, 0.58f, 1.0f) : ImVec4(0.20f, 0.27f, 0.33f, 1.0f));
+    bool generate = ImGui::Button("Generar Ciudad", ImVec2(-1.0f, 30.0f));
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Crea la ciudad con los parámetros de abajo.\nLos autos y los peatones aparecen al jugar (P).");
+    if (scene.city.enabled) {
+        if (scene.terrainWorld && scene.terrainWorld->City() && scene.terrainWorld->City()->Busy()) ImGui::TextDisabled("Generando...");
+        else if (pending) ImGui::TextColored(ImVec4(1.0f, 0.80f, 0.42f, 1.0f), "Hay cambios sin generar");
+    }
+    ImGui::SetNextItemWidth(150.0f);
+    int kind = d.kind;
+    if (ImGui::Combo("Tipo", &kind, "Suburbio tranquilo\0Pueblo\0Ciudad mediana\0Gran ciudad moderna\0Ciudad de neón\0Puerto industrial\0A medida\0")) ApplyCityKind(d, static_cast<CityKind>(kind));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cada tipo mezcla barrios distintos. Puedes retocarlos abajo.");
+    ImGui::SetNextItemWidth(104.0f);
+    ImGui::InputInt("##CitySeed", &d.seed, 0);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("La misma semilla siempre da la misma ciudad.");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Otra ciudad")) {
+        d.seed = static_cast<int32_t>((static_cast<uint32_t>(d.seed) * 1103515245u + 12345u + static_cast<uint32_t>(ImGui::GetFrameCount())) % 1000000u);
+        generate = true;
+    }
+    Slider("Tamaño", d.sizeMeters, 300.0f, 2000.0f, "%.0f m", "Más grande: centro más amplio y barrios más extensos");
+    ImGui::Checkbox("Ciudad sin fin", &d.infinite);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Desactivado: la ciudad termina y la rodea el terreno");
+
+    if (ImGui::CollapsingHeader("Barrios")) {
+        static const char* kNames[kCityDistrictCount] = {"Suburbio", "Popular", "Residencial", "Comercial", "Centro antiguo", "Centro moderno", "Industrial", "Hoteles y neón"};
+        for (size_t i = 0; i < kCityDistrictCount; ++i) {
+            if (Percent(kNames[i], d.districtAmount[i], 1.0f, "Presencia de este barrio (0 = no aparece)")) d.kind = static_cast<int32_t>(CityKind::Custom);
+        }
+    }
+    if (ImGui::CollapsingHeader("Calles y edificios")) {
+        Slider("Manzanas", d.blockSize, 76.0f, 130.0f, "%.0f m", "Lado de cada manzana");
+        ImGui::SetNextItemWidth(104.0f);
+        ImGui::SliderInt("Avenidas", &d.avenueEvery, 2, 8, "cada %d", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cada cuántas calles hay una avenida");
+        Percent("Curvas", d.curves, 1.0f, "Calles menos rectas");
+        Percent("Cuestas", d.hills, 1.0f, "Desnivel de las calles");
+        Percent("Peatonales", d.promenades, 1.0f, "Calles convertidas en paseo, sin autos");
+        Percent("Altura##City", d.buildingHeight, 2.0f, "Altura de los edificios");
+        Percent("Parques", d.parks, 2.0f, "Cantidad de parques y plazas");
+        Percent("Árboles##City", d.trees, 2.0f, "Árboles de las calles y jardines");
+        Percent("Mobiliario", d.furniture, 2.0f, "Bancos, papeleras, paradas, hidrantes...");
+        Percent("Estacionados", d.parkedCars, 1.0f, "Autos estacionados");
+    }
+    bool live = false; // Changes that need no regeneration
+    if (ImGui::CollapsingHeader("Tráfico y peatones", ImGuiTreeNodeFlags_DefaultOpen)) {
+        live |= Percent("Autos", d.traffic, 2.0f, "Cantidad de autos que circulan");
+        live |= Percent("Velocidad", d.trafficSpeed, 2.0f, "Velocidad de los autos");
+        live |= Percent("Peatones", d.pedestrians, 2.0f, "Cantidad de peatones");
+        live |= ImGui::Checkbox("Semáforos", &d.trafficLights);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Desactivado: quedan en amarillo intermitente y los autos se ceden el paso");
+        if (d.trafficLights) live |= Slider("Luz verde", d.greenSeconds, 4.0f, 30.0f, "%.0f s", "Segundos de luz verde");
+    }
+    if (ImGui::CollapsingHeader("Día y noche", ImGuiTreeNodeFlags_DefaultOpen)) {
+        live |= Slider("Hora", d.hour, 0.0f, 23.9f, "%.1f h", "Hora del día");
+        live |= ImGui::Checkbox("El tiempo pasa en el juego", &d.hourAuto);
+        if (d.hourAuto) live |= Slider("Día completo", d.dayMinutes, 1.0f, 120.0f, "%.0f min", "Minutos de juego que dura un día");
+        live |= Percent("Luces", d.nightLights, 2.0f, "Intensidad de las luces de noche");
+    }
+    bool look = false;
+    if (ImGui::CollapsingHeader("Estación y clima")) look |= ClimateControls(terrainDraft_);
+    if (ImGui::CollapsingHeader("Rendimiento")) look |= ViewControls(terrainDraft_);
+    if (look) ApplyTerrainLook(scene);
+
+    if (live && scene.city.enabled) {
+        CitySettings& c = scene.city;
+        c.traffic = d.traffic;
+        c.trafficSpeed = d.trafficSpeed;
+        c.pedestrians = d.pedestrians;
+        c.trafficLights = d.trafficLights;
+        c.greenSeconds = d.greenSeconds;
+        c.hour = d.hour;
+        c.hourAuto = d.hourAuto;
+        c.dayMinutes = d.dayMinutes;
+        c.nightLights = d.nightLights;
+        citySeen_ = c;
+    }
+    if (generate) {
+        d.enabled = true;
+        ClampCitySettings(d);
+        scene.city = citySeen_ = d;
+        actions.physicsRebuildRequested = true;
+    }
+    if (scene.city.enabled) {
+        ImGui::Spacing();
+        if (ImGui::Button("Quitar Ciudad", ImVec2(-1.0f, 0.0f))) {
+            scene.city.enabled = d.enabled = false;
+            citySeen_ = scene.city;
+            actions.physicsRebuildRequested = true;
+        }
+    }
+}
 
 void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActions& actions) {
     if (!(scene.terrain == terrainSeen_)) { // Another project, Ctrl+Z...
@@ -48,7 +191,8 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
         ImGui::TextColored(ImVec4(0.66f, 0.92f, 0.62f, 1.0f), "Generadores Procedurales");
         ImGui::SameLine(kPanelW - 34.0f);
         if (ImGui::SmallButton(proceduralExpanded_ ? " - " : " + ")) proceduralExpanded_ = !proceduralExpanded_;
-        if (proceduralExpanded_) {
+        const bool tabs = proceduralExpanded_ && ImGui::BeginTabBar("##ProceduralTabs");
+        if (tabs && ImGui::BeginTabItem("Terreno")) {
             TerrainSettings& d = terrainDraft_;
             const bool pending = !scene.terrain.enabled || !SameTerrainShape(d, scene.terrain) || d.baseSizeMeters != scene.terrain.baseSizeMeters;
             ImGui::PushStyleColor(ImGuiCol_Button, pending ? ImVec4(0.22f, 0.50f, 0.28f, 1.0f) : ImVec4(0.20f, 0.30f, 0.23f, 1.0f));
@@ -117,38 +261,13 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
                 look |= Percent("Alto del pasto", d.grassHeight, 2.0f, "Altura del pasto");
             }
             if (ImGui::CollapsingHeader("Estación y clima")) {
-                ImGui::SetNextItemWidth(104.0f);
-                look |= ImGui::Combo("Estación", &d.season, "Primavera\0Verano\0Otoño\0Invierno\0");
-                look |= ImGui::Checkbox("Cambia sola en el juego##Season", &d.seasonAuto);
-                if (d.seasonAuto) look |= Slider("Duración##Season", d.seasonMinutes, 0.5f, 120.0f, "%.1f min", "Minutos de juego de cada estación");
-                ImGui::SetNextItemWidth(104.0f);
-                look |= ImGui::Combo("Clima", &d.weather, "Despejado\0Nublado\0Lluvia\0Tormenta\0Niebla\0Nieve\0");
-                look |= ImGui::Checkbox("Cambia solo en el juego##Weather", &d.weatherAuto);
-                if (d.weatherAuto) look |= Slider("Duración##Weather", d.weatherMinutes, 0.5f, 60.0f, "%.1f min", "Minutos de juego de cada clima");
-                look |= Percent("Bruma", d.haze, 1.0f, "Bruma suave a lo lejos");
-                look |= Percent("Viento", d.windStrength, 1.0f, "Movimiento de árboles y pasto");
+                look |= ClimateControls(d);
             }
             if (ImGui::CollapsingHeader("Rendimiento")) {
-                look |= Slider("Vista", d.viewDistance, 300.0f, 2500.0f, "%.0f m", "Hasta dónde se ve el terreno");
-                look |= Slider("Vista árboles", d.treeDistance, 120.0f, 800.0f, "%.0f m", "Hasta dónde se ven los árboles");
-                look |= Slider("Vista pasto", d.grassDistance, 0.0f, 100.0f, "%.0f m", "Hasta dónde se ve el pasto");
+                look |= ViewControls(d);
             }
 
-            if (look && scene.terrain.enabled) {
-                // Everything except the shape goes straight to the scene
-                TerrainSettings now = d;
-                TerrainSettings shape = scene.terrain;
-                float values[64] = {};
-                int n = 0;
-                VisitTerrainShape(shape, [&](auto& v) { values[n++] = static_cast<float>(v); });
-                const int32_t seed = shape.seed;
-                n = 0;
-                VisitTerrainShape(now, [&](auto& v) { v = static_cast<std::remove_reference_t<decltype(v)>>(values[n++]); });
-                now.seed = seed;
-                now.baseSizeMeters = scene.terrain.baseSizeMeters;
-                scene.terrain = now;
-                terrainSeen_ = now;
-            }
+            if (look) ApplyTerrainLook(scene);
             if (generate) {
                 d.enabled = true;
                 ClampTerrainSettings(d);
@@ -165,7 +284,13 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
                     actions.physicsRebuildRequested = true;
                 }
             }
+            ImGui::EndTabItem();
         }
+        if (tabs && ImGui::BeginTabItem("Ciudad")) {
+            DrawCityTab(scene, actions);
+            ImGui::EndTabItem();
+        }
+        if (tabs) ImGui::EndTabBar();
     }
     ImGui::End();
 }

@@ -3,6 +3,7 @@
 #include "character/als_animator.hpp"
 #include "character/character_data.hpp"
 #include "cinematics/cinematic_data.hpp"
+#include "procgen/city_settings.hpp"
 #include "procgen/terrain_settings.hpp"
 #include <cmath>
 #include <cstdint>
@@ -1207,7 +1208,8 @@ struct Scene {
     Ps2RainSettings rain;
     OgreRenderSettings ogreSettings;
     TerrainSettings terrain;                    // Procedural terrain (Generadores Procedurales)
-    std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain, kept in step by SyncTerrain()
+    CitySettings city;                          // Procedural city
+    std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain and city, kept in step by SyncTerrain()
     bool fegoSimulationActive = true;
     ThirdPersonCameraConfig thirdPersonCamera;
     std::vector<MeshAsset> meshAssets;

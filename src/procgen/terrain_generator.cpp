@@ -1,5 +1,6 @@
 #include "procgen/terrain_generator.hpp"
 
+#include "procgen/city_plan.hpp"
 #include "procgen/terrain_noise.hpp"
 #include <algorithm>
 #include <cmath>
@@ -149,7 +150,7 @@ void ClampTerrainSettings(TerrainSettings& s) {
     c(s.grassDistance, 0.0f, 100.0f);
 }
 
-TerrainGenerator::TerrainGenerator(const TerrainSettings& settings) : s_(settings) {
+TerrainGenerator::TerrainGenerator(const TerrainSettings& settings, std::shared_ptr<const CityPlan> city) : s_(settings), city_(std::move(city)) {
     ClampTerrainSettings(s_);
     seed_ = static_cast<uint32_t>(s_.seed) * 7919u + 17u;
     nodeSpacing_ = Lerp(330.0f, 150.0f, s_.pathDensity);
@@ -795,9 +796,29 @@ std::shared_ptr<const TerrainGenerator::Context> TerrainGenerator::Gather(const 
 
 TerrainSample TerrainGenerator::Sample(const glm::vec2& p, const Context& ctx) const {
     TerrainSample out;
-    out.height = BaseHeight(p, ctx, out);
-    ApplyWater(p, ctx, out);
-    ApplyPaths(p, ctx, out);
+    const float city = city_ ? city_->Mask(p) : 0.0f;
+    if (city < 1.0f) {
+        out.height = BaseHeight(p, ctx, out);
+        ApplyWater(p, ctx, out);
+        ApplyPaths(p, ctx, out);
+        if (city <= 0.0f) return out;
+    } else {
+        out.temperature = out.humidity = 0.5f;
+        out.biome[0] = 1.0f;
+    }
+    out.height = Lerp(out.height, city_->StreetHeight(p), city);
+    if (city > 0.3f) {
+        out.waterLevel = -1e9f;
+        out.shore = 1e9f;
+        out.swimmable = false;
+        out.flow = glm::vec2(0.0f);
+    }
+    float inside = 0.0f;
+    if (city > 0.9f && city_->Covered(p, inside)) {
+        out.path = 1.0f;
+        out.pathDist = 0.0f;
+        out.cityDrop = 0.9f;
+    }
     return out;
 }
 

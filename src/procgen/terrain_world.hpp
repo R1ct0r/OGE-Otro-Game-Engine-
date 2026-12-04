@@ -19,6 +19,7 @@
 namespace oge {
 
 struct Scene;
+class CityWorld;
 
 inline constexpr int kTerrainQuads = 64;            // Quads per tile side, at every level of detail
 inline constexpr float kTerrainChunk = 64.0f;       // Side of the finest tile (1 m quads): also the physics chunk
@@ -105,22 +106,26 @@ struct TerrainAtmosphere {
     float veil = 0.0f;                              // Fog that also hides the sky
     float hazeStart = 200.0f, hazeEnd = 1300.0f;
     float wind = 0.5f;
+    float night = 0.0f;                             // Only with a city: it has its own clock
+    glm::vec3 dayTint{1.0f};                        // Part of lightTint due to the hour
 };
 
 class TerrainWorld {
 public:
-    explicit TerrainWorld(const TerrainSettings& settings);
+    explicit TerrainWorld(const TerrainSettings& settings, std::shared_ptr<CityWorld> city = nullptr);
     ~TerrainWorld();
     TerrainWorld(const TerrainWorld&) = delete;
     TerrainWorld& operator=(const TerrainWorld&) = delete;
 
     const TerrainSettings& Settings() const { return settings_; }
     const TerrainGenerator& Generator() const { return *generator_; }
+    /// Null without a city.
+    const std::shared_ptr<CityWorld>& City() const { return city_; }
     /// Season, weather, view distances... (nothing that changes the ground).
     void ApplyLook(const TerrainSettings& settings);
 
     /// Once per frame: chooses what is visible and asks for what is missing. timeSeconds drives season and weather.
-    void Update(const glm::vec3& eye, float timeSeconds, bool playing);
+    void Update(const glm::vec3& eye, float timeSeconds, bool playing, const glm::vec3& look = glm::vec3(1.0f, 0.0f, 0.0f));
     const std::vector<std::shared_ptr<const TerrainTile>>& Tiles() const { return tiles_; }
     const std::vector<std::shared_ptr<const TerrainCell>>& Cells() const { return cells_; }
     const std::vector<std::shared_ptr<const TerrainCell>>& GrassCells() const { return grass_; }
@@ -170,10 +175,11 @@ private:
     void UpdateAtmosphere(float timeSeconds, bool playing);
 
     TerrainSettings settings_, applied_;
+    std::shared_ptr<CityWorld> city_;
     std::unique_ptr<TerrainGenerator> generator_;
     bool unbounded_ = false;
     uint32_t frame_ = 0;
-    float lastTime_ = -1.0f, playClock_ = 0.0f;
+    float lastTime_ = -1.0f, lastDt_ = 0.0f, playClock_ = 0.0f;
     int weatherSlot_ = -1; // Period the automatic weather was chosen for
     float season_ = 1.0f;
     std::array<float, kTerrainWeatherCount> weather_{};
