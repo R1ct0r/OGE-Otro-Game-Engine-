@@ -3,6 +3,7 @@
 #include "ui/editor_ui.hpp"
 
 #include "physics/zego_cloth.hpp"
+#include "physics/zego_live.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -174,6 +175,22 @@ void EditorUI::DrawInspectorTabZego(InspectorTabContext& ctx) {
             }
             if (custom) z.preset = ZegoClothPreset::Custom;
 
+            ImGui::SeparatorText("En el juego");
+            ImGui::Checkbox("Los personajes la empujan", &z.liveInteraction);
+            if (z.liveInteraction) {
+                if (z.bake) {
+                    ImGui::SetNextItemWidth(150.0f);
+                    ImGui::SliderFloat("Volver al horneado", &z.liveFollow, 0.0f, 1.0f, "%.2f");
+                    hint("Al jugar, la tela sigue su movimiento horneado; cuando alguien la toca se aparta y luego vuelve. "
+                         "Bajo = vuelve despacio (más suelta), alto = vuelve rápido.");
+                } else {
+                    hint("Sin hornear: al empezar el juego la tela ya aparece asentada y reacciona libremente "
+                         "(gravedad, viento, choques). Hornear con ZOZO le da un movimiento de más calidad.");
+                }
+            } else {
+                hint("La tela solo reproduce su horneado (no reacciona al personaje).");
+            }
+
             if (z.bake) {
                 if (ZegoBakeIsStale(scene, obj)) {
                     wrapped(kWarn, "La tela o la escena cambió desde el último horneado. Vuelve a hornear para ver los cambios.");
@@ -282,6 +299,34 @@ void EditorUI::DrawInspectorTabZego(InspectorTabContext& ctx) {
         if (!st.lastMessage.empty()) {
             wrapped(st.lastIsError ? kErr : kOk, st.lastMessage);
         }
+    }
+
+    // ---- ZEGO Vivo: real-time cloth in game ----
+    if (ImGui::CollapsingHeader("Telas en el juego (tiempo real)")) {
+        ZegoGlobalSettings& g = scene.zegoGlobal;
+        hint("Con P o en el juego exportado, los personajes, NPCs y objetos en movimiento empujan las telas. "
+             "Una tela solo se calcula cuando alguien se le acerca (se adelanta a su llegada); el resto del tiempo "
+             "no consume nada.");
+        int lq = std::clamp(g.liveQuality, 0, kZegoLiveQualityCount - 1);
+        ImGui::SetNextItemWidth(-90.0f);
+        if (ImGui::BeginCombo("Calidad##vivo", ZegoLiveQualityLabel(lq))) {
+            for (int i = 0; i < kZegoLiveQualityCount; ++i) {
+                if (ImGui::Selectable(ZegoLiveQualityLabel(i), i == lq)) g.liveQuality = i;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderInt("Telas a la vez", &g.liveMaxActive, 1, 32);
+        hint("Máximo de telas calculándose al mismo tiempo; las demás esperan (siguen su horneado).");
+        ImGui::SetNextItemWidth(150.0f);
+        ImGui::SliderFloat("Distancia máx.", &g.liveMaxDistance, 5.0f, 150.0f, "%.0f m");
+        hint("Las telas más lejos de la cámara no se calculan.");
+        ImGui::Checkbox("Asentar telas sin hornear al empezar", &g.livePresettle);
+        int liveCount = 0;
+        for (const auto& o : scene.objects) {
+            if (o.zego.enabled && o.zego.liveInteraction) ++liveCount;
+        }
+        ImGui::TextDisabled("Telas que reaccionan en el juego: %d", liveCount);
     }
     ImGui::EndTabItem();
 }

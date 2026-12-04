@@ -595,6 +595,9 @@ struct ZegoClothData {
     float friction = 0.5f;
     float thicknessMm = 2.0f;    // Contact gap in millimeters
     ZegoPinMode pinMode = ZegoPinMode::None;
+    // In game (play mode / exported games): characters and moving bodies push the cloth in real time.
+    bool liveInteraction = true;
+    float liveFollow = 0.6f;     // 0..1: how strongly a baked cloth returns to its ZOZO motion after a push
     std::shared_ptr<const ZegoBakeCache> bake;
 };
 
@@ -608,6 +611,11 @@ struct ZegoGlobalSettings {
     bool floorAuto = true;         // Floor height from the lowest obstacle (or below the cloth)
     float floorZ = 0.0f;
     std::string solverPath;        // Optional override of the ZOZO bundle folder
+    // ZEGO Vivo (real-time cloth in game)
+    int liveQuality = 1;           // 0 = Ligera, 1 = Equilibrada, 2 = Alta
+    int liveMaxActive = 8;         // Cloths simulated at the same time (the rest wait asleep)
+    float liveMaxDistance = 35.0f; // Cloths farther than this from the camera never wake
+    bool livePresettle = true;     // Unbaked cloths start already settled (hanging / draped)
 };
 
 struct GodRayData {

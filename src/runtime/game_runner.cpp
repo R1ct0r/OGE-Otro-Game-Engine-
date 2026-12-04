@@ -417,7 +417,8 @@ void StepPlaySimulation(
     AudioEngine* audio,
     const Camera* listenerCamera,
     FegoFluidWorld* fegoFluids,
-    BogeBlastWorld* bogeBlast
+    BogeBlastWorld* bogeBlast,
+    ZegoLiveWorld* zegoLive
 ) {
     StepInteractTriggerAnimations(scene, dt);
     SyncLockedTriggersToObjects(scene);
@@ -443,6 +444,11 @@ void StepPlaySimulation(
     if (fegoFluids) {
         fegoFluids->Step(scene, &physics, dt, static_cast<float>(physics.ElapsedSimulationTime()));
         fegoFluids->ApplyBuoyancyToBodies(scene, physics, dt);
+    }
+
+    if (zegoLive) {
+        // ZEGO Vivo: cloth reacts to characters / moving bodies (after they moved this frame)
+        zegoLive->Step(scene, dt, listenerCamera ? listenerCamera->Position() : glm::vec3(0.0f));
     }
 
     if (audio) {

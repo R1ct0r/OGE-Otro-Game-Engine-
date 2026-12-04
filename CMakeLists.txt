@@ -194,6 +194,8 @@ add_library(OGE_Core STATIC
     src/physics/fego_fluid.cpp
     src/physics/zego_cloth.hpp
     src/physics/zego_cloth.cpp
+    src/physics/zego_live.hpp
+    src/physics/zego_live.cpp
     src/environment/env_systems.hpp
     src/environment/env_systems.cpp
     src/audio/audio_engine.hpp
@@ -324,6 +326,7 @@ add_executable(OGE_Tests
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp
     src/tests/test_zego.cpp
+    src/tests/test_zego_live.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

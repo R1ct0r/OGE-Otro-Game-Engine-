@@ -1307,6 +1307,28 @@ bool ParseV2OrV3Payload(
                 parsed.objects[i].zego = std::move(z);
             }
         }
+        if (layout >= 2) {
+            int32_t lq = 1, lmax = 8;
+            uint8_t presB = 1;
+            if (!reader.ReadPod(lq) || !reader.ReadPod(lmax) || !reader.ReadPod(zg.liveMaxDistance) || !reader.ReadPod(presB)) {
+                SetError(outError, "Datos de ZEGO Vivo corruptos.");
+                return false;
+            }
+            zg.liveQuality = std::clamp(static_cast<int>(lq), 0, 2);
+            zg.liveMaxActive = std::clamp(static_cast<int>(lmax), 1, 64);
+            zg.liveMaxDistance = std::clamp(zg.liveMaxDistance, 2.0f, 500.0f);
+            zg.livePresettle = (presB != 0);
+            for (auto& o : parsed.objects) {
+                if (!o.zego.enabled) continue;
+                uint8_t liveB = 1;
+                if (!reader.ReadPod(liveB) || !reader.ReadPod(o.zego.liveFollow)) {
+                    SetError(outError, "Datos de ZEGO Vivo corruptos.");
+                    return false;
+                }
+                o.zego.liveInteraction = (liveB != 0);
+                o.zego.liveFollow = std::clamp(o.zego.liveFollow, 0.0f, 1.0f);
+            }
+        }
     }
     return true;
 }
@@ -1845,7 +1867,7 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     // v23: ZEGO cloth settings + baked cloth caches (positions quantized to 16 bits inside the bake bounds)
     {
         const auto& zg = scene.zegoGlobal;
-        payload.WritePod(static_cast<uint32_t>(1)); // ZEGO block layout
+        payload.WritePod(static_cast<uint32_t>(2)); // ZEGO block layout (2: + ZEGO Vivo settings)
         payload.WritePod(static_cast<int32_t>(zg.quality));
         payload.WritePod(zg.windSpeed);
         payload.WritePod(zg.windAngleDeg);
@@ -1898,6 +1920,16 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
                 q[i * 3 + 2] = static_cast<uint16_t>(std::lround(t.z * 65535.0f));
             }
             payload.WriteBytes(q.data(), q.size() * sizeof(uint16_t));
+        }
+        // Layout 2: ZEGO Vivo (real-time cloth in game)
+        payload.WritePod(static_cast<int32_t>(zg.liveQuality));
+        payload.WritePod(static_cast<int32_t>(zg.liveMaxActive));
+        payload.WritePod(zg.liveMaxDistance);
+        payload.WritePod(static_cast<uint8_t>(zg.livePresettle ? 1 : 0));
+        for (const auto& obj : scene.objects) {
+            if (!obj.zego.enabled) continue;
+            payload.WritePod(static_cast<uint8_t>(obj.zego.liveInteraction ? 1 : 0));
+            payload.WritePod(obj.zego.liveFollow);
         }
     }
 

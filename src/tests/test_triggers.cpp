@@ -399,10 +399,10 @@ int RunPegoDemoFilesGenerator(const std::string& outputFolder) {
             return 1;
         }
         oge::EvaluateSceneAtFrame(demo, demo.timeline.frameStart);
-        std::string bakeMsg;
-        if (BakeZegoSceneBlocking(demo, bakeMsg)) {
+        std::string bakeMsg = "se simula en el juego";
+        if (oge::ZegoDemoNeedsBake(i) && BakeZegoSceneBlocking(demo, bakeMsg)) {
             std::cout << "[OGE] " << bakeMsg << "\n";
-        } else {
+        } else if (oge::ZegoDemoNeedsBake(i)) {
             std::cout << "[OGE] Demo ZEGO sin hornear (" << bakeMsg << "): hornea desde la pestana ZEGO.\n";
         }
         demo.timeline.currentFrame = demo.timeline.frameStart;

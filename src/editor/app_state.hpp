@@ -67,6 +67,7 @@ struct AppState {
     oge::BogeBlastWorld bogeBlast;
     oge::FegoFluidWorld fegoFluids;
     oge::ZegoBakeRunner zegoBaker; // ZEGO cloth bakes (ZOZO solver in the background)
+    oge::ZegoLiveWorld zegoLive;   // ZEGO Vivo: real-time cloth in play mode
     oge::AudioEngine audio;
     oge::OgreMaterialLibrary materials;
     oge::TextureManager textures;
@@ -278,6 +279,10 @@ struct AppState {
             a.zegoGlobal.invisibleFloor != b.zegoGlobal.invisibleFloor ||
             a.zegoGlobal.floorAuto != b.zegoGlobal.floorAuto ||
             std::abs(a.zegoGlobal.floorZ - b.zegoGlobal.floorZ) > 1e-4f ||
+            a.zegoGlobal.liveQuality != b.zegoGlobal.liveQuality ||
+            a.zegoGlobal.liveMaxActive != b.zegoGlobal.liveMaxActive ||
+            std::abs(a.zegoGlobal.liveMaxDistance - b.zegoGlobal.liveMaxDistance) > 1e-3f ||
+            a.zegoGlobal.livePresettle != b.zegoGlobal.livePresettle ||
             a.rain.enabled != b.rain.enabled ||
             std::abs(a.rain.intensity - b.rain.intensity) > 1e-3f ||
             std::abs(a.rain.fallSpeed - b.rain.fallSpeed) > 1e-2f ||
@@ -358,6 +363,8 @@ struct AppState {
                 std::abs(oa.zego.strainLimit - ob.zego.strainLimit) > 1e-5f ||
                 std::abs(oa.zego.friction - ob.zego.friction) > 1e-4f ||
                 std::abs(oa.zego.thicknessMm - ob.zego.thicknessMm) > 1e-4f ||
+                oa.zego.liveInteraction != ob.zego.liveInteraction ||
+                std::abs(oa.zego.liveFollow - ob.zego.liveFollow) > 1e-4f ||
                 oa.boge.enabled != ob.boge.enabled ||
                 oa.boge.complexity != ob.boge.complexity ||
                 oa.boge.fragmentCount != ob.boge.fragmentCount ||
@@ -1501,6 +1508,7 @@ struct AppState {
         textures.ResetAllVideosToStart();
         audio.ResetPlaySessionAudio(scene);
         characterSession.Reset(scene);
+        zegoLive.Clear();
         statusMessage.clear();
     }
 
@@ -1531,6 +1539,7 @@ struct AppState {
         textures.ResetAllVideosToStart();
         audio.ResetPlaySessionAudio(scene);
         characterSession.Reset(scene);
+        zegoLive.Clear();
 
         statusMessage = "Modo Prueba finalizado";
         statusIsError = false;

@@ -972,16 +972,88 @@ void BuildZegoClothDemo(Scene& s) {
     }
 }
 
+// ZEGO Vivo: laundry on a clothesline and a strip curtain the character walks through (real time, no bake).
+void BuildZegoLiveDemo(Scene& s) {
+    s.name = "ZEGO 2 - Tendedero y Cortina de Tiras (en el juego)";
+    s.cameraTarget = glm::vec3(0.0f, 0.3f, 1.1f);
+    s.cameraDistance = 10.5f;
+    s.cameraYaw = -1.15f;
+    s.cameraPitch = 0.32f;
+    s.zegoGlobal.windSpeed = 2.0f;
+    s.zegoGlobal.windAngleDeg = 90.0f; // Gentle breeze towards +Y
+    s.zegoGlobal.liveMaxActive = 12;
+    SceneBuilder b(s);
+    b.Box("Suelo", {0.0f, 0.0f, -0.1f}, {7.0f, 7.0f, 0.1f}, {0.47f, 0.50f, 0.42f}, MotionType::Static);
+    AddSun(b);
+
+    auto cylinder = [&](const std::string& name, const glm::vec3& pos, float radius, float halfLen, const glm::quat& rot,
+                        const glm::vec3& color) {
+        SceneObject o;
+        o.shape = ShapeType::Cylinder;
+        o.motion = MotionType::Static;
+        o.physicsEnabled = true;
+        o.halfExtents = glm::vec3(radius, radius, halfLen);
+        o.color = o.initialColor = color;
+        o.InferPegoTypeFromLegacy();
+        b.Push(std::move(o), name, pos, rot);
+    };
+
+    // 1. Doorway with a strip curtain (y = -1.5): the character walks through the strips
+    const glm::vec3 frameColor(0.55f, 0.40f, 0.26f);
+    b.Box("Marco - Poste Izq.", {-0.85f, -1.5f, 1.2f}, {0.1f, 0.12f, 1.2f}, frameColor, MotionType::Static);
+    b.Box("Marco - Poste Der.", {0.85f, -1.5f, 1.2f}, {0.1f, 0.12f, 1.2f}, frameColor, MotionType::Static);
+    b.Box("Marco - Dintel", {0.0f, -1.5f, 2.48f}, {0.95f, 0.12f, 0.08f}, frameColor, MotionType::Static);
+    const float stripLen = 2.2f, stripWidth = 0.3f;
+    for (int i = 0; i < 5; ++i) {
+        const float x = -0.6f + 0.3f * static_cast<float>(i);
+        SceneObject& strip = AddZegoCloth(s, b, "Tira " + std::to_string(i + 1) + " (cortina de tiras)",
+                                          {x, -1.5f, 2.38f - stripLen * 0.5f}, stripLen, 20, true,
+                                          ZegoClothPreset::Leather, ZegoPinMode::TopEdge,
+                                          (i % 2 == 0) ? glm::vec3(0.30f, 0.55f, 0.85f) : glm::vec3(0.85f, 0.88f, 0.92f));
+        strip.scale = strip.localScale = glm::vec3(stripWidth / stripLen * 0.97f, 1.0f, 1.0f);
+    }
+
+    // 2. Clothesline (y = 2): two poles, a rope and four pieces of laundry hanging from it
+    const glm::quat alongX = glm::angleAxis(glm::radians(90.0f), glm::vec3(0, 1, 0));
+    cylinder("Poste Tendedero Izq.", {-3.2f, 2.0f, 1.1f}, 0.05f, 1.1f, glm::quat(1, 0, 0, 0), {0.62f, 0.62f, 0.66f});
+    cylinder("Poste Tendedero Der.", {3.2f, 2.0f, 1.1f}, 0.05f, 1.1f, glm::quat(1, 0, 0, 0), {0.62f, 0.62f, 0.66f});
+    cylinder("Cuerda del Tendedero", {0.0f, 2.0f, 2.1f}, 0.012f, 3.2f, alongX, {0.92f, 0.90f, 0.85f});
+    struct Laundry {
+        const char* name;
+        float x, size;
+        ZegoClothPreset preset;
+        ZegoPinMode pin;
+        glm::vec3 color;
+    };
+    const Laundry items[] = {
+        {"Sabana (Algodon)", -2.0f, 1.4f, ZegoClothPreset::Cotton, ZegoPinMode::TopEdge, {0.92f, 0.92f, 0.88f}},
+        {"Toalla (2 pinzas)", -0.55f, 0.8f, ZegoClothPreset::Curtain, ZegoPinMode::TopCorners, {0.85f, 0.35f, 0.30f}},
+        {"Panuelo de Seda (2 pinzas)", 0.5f, 0.7f, ZegoClothPreset::Silk, ZegoPinMode::TopCorners, {0.60f, 0.30f, 0.75f}},
+        {"Sabana Azul (Algodon)", 1.95f, 1.2f, ZegoClothPreset::Cotton, ZegoPinMode::TopEdge, {0.35f, 0.55f, 0.85f}},
+    };
+    for (const auto& it : items) {
+        AddZegoCloth(s, b, it.name, {it.x, 2.0f, 2.08f - it.size * 0.5f}, it.size, 26, true, it.preset, it.pin, it.color);
+    }
+
+    if (AddPlayableCharacter(s, b, {0.0f, -4.2f, 0.0f}, -1.5707963f)) { // Camera behind, looking at the doorway (+Y)
+        AddCompanionNpc(s, b, {-1.3f, -4.4f, 0.0f});
+    }
+}
+
 constexpr const char* kZegoTitles[kZegoDemoCount] = {
     "ZEGO 1 - Telas: Mantel, Cortina, Bandera y Lona",
+    "ZEGO 2 - Tendedero y Cortina de Tiras (en el juego)",
 };
 constexpr const char* kZegoDescriptions[kZegoDemoCount] = {
     "Un mantel de algodon cae sobre una mesa; una cortina fija a su barra y una bandera fija a su mastil "
     "ondean con el viento; una lona de mezclilla cae sobre una pelota animada que la arrastra. Horneado con ZOZO: "
     "pulsa Play en la linea de tiempo o P.",
+    "Telas en tiempo real (ZEGO Vivo): pulsa P y camina a traves de la cortina de tiras y de la ropa tendida; "
+    "el personaje y el companero apartan las telas, que despues vuelven a su sitio y se mueven con la brisa.",
 };
 constexpr const char* kZegoFiles[kZegoDemoCount] = {
     "zego_1_telas.oge",
+    "zego_2_tendedero_vivo.oge",
 };
 
 constexpr const char* kSoundTitles[kSoundDemoCount] = {
@@ -1059,11 +1131,16 @@ const char* ZegoDemoTitle(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZego
 const char* ZegoDemoDescription(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZegoDescriptions[i] : ""; }
 const char* ZegoDemoFileName(int i) { return (i >= 0 && i < kZegoDemoCount) ? kZegoFiles[i] : ""; }
 
+bool ZegoDemoNeedsBake(int demoIndex) { return demoIndex == 0; }
+
 bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError) {
     outScene = Scene{};
     switch (demoIndex) {
     case 0:
         BuildZegoClothDemo(outScene);
+        return true;
+    case 1:
+        BuildZegoLiveDemo(outScene);
         return true;
     default:
         if (outError) *outError = "Indice de demo ZEGO invalido";

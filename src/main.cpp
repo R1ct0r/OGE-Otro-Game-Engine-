@@ -156,7 +156,8 @@ int main(int argc, char** argv) {
         glfwPollEvents();
 
         const double now = glfwGetTime();
-        const float dt = static_cast<float>(now - lastTime);
+        // Capped: a single long frame (loading, a hitch) must not make characters tunnel through the floor
+        const float dt = std::min(static_cast<float>(now - lastTime), 0.1f);
         lastTime = now;
 
         if (state.camTweenActive && !state.playMode) {
@@ -219,7 +220,8 @@ int main(int argc, char** argv) {
         oge::StepPlaySimulation(
             state.scene, state.physics, state.animatedBakedLights, state.renderer, dt, &state.audio, &state.camera,
             (state.grassPaintObjectId == 0) ? &state.fegoFluids : nullptr,
-            state.playMode ? &state.bogeBlast : nullptr
+            state.playMode ? &state.bogeBlast : nullptr,
+            state.playMode ? &state.zegoLive : nullptr
         );
         state.textures.StepVideos(
             dt,

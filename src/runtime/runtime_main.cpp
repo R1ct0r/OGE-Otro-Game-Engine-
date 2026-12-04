@@ -28,6 +28,7 @@ struct RuntimeState {
     oge::Renderer renderer;
     oge::PhysicsWorld physics;
     oge::BogeBlastWorld bogeBlast;
+    oge::ZegoLiveWorld zegoLive;
     oge::FegoFluidWorld fegoFluids;
     oge::GameBundle bundle;
     oge::PlayCharacterSession characterSession;
@@ -248,7 +249,7 @@ int main(int argc, char** argv) {
     if (verifyEmbedded) {
         for (int i = 0; i < 30; ++i) {
             oge::StepPlaySimulation(
-                st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, 1.0f / 60.0f, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast
+                st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, 1.0f / 60.0f, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast, &st->zegoLive
             );
         }
         int fbW = 0, fbH = 0;
@@ -286,7 +287,7 @@ int main(int argc, char** argv) {
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
         const double now = glfwGetTime();
-        const float dt = static_cast<float>(now - lastTime);
+        const float dt = std::min(static_cast<float>(now - lastTime), 0.1f); // A hitch must not tunnel characters
         lastTime = now;
 
         const bool hasThirdPersonChar = st->bundle.scene.thirdPersonCamera.enabled &&
@@ -324,7 +325,7 @@ int main(int argc, char** argv) {
             st->frameMouseDy = 0.0f;
         }
 
-        oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast);
+        oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast, &st->zegoLive);
         textures.StepVideos(dt, true, oge::BuildTriggerVideoActiveMap(st->bundle.scene, st->bundle.materials));
 
         int fbW = 0, fbH = 0;

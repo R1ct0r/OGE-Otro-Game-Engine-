@@ -6,6 +6,7 @@
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
+#include "physics/zego_live.hpp"
 #include "render/renderer.hpp"
 #include "scene/camera.hpp"
 #include "scene/scene.hpp"
@@ -60,7 +61,8 @@ void StepPlaySimulation(
     AudioEngine* audio = nullptr,
     const Camera* listenerCamera = nullptr,
     FegoFluidWorld* fegoFluids = nullptr,
-    BogeBlastWorld* bogeBlast = nullptr
+    BogeBlastWorld* bogeBlast = nullptr,
+    ZegoLiveWorld* zegoLive = nullptr
 );
 
 /// Moves the orbit camera smoothly via keyboard inputs during Play Mode or standalone games.
