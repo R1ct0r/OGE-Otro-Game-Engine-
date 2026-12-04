@@ -1,0 +1,10 @@
+# Personal assets and scenes: not part of the "Source code" downloads that GitHub adds to every release
+/character_and_animations export-ignore
+/demo_hdri export-ignore
+/demo_scenes export-ignore
+/demo_sounds export-ignore
+/demo_video export-ignore
+/to_study export-ignore
+/tests export-ignore
+/1A.blend.exe export-ignore
+/scripts/__pycache__ export-ignore
