@@ -49,6 +49,7 @@ PFNGLBINDFRAMEBUFFERPROC glBindFramebuffer = nullptr;
 PFNGLFRAMEBUFFERTEXTURE2DPROC glFramebufferTexture2D = nullptr;
 PFNGLFRAMEBUFFERRENDERBUFFERPROC glFramebufferRenderbuffer = nullptr;
 PFNGLCHECKFRAMEBUFFERSTATUSPROC glCheckFramebufferStatus = nullptr;
+PFNGLBLITFRAMEBUFFERPROC glBlitFramebuffer = nullptr;
 
 PFNGLGENRENDERBUFFERSPROC glGenRenderbuffers = nullptr;
 PFNGLDELETERENDERBUFFERSPROC glDeleteRenderbuffers = nullptr;
@@ -119,6 +120,7 @@ bool LoadOpenGLFunctions() {
     ok &= LoadProc(glFramebufferTexture2D, "glFramebufferTexture2D");
     ok &= LoadProc(glFramebufferRenderbuffer, "glFramebufferRenderbuffer");
     ok &= LoadProc(glCheckFramebufferStatus, "glCheckFramebufferStatus");
+    ok &= LoadProc(glBlitFramebuffer, "glBlitFramebuffer");
 
     ok &= LoadProc(glGenRenderbuffers, "glGenRenderbuffers");
     ok &= LoadProc(glDeleteRenderbuffers, "glDeleteRenderbuffers");

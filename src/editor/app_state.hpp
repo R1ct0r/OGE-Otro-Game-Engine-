@@ -142,6 +142,10 @@ struct AppState {
     float camTweenStartPitch = 0.0f;
     float camTweenTargetYaw = 0.0f;
     float camTweenTargetPitch = 0.0f;
+    // Blender "Auto Perspective": axis views (gizmo click / Numpad 1-3-7) end in an orthographic view;
+    // orbiting returns to perspective. Numpad 5 toggles it by hand (then orbiting keeps it).
+    bool camTweenToOrtho = false;
+    bool orthoIsAuto = false;
 
     struct UndoCharClipMeta {
         uint32_t id = 0;
@@ -1143,6 +1147,7 @@ struct AppState {
     float playSavedCamDist = 7.5f;
     float playSavedCamYaw = -0.95f;
     float playSavedCamPitch = 0.45f;
+    bool playSavedCamOrtho = false;
 
     void ClearMaterialAssignMode() {
         materialAssignObjectId = 0;
@@ -1482,6 +1487,10 @@ struct AppState {
         playSavedCamDist = camera.Distance();
         playSavedCamYaw = camera.Yaw();
         playSavedCamPitch = camera.Pitch();
+        playSavedCamOrtho = camera.IsOrthographic();
+        camera.SetOrthographic(false); // The game always uses the perspective camera
+        camTweenActive = false;
+        camTweenToOrtho = false;
 
         playMode = true;
         materialEditorOpen = false;
@@ -1538,6 +1547,7 @@ struct AppState {
         materialEditorOpen = playSavedMaterialEditorOpen;
 
         camera.FrameScene(playSavedCamTarget, playSavedCamDist, playSavedCamYaw, playSavedCamPitch);
+        camera.SetOrthographic(playSavedCamOrtho);
         oge::EvaluateSceneAtFrame(scene, scene.timeline.currentFrame);
         oge::SyncBakedLightsForScene(animatedBakedLights, scene.timeline.currentFrame, renderer);
         bogeBlast.Clear(&physics);

@@ -26,6 +26,18 @@ public:
     float Yaw() const { return yaw_; }
     float Pitch() const { return pitch_; }
 
+    /// Camera basis. Valid at every pitch, also the exact top/bottom views (pitch = +-90 degrees).
+    glm::vec3 Forward() const;
+    glm::vec3 Right() const;
+    glm::vec3 Up() const;
+
+    /// Orthographic ("flattened", no perspective) projection like Blender's Numpad 5 / axis views.
+    /// The visible area at the target matches the perspective view, so switching does not jump.
+    void SetOrthographic(bool on) { orthographic_ = on; }
+    bool IsOrthographic() const { return orthographic_; }
+    /// Half height (meters) of the area seen at the target distance.
+    float OrthoHalfHeight() const;
+
     glm::mat4 ViewMatrix() const;
     glm::mat4 ProjectionMatrix(float aspectRatio) const;
 
@@ -46,6 +58,7 @@ private:
     float fovDegrees_ = 45.0f;
     float nearPlane_ = 0.1f;
     float farPlane_ = 300.0f;
+    bool orthographic_ = false;
 };
 
 /// Ray vs SceneObject intersection in metric Z-up space, returning hit distance and optional hit points in meters.

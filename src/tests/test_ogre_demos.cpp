@@ -23,7 +23,10 @@
 #include <GLFW/glfw3.h>
 #include <cmath>
 #include <filesystem>
+#include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
+#include <string>
+#include <vector>
 
 namespace oge_editor {
 
@@ -148,10 +151,117 @@ bool CubeProjectionMatchesBlender() {
     return true;
 }
 
+/// Blender-style orthographic axis views: parallel picking rays, flat projection (depth does not move a
+/// point on screen), a stable basis looking straight down, and the same framing as the perspective view.
+bool OrthographicCameraWorks(std::string& why) {
+    constexpr float kHalfPi = 1.57079632679f;
+    oge::Camera cam;
+    const glm::vec3 target(1.0f, 2.0f, 0.5f);
+    cam.FrameScene(target, 10.0f, -kHalfPi, kHalfPi); // Exact top view
+    const glm::vec3 r = cam.Right(), u = cam.Up(), f = cam.Forward();
+    if (!std::isfinite(r.x) || !std::isfinite(u.x) || std::abs(glm::dot(r, u)) > 1e-4f || f.z > -0.999f) {
+        why = "base de camara invalida mirando hacia abajo";
+        return false;
+    }
+    const glm::mat4 view = cam.ViewMatrix();
+    if (!std::isfinite(view[0][0]) || !std::isfinite(view[3][2])) {
+        why = "matriz de vista invalida en vista superior";
+        return false;
+    }
+    // Same visible size at the target before and after flattening
+    const float aspect = 16.0f / 9.0f;
+    const glm::vec3 edge = target + u * cam.OrthoHalfHeight();
+    const glm::vec4 pp = cam.ProjectionMatrix(aspect) * view * glm::vec4(edge, 1.0f);
+    cam.SetOrthographic(true);
+    const glm::mat4 vpO = cam.ProjectionMatrix(aspect) * view;
+    const glm::vec4 po = vpO * glm::vec4(edge, 1.0f);
+    if (std::abs(pp.y / pp.w - po.y / po.w) > 1e-3f) {
+        why = "el encuadre cambia al pasar a ortografica";
+        return false;
+    }
+    // Flat: moving a point along the view direction does not move it on screen
+    const glm::vec4 a = vpO * glm::vec4(target + glm::vec3(1.5f, -0.7f, 0.0f), 1.0f);
+    const glm::vec4 b = vpO * glm::vec4(target + glm::vec3(1.5f, -0.7f, 4.0f), 1.0f);
+    if (std::abs(a.x / a.w - b.x / b.w) > 1e-4f || std::abs(a.y / a.w - b.y / b.w) > 1e-4f) {
+        why = "la proyeccion no es plana";
+        return false;
+    }
+    // Picking: parallel rays straight down, from different origins
+    glm::vec3 o1, d1, o2, d2;
+    cam.ScreenToRay(100.0f, 120.0f, 1600.0f, 900.0f, o1, d1);
+    cam.ScreenToRay(1400.0f, 700.0f, 1600.0f, 900.0f, o2, d2);
+    if (glm::length(d1 - d2) > 1e-4f || d1.z > -0.999f || glm::length(o1 - o2) < 1.0f) {
+        why = "los rayos de seleccion no son paralelos";
+        return false;
+    }
+    // Objects slightly in front of the camera position are not clipped
+    const glm::vec4 c = vpO * glm::vec4(cam.Position() + glm::vec3(0.0f, 0.0f, 2.0f), 1.0f);
+    if (c.z / c.w < -1.0f) {
+        why = "el plano cercano recorta objetos";
+        return false;
+    }
+    // Perspective view keeps working exactly as before
+    cam.SetOrthographic(false);
+    cam.FrameScene(target, 10.0f, -0.9f, 0.45f);
+    const glm::mat4 oldStyle = glm::lookAt(cam.Position(), target, oge::Camera::WorldUp);
+    const glm::mat4 now = cam.ViewMatrix();
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            if (std::abs(oldStyle[i][j] - now[i][j]) > 1e-4f) {
+                why = "la vista en perspectiva cambio";
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/// Average brightness (0..255) of the window back buffer after rendering the demo, or -1 when unreadable.
+double RenderAverageLuma(const oge::GameBundle& demo, float godRayIntensity, double* outWhiteShare) {
+    oge::GameBundle d = demo;
+    for (auto& o : d.scene.objects) {
+        if (o.shape == oge::ShapeType::GodRay) o.godRay.intensity = godRayIntensity;
+    }
+    oge::Renderer renderer;
+    if (!renderer.Initialize()) return -1.0;
+    oge::TextureManager textures;
+    for (const auto& t : d.packedTextures) textures.InsertPackedTexture(t);
+    renderer.UploadSceneAssets(d.scene);
+    oge::Camera camera;
+    camera.FrameScene(d.scene.cameraTarget, d.scene.cameraDistance, d.scene.cameraYaw, d.scene.cameraPitch);
+    oge::ViewportRect vp{0, 0, 640, 448};
+    oge::TransformGuideOverlay guide{};
+    for (int frame = 0; frame < 3; ++frame) {
+        renderer.RenderScene(camera, 640, 448, vp, d.scene, d.materials, textures, 0, oge::RenderMode::OGRE,
+                             1.0f, d.ogreBloomIntensity, d.ogreBlurIntensity, guide, true);
+    }
+    glFinish();
+    std::vector<unsigned char> px(static_cast<size_t>(640) * 448 * 4);
+    glReadPixels(0, 0, 640, 448, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    renderer.Shutdown();
+    textures.Shutdown();
+    double sum = 0.0;
+    size_t white = 0;
+    for (size_t i = 0; i < px.size(); i += 4) {
+        const double l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        sum += l;
+        if (px[i] > 250 && px[i + 1] > 250 && px[i + 2] > 250) ++white;
+    }
+    const size_t n = px.size() / 4;
+    if (outWhiteShare) *outWhiteShare = static_cast<double>(white) / static_cast<double>(n);
+    return sum / static_cast<double>(n);
+}
+
 } // namespace
 
 int RunOgreDemosSelfTest() {
     int failures = 0;
+    {
+        std::string why;
+        const bool orthoOk = OrthographicCameraWorks(why);
+        std::cout << "[OGE] Vista ortografica (gizmo / Num 1-3-5-7, estilo Blender) -> " << (orthoOk ? "OK" : ("FALLO: " + why)) << "\n";
+        if (!orthoOk) ++failures;
+    }
     {
         const bool cubeOk = CubeProjectionMatchesBlender();
         std::cout << "[OGE] Proyeccion Cubica (tecla U, igual a Blender) -> " << (cubeOk ? "OK" : "FALLO") << "\n";
@@ -206,6 +316,32 @@ int RunOgreDemosSelfTest() {
         }
         if (d3.animatedBakedLights.empty()) {
             std::cerr << "[OGE] Baking demo must ship pre-baked light\n";
+            ++failures;
+        }
+    }
+
+    // GodRays demo: beams come from a shadow-casting sun, add visible light and never burn the image
+    {
+        oge::GameBundle d5;
+        oge::CreateOgreDemoBundle(4, d5);
+        bool hasRay = false, hasShadowSun = false;
+        for (const auto& o : d5.scene.objects) {
+            if (o.shape == oge::ShapeType::GodRay && o.godRay.alignToSunLight) hasRay = true;
+            if (o.shape == oge::ShapeType::Light && o.light.type == oge::LightType::Sun && o.light.castShadows) hasShadowSun = true;
+        }
+        double whiteShare = 0.0;
+        const double lumaOff = RenderAverageLuma(d5, 0.0f, nullptr);
+        const double lumaOn = RenderAverageLuma(d5, d5.scene.objects.empty() ? 1.0f : 2.2f, &whiteShare);
+        std::cout << "[OGE] GodRays volumetricos (demo 5): brillo sin haces=" << lumaOff << " con haces=" << lumaOn
+                  << " pixeles quemados=" << (whiteShare * 100.0) << "%\n";
+        if (!hasRay || !hasShadowSun) {
+            std::cerr << "[OGE] GodRays demo must contain a GodRay aligned to a shadow-casting sun\n";
+            ++failures;
+        }
+        if (lumaOff <= 0.5 && lumaOn <= 0.5) {
+            oge::test::Skip("brillo de los GodRays", "no se puede leer la imagen de la ventana oculta");
+        } else if (lumaOn < lumaOff + 1.0 || whiteShare > 0.05) {
+            std::cerr << "[OGE] GodRays: the beams must add light without burning the image\n";
             ++failures;
         }
     }

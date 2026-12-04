@@ -55,7 +55,7 @@ void PrintHelp() {
         "  --generate-demo <salida.oge>       Genera la demo de fisicas\n"
         "  --generate-character-demo <.oge>   Genera la demo de personaje\n"
         "  --generate-boge-demo <.oge>        Genera la demo de destruccion\n"
-        "  --generate-ogre-demos <carpeta>    Genera los 4 proyectos de demo OGRE (.oge)\n";
+        "  --generate-ogre-demos <carpeta>    Genera los 5 proyectos de demo OGRE (.oge)\n";
 }
 
 #ifdef _WIN32

@@ -948,6 +948,11 @@ UIActions EditorUI::Draw(
 
         drawFpsStat();
 
+        if (!viewportViewLabel_.empty()) {
+            ui::InlineDivider();
+            ImGui::TextColored(ImVec4(0.55f, 0.80f, 1.0f, 1.0f), "%s", viewportViewLabel_.c_str());
+        }
+
         if (selectedObject != nullptr) {
             ui::InlineDivider();
             if (selectedObject->physicsEnabled && selectedObject->motion == MotionType::Dynamic) {

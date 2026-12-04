@@ -248,6 +248,16 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
             ImGui::SliderFloat("Haces##OGREGR", &selectedObject->godRay.beamDensity, 0.1f, 1.5f, "%.2f");
             ImGui::SetNextItemWidth(145.0f);
             ImGui::SliderFloat("Suavidad##OGREGR", &selectedObject->godRay.edgeSoftness, 0.10f, 0.95f, "%.2f");
+            ImGui::SetNextItemWidth(145.0f);
+            ImGui::SliderFloat("Polvo##OGREGR", &selectedObject->godRay.dustSpeed, 0.0f, 1.5f, "%.2f");
+            ImGui::Checkbox("Alinear al Sol##OGREGR", &selectedObject->godRay.alignToSunLight);
+            if (!selectedObject->godRay.alignToSunLight) {
+                ImGui::SetNextItemWidth(145.0f);
+                ImGui::SliderFloat("Altura del haz##OGREGR", &selectedObject->godRay.beamPitchDeg, 5.0f, 89.0f, "%.0f°");
+                ImGui::SetNextItemWidth(145.0f);
+                ImGui::SliderFloat("Giro del haz##OGREGR", &selectedObject->godRay.beamYawDeg, -180.0f, 180.0f, "%.0f°");
+            }
+            hint("Los haces se cortan con las sombras del Sol que proyecta sombras (muros, ventanas, columnas) y se detienen al tocar la geometría.");
         }
     }
     ImGui::EndTabItem();

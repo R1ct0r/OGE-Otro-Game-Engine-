@@ -737,7 +737,7 @@ void EditorUI::DrawMaterialNodeEditor(
                 }
             }
 
-            if (selected && node.type != OgreNodeType::Output && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+            if (selected && node.type != OgreNodeType::Output && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
                 nodeToDelete = node.id;
             }
         }

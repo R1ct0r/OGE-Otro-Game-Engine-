@@ -1,5 +1,6 @@
 #include "animation/scene_evaluator.hpp"
 #include "core/gl_loader.hpp"
+#include "core/high_performance_gpu.hpp"
 #include "physics/physics_world.hpp"
 #include "render/renderer.hpp"
 #include "runtime/game_pack.hpp"

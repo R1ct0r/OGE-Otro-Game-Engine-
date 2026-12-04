@@ -43,6 +43,7 @@ bool Renderer::Initialize() {
     if (!ogreSkyShader_.CompileFromSource(kOgreSkyVertexShader, kOgreSkyFragmentShader)) return false;
     if (!ogreBloomShader_.CompileFromSource(kOgreCrtVertexShader, kOgreBloomFragmentShader)) return false;
     if (!ogreCrtShader_.CompileFromSource(kOgreCrtVertexShader, kOgreCrtFragmentShader)) return false;
+    if (!ogreCompositeShader_.CompileFromSource(kOgreCrtVertexShader, kOgreCompositeFragmentShader)) return false;
     if (!outlineShader_.CompileFromSource(kOutlineVertexShader, kOutlineFragmentShader)) return false;
     if (!instancedOutlineShader_.CompileFromSource(kInstancedOutlineVertexShader, kOutlineFragmentShader)) return false;
     if (!gridShader_.CompileFromSource(kGridVertexShader, kGridFragmentShader)) return false;
@@ -205,6 +206,8 @@ void Renderer::DestroyOgreFramebuffer() {
     if (ogreBloomFbo_) { glDeleteFramebuffers(1, &ogreBloomFbo_); ogreBloomFbo_ = 0; }
     if (ogreBloomTex_) { glDeleteTextures(1, &ogreBloomTex_); ogreBloomTex_ = 0; }
     if (ogreHistoryTex_) { glDeleteTextures(1, &ogreHistoryTex_); ogreHistoryTex_ = 0; }
+    if (ogreCompositeFbo_) { glDeleteFramebuffers(1, &ogreCompositeFbo_); ogreCompositeFbo_ = 0; }
+    if (ogreCompositeTex_) { glDeleteTextures(1, &ogreCompositeTex_); ogreCompositeTex_ = 0; }
     hasPrevOgreViewProj_ = false;
     ogreFbWidth_ = 0;
     ogreFbHeight_ = 0;
@@ -258,6 +261,19 @@ void Renderer::EnsureOgreFramebuffer(int targetWidth, int targetHeight) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    // GS-resolution composite target (post-process pass 1)
+    glGenFramebuffers(1, &ogreCompositeFbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, ogreCompositeFbo_);
+    glGenTextures(1, &ogreCompositeTex_);
+    glBindTexture(GL_TEXTURE_2D, ogreCompositeTex_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, targetWidth, targetHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ogreCompositeTex_, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -370,6 +386,7 @@ void Renderer::Shutdown() {
     ClearBakedLighting();
     DestroyOgreFramebuffer();
     DestroyShadowMap();
+    DestroyGodRayDepth();
     if (rainDepthFbo_) { glDeleteFramebuffers(1, &rainDepthFbo_); rainDepthFbo_ = 0; }
     if (rainDepthTex_) { glDeleteTextures(1, &rainDepthTex_); rainDepthTex_ = 0; }
     rainOcclusionReady_ = false;
@@ -391,7 +408,6 @@ void Renderer::Shutdown() {
     delMesh(unitCylinder_);
     delMesh(unitBarrel_);
     delMesh(unitHemisphere_);
-    delMesh(godRaySlices_);
     delMesh(deformedSoftMesh_);
     delMesh(deformedCharMesh_);
     delMesh(deformedFluidMesh_);
@@ -428,34 +444,6 @@ void Renderer::CreateUnitMeshes() {
             {-h,-h,-h, 0,-1,0},{ h,-h, h, 0,-1,0},{-h,-h, h, 0,-1,0},
         };
         UploadMeshPN(box, unitBox_.vao, unitBox_.vbo, unitBox_.vertexCount);
-    }
-    // PS2 Multi-Slice Volumetric GodRay Box Proxy (X, Y, Z overlapping slabs inside [-1, +1]^3)
-    {
-        std::vector<VertexPN> slices;
-        auto addX = [&](float x) {
-            PushTriangle(slices, {x,-1,-1},{1,0,0}, {x, 1,-1},{1,0,0}, {x, 1, 1},{1,0,0});
-            PushTriangle(slices, {x,-1,-1},{1,0,0}, {x, 1, 1},{1,0,0}, {x,-1, 1},{1,0,0});
-        };
-        auto addY = [&](float y) {
-            PushTriangle(slices, {-1,y,-1},{0,1,0}, { 1,y,-1},{0,1,0}, { 1,y, 1},{0,1,0});
-            PushTriangle(slices, {-1,y,-1},{0,1,0}, { 1,y, 1},{0,1,0}, {-1,y, 1},{0,1,0});
-        };
-        auto addZ = [&](float z) {
-            PushTriangle(slices, {-1,-1,z},{0,0,1}, { 1,-1,z},{0,0,1}, { 1, 1,z},{0,0,1});
-            PushTriangle(slices, {-1,-1,z},{0,0,1}, { 1, 1,z},{0,0,1}, {-1, 1,z},{0,0,1});
-        };
-        constexpr int kSliceXY = 14;
-        for (int i = 0; i < kSliceXY; ++i) {
-            const float t = -0.90f + 1.80f * (static_cast<float>(i) / static_cast<float>(kSliceXY - 1));
-            addX(t);
-            addY(t);
-        }
-        constexpr int kSliceZ = 10;
-        for (int i = 0; i < kSliceZ; ++i) {
-            const float t = -0.88f + 1.76f * (static_cast<float>(i) / static_cast<float>(kSliceZ - 1));
-            addZ(t);
-        }
-        UploadMeshPN(slices, godRaySlices_.vao, godRaySlices_.vbo, godRaySlices_.vertexCount);
     }
     {
         constexpr int kSlices = 28, kStacks = 16;

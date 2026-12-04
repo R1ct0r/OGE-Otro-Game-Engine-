@@ -8,6 +8,7 @@
 #include "audio/audio_engine.hpp"
 #include "character/fbx_importer.hpp"
 #include "core/file_dialog.hpp"
+#include "core/high_performance_gpu.hpp"
 #include "core/gl_loader.hpp"
 #include "core/paths.hpp"
 #include "environment/env_systems.hpp"
@@ -167,6 +168,7 @@ int main(int argc, char** argv) {
         if (state.camTweenActive && !state.playMode) {
             if (state.middleDragging) {
                 state.camTweenActive = false;
+                state.camTweenToOrtho = false;
             } else {
                 constexpr float kTweenDur = 0.16f;
                 state.camTweenTime += std::min(dt, 0.05f);
@@ -181,6 +183,12 @@ int main(int argc, char** argv) {
                 state.camera.FrameScene(state.camera.Target(), state.camera.Distance(), curYaw, curPitch);
                 if (u >= 1.0f) {
                     state.camTweenActive = false;
+                    if (state.camTweenToOrtho) {
+                        // Blender Auto Perspective: the axis view ends flattened (orthographic)
+                        if (!state.camera.IsOrthographic()) state.orthoIsAuto = true;
+                        state.camera.SetOrthographic(true);
+                        state.camTweenToOrtho = false;
+                    }
                 }
             }
         }
@@ -364,6 +372,32 @@ int main(int argc, char** argv) {
         }
 
         state.UpdateZegoPanelStatus();
+        {
+            std::string viewLabel;
+            if (!state.playMode && state.camera.IsOrthographic()) {
+                constexpr float kPi = 3.14159265359f;
+                constexpr float kHalfPi = 1.57079632679f;
+                auto sameAngle = [](float a, float b) {
+                    float d = a - b;
+                    while (d > kPi) d -= 2.0f * kPi;
+                    while (d < -kPi) d += 2.0f * kPi;
+                    return std::abs(d) < 0.02f;
+                };
+                const float yaw = state.camera.Yaw();
+                const float pitch = state.camera.Pitch();
+                const char* side = "";
+                if (std::abs(pitch - kHalfPi) < 0.02f) side = " · Superior";
+                else if (std::abs(pitch + kHalfPi) < 0.02f) side = " · Inferior";
+                else if (std::abs(pitch) < 0.02f) {
+                    if (sameAngle(yaw, -kHalfPi)) side = " · Frontal";
+                    else if (sameAngle(yaw, kHalfPi)) side = " · Posterior";
+                    else if (sameAngle(yaw, 0.0f)) side = " · Derecha";
+                    else if (sameAngle(yaw, kPi)) side = " · Izquierda";
+                }
+                viewLabel = std::string("Ortográfica") + side;
+            }
+            state.ui.SetViewportViewLabel(viewLabel);
+        }
         state.ui.BeginFrame();
         const bool openMenu = state.requestContextMenu;
         state.requestContextMenu = false;

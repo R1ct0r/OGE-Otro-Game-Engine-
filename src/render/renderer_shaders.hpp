@@ -1012,7 +1012,10 @@ void main() {
 }
 )";
 
-inline constexpr const char* kOgreCrtFragmentShader = R"(
+// Pass 1 (at PS2 GS resolution): defocus + motion-blur accumulation + RCA composite chroma + bloom.
+// These filters work in GS-texel units, so running them once per GS pixel (instead of once per
+// window pixel) gives the same picture at a fraction of the cost.
+inline constexpr const char* kOgreCompositeFragmentShader = R"(
 #version 330 core
 in vec2 vUv;
 
@@ -1020,15 +1023,11 @@ uniform sampler2D uGsTexture;
 uniform sampler2D uBloomTexture;
 uniform sampler2D uHistoryTexture;
 uniform vec2 uGsResolution;
-uniform vec2 uOutputResolution;
-uniform float uTime;
 uniform float uBloomIntensity;
 uniform float uBlurIntensity;
 uniform float uMotionBlur;
 uniform vec2 uMotionVec;
 uniform int uHasHistory;
-uniform float uInterlaceScanlines;
-uniform float uCrtCurvature;
 uniform float uRcaChroma;
 
 out vec4 FragColor;
@@ -1049,12 +1048,6 @@ vec3 YiqToRgb(vec3 yiq) {
     );
 }
 
-float Hash12(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-}
-
 vec3 SampleGsWithDefocus(vec2 uv, vec2 texel) {
     vec3 center = texture(uGsTexture, uv).rgb;
     if (uBlurIntensity <= 0.005) return center;
@@ -1065,6 +1058,66 @@ vec3 SampleGsWithDefocus(vec2 uv, vec2 texel) {
     blur += texture(uGsTexture, uv + vec2( 0.0,  r * texel.y)).rgb * 0.18;
     blur += texture(uGsTexture, uv + vec2( 0.0, -r * texel.y)).rgb * 0.18;
     return mix(center, blur, clamp(uBlurIntensity, 0.0, 1.0));
+}
+
+void main() {
+    vec2 texel = 1.0 / max(uGsResolution, vec2(1.0));
+    vec2 uv = vUv;
+
+    vec3 gsSample = SampleGsWithDefocus(uv, texel);
+    if (uMotionBlur > 0.01 && uHasHistory == 1) {
+        vec2 radialVel = (uv - vec2(0.5)) * (length(uMotionVec) * 0.14 + 0.008) * uMotionBlur;
+        vec2 vel = clamp(uMotionVec * 0.45 + radialVel, vec2(-0.08), vec2(0.08));
+        vec3 hist0 = texture(uHistoryTexture, clamp(uv - vel * 0.35, 0.002, 0.998)).rgb;
+        vec3 hist1 = texture(uHistoryTexture, clamp(uv - vel * 0.72, 0.002, 0.998)).rgb;
+        vec3 hist2 = texture(uHistoryTexture, clamp(uv - vel * 1.10, 0.002, 0.998)).rgb;
+        vec3 accumHist = hist0 * 0.45 + hist1 * 0.35 + hist2 * 0.20;
+        gsSample = mix(gsSample, accumHist, clamp(uMotionBlur * 0.72, 0.0, 0.75));
+    }
+
+    vec3 color;
+    if (uRcaChroma > 0.005) {
+        float lumaCenter = RgbToYiq(gsSample).x;
+        float lumaLeft   = RgbToYiq(SampleGsWithDefocus(uv - vec2(texel.x * 0.6, 0.0), texel)).x;
+        float lumaRight  = RgbToYiq(SampleGsWithDefocus(uv + vec2(texel.x * 0.6, 0.0), texel)).x;
+        float Y = mix(lumaCenter, lumaCenter * 0.72 + (lumaLeft + lumaRight) * 0.14, clamp(uRcaChroma * 4.0, 0.0, 1.0));
+        vec2 iq = vec2(0.0);
+        const float kWeights[5] = float[5](0.12, 0.22, 0.32, 0.22, 0.12);
+        for (int i = -2; i <= 2; ++i) {
+            vec2 sampleUv = uv + vec2((float(i) * (1.2 + uRcaChroma * 2.0) + 0.35) * texel.x, 0.0);
+            iq += RgbToYiq(SampleGsWithDefocus(sampleUv, texel)).yz * kWeights[i + 2];
+        }
+        color = clamp(YiqToRgb(vec3(Y, iq * (1.0 + uRcaChroma * 0.45))), 0.0, 1.0);
+    } else {
+        color = clamp(gsSample, 0.0, 1.0);
+    }
+
+    // PS2 GS additive Bloom composite
+    if (uBloomIntensity > 0.005) {
+        vec3 bloom = texture(uBloomTexture, uv).rgb * (uBloomIntensity * 1.15);
+        color = clamp(color + bloom, 0.0, 1.0);
+    }
+    FragColor = vec4(color, 1.0);
+}
+)";
+
+// Pass 2 (at window resolution): CRT curvature, line jitter, 448i scanlines, aperture mask, grain, vignette.
+inline constexpr const char* kOgreCrtFragmentShader = R"(
+#version 330 core
+in vec2 vUv;
+
+uniform sampler2D uCompositeTexture;
+uniform vec2 uGsResolution;
+uniform float uTime;
+uniform float uInterlaceScanlines;
+uniform float uCrtCurvature;
+
+out vec4 FragColor;
+
+float Hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
 void main() {
@@ -1082,40 +1135,7 @@ void main() {
     float lineJitter = (Hash12(vec2(floor(curvedUv.y * uGsResolution.y), floor(uTime * 30.0))) - 0.5) * 0.18 * uInterlaceScanlines * texel.x;
     vec2 uv = vec2(curvedUv.x + lineJitter, curvedUv.y);
 
-    vec3 gsSample = SampleGsWithDefocus(uv, texel);
-    if (uMotionBlur > 0.01 && uHasHistory == 1) {
-        vec2 radialVel = (curvedUv - vec2(0.5)) * (length(uMotionVec) * 0.14 + 0.008) * uMotionBlur;
-        vec2 vel = clamp(uMotionVec * 0.45 + radialVel, vec2(-0.08), vec2(0.08));
-        vec3 hist0 = texture(uHistoryTexture, clamp(uv - vel * 0.35, 0.002, 0.998)).rgb;
-        vec3 hist1 = texture(uHistoryTexture, clamp(uv - vel * 0.72, 0.002, 0.998)).rgb;
-        vec3 hist2 = texture(uHistoryTexture, clamp(uv - vel * 1.10, 0.002, 0.998)).rgb;
-        vec3 accumHist = hist0 * 0.45 + hist1 * 0.35 + hist2 * 0.20;
-        gsSample = mix(gsSample, accumHist, clamp(uMotionBlur * 0.72, 0.0, 0.75));
-    }
-
-    float lumaCenter = RgbToYiq(gsSample).x;
-    float lumaLeft   = RgbToYiq(SampleGsWithDefocus(uv - vec2(texel.x * 0.6, 0.0), texel)).x;
-    float lumaRight  = RgbToYiq(SampleGsWithDefocus(uv + vec2(texel.x * 0.6, 0.0), texel)).x;
-    float Y = mix(lumaCenter, lumaCenter * 0.72 + (lumaLeft + lumaRight) * 0.14, clamp(uRcaChroma * 4.0, 0.0, 1.0));
-
-    vec2 iq = vec2(0.0);
-    if (uRcaChroma > 0.005) {
-        const float kWeights[5] = float[5](0.12, 0.22, 0.32, 0.22, 0.12);
-        for (int i = -2; i <= 2; ++i) {
-            vec2 sampleUv = uv + vec2((float(i) * (1.2 + uRcaChroma * 2.0) + 0.35) * texel.x, 0.0);
-            iq += RgbToYiq(SampleGsWithDefocus(sampleUv, texel)).yz * kWeights[i + 2];
-        }
-    } else {
-        iq = RgbToYiq(gsSample).yz;
-    }
-
-    vec3 color = clamp(YiqToRgb(vec3(Y, iq * (1.0 + uRcaChroma * 0.45))), 0.0, 1.0);
-
-    // PS2 GS additive Bloom composite
-    if (uBloomIntensity > 0.005) {
-        vec3 bloom = texture(uBloomTexture, uv).rgb * (uBloomIntensity * 1.15);
-        color = clamp(color + bloom, 0.0, 1.0);
-    }
+    vec3 color = texture(uCompositeTexture, uv).rgb;
 
     if (uInterlaceScanlines > 0.01) {
         float interlacePhase = mod(floor(uTime * 59.94), 2.0) * 0.28;
@@ -1224,6 +1244,8 @@ in vec3 vNearPoint;
 in vec3 vFarPoint;
 uniform mat4 uViewProj;
 uniform vec3 uCameraPos;
+uniform int uGridAxis;        // Plane normal: 2 = floor (XY, default), 0 = YZ plane, 1 = XZ plane
+uniform int uBackgroundGrid;  // 1 = side orthographic view: the grid sits behind every object
 out vec4 FragColor;
 
 float GridLine(vec2 coord, float scale, float lineWidth) {
@@ -1235,42 +1257,49 @@ float GridLine(vec2 coord, float scale, float lineWidth) {
 }
 
 void main() {
-    float denom = vFarPoint.z - vNearPoint.z;
+    int ax = clamp(uGridAxis, 0, 2);
+    float denom = vFarPoint[ax] - vNearPoint[ax];
     if (abs(denom) < 1e-6) discard;
-    float t = -vNearPoint.z / denom;
+    float t = -vNearPoint[ax] / denom;
     if (t <= 0.0) discard;
 
     vec3 worldPos = vNearPoint + t * (vFarPoint - vNearPoint);
     vec4 clipPos = uViewProj * vec4(worldPos, 1.0);
     float ndcDepth = clipPos.z / clipPos.w;
     if (ndcDepth > 1.0 || ndcDepth < -1.0) discard;
-    gl_FragDepth = ndcDepth * 0.5 + 0.5;
+    gl_FragDepth = (uBackgroundGrid == 1) ? 0.99999 : (ndcDepth * 0.5 + 0.5);
 
-    float minor = GridLine(worldPos.xy, 1.0, 1.0);
-    float major = GridLine(worldPos.xy, 0.2, 1.35);
+    // Plane coordinates and the colors of its two world axes (X red, Y green, Z blue)
+    vec2 coord = (ax == 2) ? worldPos.xy : ((ax == 1) ? worldPos.xz : worldPos.yz);
+    vec3 colA = (ax == 0) ? vec3(0.32, 0.78, 0.36) : vec3(0.86, 0.30, 0.32);   // line along coord.x
+    vec3 colB = (ax == 2) ? vec3(0.32, 0.78, 0.36) : vec3(0.30, 0.52, 0.95);   // line along coord.y
+
+    float minor = GridLine(coord, 1.0, 1.0);
+    float major = GridLine(coord, 0.2, 1.35);
 
     vec3 color = mix(vec3(0.25, 0.27, 0.32), vec3(0.38, 0.41, 0.48), major);
     float alpha = max(minor * 0.26, major * 0.52);
 
-    vec2 axisDeriv = fwidth(worldPos.xy);
-    float xAxisMask = 1.0 - min(abs(worldPos.y) / max(axisDeriv.y * 1.6, 1e-5), 1.0);
-    float yAxisMask = 1.0 - min(abs(worldPos.x) / max(axisDeriv.x * 1.6, 1e-5), 1.0);
+    vec2 axisDeriv = fwidth(coord);
+    float aAxisMask = 1.0 - min(abs(coord.y) / max(axisDeriv.y * 1.6, 1e-5), 1.0);
+    float bAxisMask = 1.0 - min(abs(coord.x) / max(axisDeriv.x * 1.6, 1e-5), 1.0);
 
-    if (xAxisMask > 0.0) {
-        color = mix(color, vec3(0.86, 0.30, 0.32), xAxisMask);
-        alpha = max(alpha, xAxisMask * 0.85);
+    if (aAxisMask > 0.0) {
+        color = mix(color, colA, aAxisMask);
+        alpha = max(alpha, aAxisMask * 0.85);
     }
-    if (yAxisMask > 0.0) {
-        color = mix(color, vec3(0.32, 0.78, 0.36), yAxisMask);
-        alpha = max(alpha, yAxisMask * 0.85);
+    if (bAxisMask > 0.0) {
+        color = mix(color, colB, bAxisMask);
+        alpha = max(alpha, bAxisMask * 0.85);
     }
 
-    float dist = length(worldPos.xy - uCameraPos.xy);
-    float distFade = 1.0 - smoothstep(28.0, 110.0, dist);
-    vec3 rayDir = normalize(vFarPoint - vNearPoint);
-    float angleFade = smoothstep(0.02, 0.14, abs(rayDir.z));
-
-    alpha *= distFade * angleFade;
+    if (uBackgroundGrid == 0) {
+        float dist = length(worldPos.xy - uCameraPos.xy);
+        float distFade = 1.0 - smoothstep(28.0, 110.0, dist);
+        vec3 rayDir = normalize(vFarPoint - vNearPoint);
+        float angleFade = smoothstep(0.02, 0.14, abs(rayDir[ax]));
+        alpha *= distFade * angleFade;
+    }
     if (alpha <= 0.005) discard;
 
     FragColor = vec4(color, alpha);
@@ -1524,21 +1553,20 @@ void main() {
 }
 )";
 
+// GodRay volume: the box is drawn once (back faces) and every pixel marches its view ray through it.
+// Each step evaluates the PS2 light-shaft pattern, fades at the box edges, stops at scene geometry
+// (scene depth) and is darkened where the sun's shadow map says the light is blocked, so beams are cut
+// by walls and window frames. One pass instead of dozens of overlapping slices.
 inline constexpr const char* kOgreGodRayVertexShader = R"(
 #version 330 core
 layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aNormal;
 
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 
-out vec3 vLocalPos;
-out vec3 vLocalNormal;
 out vec3 vWorldPos;
 
 void main() {
-    vLocalPos = aPos;
-    vLocalNormal = aNormal;
     vec4 wp = uModel * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
     gl_Position = uViewProj * wp;
@@ -1547,11 +1575,11 @@ void main() {
 
 inline constexpr const char* kOgreGodRayFragmentShader = R"(
 #version 330 core
-in vec3 vLocalPos;
-in vec3 vLocalNormal;
 in vec3 vWorldPos;
 
-uniform vec3 uCameraLocalPos;
+uniform mat4 uInvModel;
+uniform vec3 uCameraPos;
+uniform vec4 uOrthoView;          // xyz = view direction, w = 1 for an orthographic camera
 uniform vec3 uHalfExtents;
 uniform vec3 uLightDirLocal;
 uniform vec3 uGodRayColor;
@@ -1561,6 +1589,17 @@ uniform float uEdgeSoftness;
 uniform float uDustSpeed;
 uniform float uTime;
 uniform int uOgreMode;
+uniform int uSteps;
+
+uniform sampler2D uSceneDepth;
+uniform int uHasSceneDepth;
+uniform vec4 uViewportRect;      // x, y, w, h of the render target viewport
+uniform mat4 uInvViewProj;
+
+uniform int uUseShadow;
+uniform sampler2DShadow uShadowMap;
+uniform mat4 uShadowViewProj;
+uniform float uShadowBias;
 
 out vec4 FragColor;
 
@@ -1572,7 +1611,7 @@ float Bayer4x4(ivec2 p) {
         15,  7, 13,  5
     );
     int idx = (p.y & 3) * 4 + (p.x & 3);
-    return (float(kBayer[idx]) / 16.0) - 0.5;
+    return float(kBayer[idx]) / 16.0;
 }
 
 float Hash12(vec2 p) {
@@ -1581,51 +1620,106 @@ float Hash12(vec2 p) {
     return fract(p.x * p.y);
 }
 
+float ShadowVisibility(vec3 worldPos) {
+    vec4 sc = uShadowViewProj * vec4(worldPos, 1.0);
+    if (sc.w <= 1e-5) return 1.0;
+    vec3 p = sc.xyz / sc.w * 0.5 + 0.5;
+    if (p.z >= 1.0 || p.x <= 0.0 || p.y <= 0.0 || p.x >= 1.0 || p.y >= 1.0) return 1.0;
+    return texture(uShadowMap, vec3(p.xy, p.z - uShadowBias * 2.0));
+}
+
 void main() {
-    vec3 rayDir = normalize(uLightDirLocal);
-    vec3 viewDir = normalize(uCameraLocalPos - vLocalPos);
-    float facing = abs(dot(normalize(vLocalNormal), viewDir));
-    // Smooth grazing fade eliminates planar card popping (classic PS2 light-shaft trick)
-    float planeFade = smoothstep(0.05, 0.55, facing);
+    vec3 ro = uCameraPos;
+    vec3 rd = normalize(vWorldPos - uCameraPos);
+    if (uOrthoView.w > 0.5) {
+        // Orthographic view: parallel rays along the view direction
+        rd = normalize(uOrthoView.xyz);
+        ro = vWorldPos - rd * 1000.0;
+    }
+    vec3 roL = (uInvModel * vec4(ro, 1.0)).xyz;
+    vec3 rdL = mat3(uInvModel) * rd;   // Not normalized: t stays in world meters
 
-    // Soft 3D volume feathering so box faces dissolve seamlessly
+    // Ray / unit-box intersection in local space
+    vec3 safeRd = sign(rdL) * max(abs(rdL), vec3(1e-6)) + vec3(equal(rdL, vec3(0.0))) * 1e-6;
+    vec3 inv = 1.0 / safeRd;
+    vec3 t0 = (vec3(-1.0) - roL) * inv;
+    vec3 t1 = (vec3( 1.0) - roL) * inv;
+    vec3 tMinV = min(t0, t1);
+    vec3 tMaxV = max(t0, t1);
+    float tNear = max(max(max(tMinV.x, tMinV.y), tMinV.z), 0.0);
+    float tFar = min(min(tMaxV.x, tMaxV.y), tMaxV.z);
+
+    // Stop at the visible scene surface
+    if (uHasSceneDepth == 1) {
+        vec2 suv = (gl_FragCoord.xy - uViewportRect.xy) / max(uViewportRect.zw, vec2(1.0));
+        float d = texture(uSceneDepth, suv).r;
+        if (d < 1.0) {
+            vec4 ndc = vec4(suv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+            vec4 wp = uInvViewProj * ndc;
+            wp /= wp.w;
+            tFar = min(tFar, dot(wp.xyz - ro, rd));
+        }
+    }
+    if (tFar <= tNear + 1e-4) discard;
+
+    vec3 L = normalize(uLightDirLocal);
+    vec3 halfE = max(uHalfExtents, vec3(0.25));
+    vec3 upHint = (abs(L.z) < 0.90) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tangentA = normalize(cross(upHint, L));
+    vec3 tangentB = normalize(cross(L, tangentA));
     vec3 margin = max(vec3(uEdgeSoftness), vec3(0.06));
-    vec3 edge3 = smoothstep(vec3(0.0), margin, 1.0 - abs(vLocalPos));
-    float boxFade = edge3.x * edge3.y * edge3.z;
-
-    // Project onto plane perpendicular to light shaft vector in world meters
-    vec3 worldPt = vLocalPos * max(uHalfExtents, vec3(0.25));
-    vec3 rayScaled = normalize(rayDir * max(uHalfExtents, vec3(0.25)));
-    float alongBeam = dot(vLocalPos, rayDir); // +1 toward light source, -1 away
-    float beamHeightFade = smoothstep(-1.05, 0.72, alongBeam) * mix(0.45, 1.0, (alongBeam * 0.5 + 0.5));
-
-    // Build orthonormal basis perpendicular to rayScaled
-    vec3 upHint = (abs(rayScaled.z) < 0.90) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-    vec3 tangentA = normalize(cross(upHint, rayScaled));
-    vec3 tangentB = normalize(cross(rayScaled, tangentA));
-    float u = dot(worldPt, tangentA);
-    float v = dot(worldPt, tangentB);
-
-    // Multi-frequency PS2 cathedral/window light-shaft flutes
     float drift = uTime * (0.22 + 0.35 * uDustSpeed);
-    float flute1 = 0.5 + 0.5 * sin(u * 2.4 + v * 1.15 + drift * 0.55);
-    float flute2 = 0.5 + 0.5 * sin(u * 5.2 - v * 3.7 - drift * 0.40 + 1.3);
-    float flute3 = 0.5 + 0.5 * cos(length(vec2(u * 1.3, v * 1.3)) * 3.1 + u * 1.8);
-    float shafts = mix(0.32, 1.0, pow(flute1 * 0.55 + flute2 * 0.30 + flute3 * 0.15, 0.9 + uBeamDensity * 1.7));
+    float shaftPow = 0.9 + uBeamDensity * 1.7;
 
-    // Subtle drifting PS2 dust motes suspended in the shaft
-    float dustCoord = alongBeam * 5.0 + uTime * max(uDustSpeed, 0.05) * 0.85;
-    float dCell = Hash12(floor(vec2(u * 4.5 + dustCoord * 0.3, v * 4.5 - dustCoord * 0.45)));
-    float dustMote = smoothstep(0.92, 0.995, dCell) * (0.5 + 0.5 * sin(uTime * 3.5 + dCell * 28.0));
+    int steps = max(uSteps, 4);
+    float dt = (tFar - tNear) / float(steps);
+    float stepLocal = length(rdL) * dt;          // Path length in box units (scale independent)
+    // Interleaved gradient noise: per-pixel start offset that hides step banding without a visible grid
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
-    float density = boxFade * planeFade * beamHeightFade * (shafts + dustMote * 0.45 * uDustSpeed);
-    vec3 shaftRgb = uGodRayColor * (0.78 + 0.35 * flute1 + 0.35 * dustMote) * uIntensity;
-    float alpha = clamp(density * uIntensity * 0.165, 0.0, 0.55);
+    float accum = 0.0;
+    float tintAccum = 0.0;
+    for (int i = 0; i < 64; ++i) {
+        if (i >= steps) break;
+        float t = tNear + (float(i) + jitter) * dt;
+        vec3 pL = roL + rdL * t;
+
+        vec3 edge3 = smoothstep(vec3(0.0), margin, 1.0 - abs(pL));
+        float boxFade = edge3.x * edge3.y * edge3.z;
+        if (boxFade <= 0.001) continue;
+
+        float alongBeam = dot(pL, L);   // +1 toward the light, -1 away
+        float beamFade = smoothstep(-1.05, 0.72, alongBeam) * mix(0.45, 1.0, alongBeam * 0.5 + 0.5);
+
+        vec3 pM = pL * halfE;
+        float u = dot(pM, tangentA);
+        float v = dot(pM, tangentB);
+        float flute1 = 0.5 + 0.5 * sin(u * 2.4 + v * 1.15 + drift * 0.55);
+        float flute2 = 0.5 + 0.5 * sin(u * 5.2 - v * 3.7 - drift * 0.40 + 1.3);
+        float flute3 = 0.5 + 0.5 * cos(length(vec2(u * 1.3, v * 1.3)) * 3.1 + u * 1.8);
+        float shafts = mix(0.12, 1.0, pow(flute1 * 0.55 + flute2 * 0.30 + flute3 * 0.15, shaftPow));
+
+        float dustCoord = alongBeam * 5.0 + uTime * max(uDustSpeed, 0.05) * 0.85;
+        float dCell = Hash12(floor(vec2(u * 4.5 + dustCoord * 0.3, v * 4.5 - dustCoord * 0.45)));
+        float dustMote = smoothstep(0.92, 0.995, dCell) * (0.5 + 0.5 * sin(uTime * 3.5 + dCell * 28.0));
+
+        float vis = (uUseShadow == 1) ? ShadowVisibility(ro + rd * t) : 1.0;
+        float dens = boxFade * beamFade * (shafts + dustMote * 0.45 * uDustSpeed) * vis * stepLocal;
+        accum += dens;
+        tintAccum += dens * (0.78 + 0.35 * flute1 + 0.35 * dustMote);
+    }
+    if (accum <= 1e-5) discard;
+
+    // Soft-saturating response: thin beams stay visible, a fully lit volume never burns to white
+    float optical = accum * uIntensity * 2.6;
+    float alpha = 0.45 * (1.0 - exp(-optical));
+    vec3 shaftRgb = uGodRayColor * (tintAccum / accum);
 
     if (uOgreMode == 1) {
-        float dither = Bayer4x4(ivec2(gl_FragCoord.xy)) * (1.0 / 31.0);
+        float dither = (Bayer4x4(ivec2(gl_FragCoord.xy)) - 0.5) * (1.0 / 31.0);
         shaftRgb = clamp(shaftRgb + vec3(dither * 0.65), 0.0, 2.5);
     }
+    // Additive (blend ONE, ONE): light added on top of the scene
     FragColor = vec4(shaftRgb * alpha, alpha);
 }
 )";

@@ -112,6 +112,16 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
         return;
     }
 
+    // Typing in a text field (material or object names, search boxes, numeric fields...): every key
+    // belongs to the field. Editor shortcuts (P = Modo Prueba, Shift+A menus, Shift+S, G/R/S, Q, H, I,
+    // Supr, Espacio...) must never fire while writing. Only Ctrl+S keeps saving the project.
+    if (state->ui.WantCaptureKeyboard()) {
+        if (key == GLFW_KEY_S && (mods & GLFW_MOD_CONTROL) != 0) {
+            state->requestSaveProject = true;
+        }
+        return;
+    }
+
     // Grass Paint Mode: Enter exits back to full scene cleanly
     if (state->grassPaintObjectId != 0) {
         if (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER || key == GLFW_KEY_ESCAPE) {
@@ -366,6 +376,35 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
                 state->statusIsError = false;
             }
         }
+        return;
+    }
+
+    // Blender numpad views: 1 Frontal, 3 Derecha, 7 Superior (Ctrl = opuesta), 5 Perspectiva/Ortografica
+    if (key == GLFW_KEY_KP_5) {
+        const bool toOrtho = !state->camera.IsOrthographic();
+        state->camera.SetOrthographic(toOrtho);
+        state->orthoIsAuto = false;
+        state->camTweenToOrtho = false;
+        state->statusMessage = toOrtho ? "Vista Ortografica (Num 5 para volver a Perspectiva)" : "Vista en Perspectiva";
+        state->statusIsError = false;
+        return;
+    }
+    if (key == GLFW_KEY_KP_1 || key == GLFW_KEY_KP_3 || key == GLFW_KEY_KP_7) {
+        constexpr float kPi = 3.14159265359f;
+        constexpr float kHalfPi = 1.57079632679f;
+        const bool opposite = (mods & GLFW_MOD_CONTROL) != 0;
+        float ty = state->camera.Yaw();
+        float tp = 0.0f;
+        if (key == GLFW_KEY_KP_1) ty = opposite ? kHalfPi : -kHalfPi;     // Frontal / Posterior
+        else if (key == GLFW_KEY_KP_3) ty = opposite ? kPi : 0.0f;        // Derecha / Izquierda
+        else { ty = -kHalfPi; tp = opposite ? -kHalfPi : kHalfPi; }       // Superior / Inferior
+        state->camTweenStartYaw = state->camera.Yaw();
+        state->camTweenStartPitch = state->camera.Pitch();
+        state->camTweenTargetYaw = ty;
+        state->camTweenTargetPitch = tp;
+        state->camTweenTime = 0.0f;
+        state->camTweenActive = true;
+        state->camTweenToOrtho = true;
         return;
     }
 
@@ -744,6 +783,12 @@ void CursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     if (shiftHeld) {
         state->camera.Pan(dx, dy);
     } else {
+        // Auto Perspective: orbiting away from an axis view returns to the perspective camera
+        if (state->camera.IsOrthographic() && state->orthoIsAuto) {
+            state->camera.SetOrthographic(false);
+            state->orthoIsAuto = false;
+        }
+        state->camTweenToOrtho = false;
         state->camera.Orbit(dx, dy);
     }
 }

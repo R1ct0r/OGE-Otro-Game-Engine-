@@ -848,25 +848,86 @@ void Renderer::DrawGodRayGizmo(const glm::mat4& viewProj, const SceneObject& obj
     glLineWidth(1.0f);
 }
 
+
+
+void Renderer::DestroyGodRayDepth() {
+    if (godRayDepthFbo_) { glDeleteFramebuffers(1, &godRayDepthFbo_); godRayDepthFbo_ = 0; }
+    if (godRayDepthTex_) { glDeleteTextures(1, &godRayDepthTex_); godRayDepthTex_ = 0; }
+    godRayDepthW_ = 0;
+    godRayDepthH_ = 0;
+}
+
+bool Renderer::CaptureSceneDepthForGodRays() {
+    GLint srcFbo = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &srcFbo);
+    const int kind = (srcFbo == 0) ? 0 : 1;
+    if (godRayDepthBlitFailed_[kind]) return false;
+    GLint vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, vp);
+    if (vp[2] <= 0 || vp[3] <= 0) return false;
+
+    if (godRayDepthFbo_ == 0 || godRayDepthW_ != vp[2] || godRayDepthH_ != vp[3]) {
+        DestroyGodRayDepth();
+        godRayDepthW_ = vp[2];
+        godRayDepthH_ = vp[3];
+        glGenTextures(1, &godRayDepthTex_);
+        glBindTexture(GL_TEXTURE_2D, godRayDepthTex_);
+        // Same packed format as the scene depth buffers, so the blit is a plain copy
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, vp[2], vp[3], 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glGenFramebuffers(1, &godRayDepthFbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, godRayDepthFbo_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, godRayDepthTex_, 0);
+        glDrawBuffer(GL_NONE);
+        glReadBuffer(GL_NONE);
+        const bool complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(srcFbo));
+        if (!complete) {
+            DestroyGodRayDepth();
+            godRayDepthBlitFailed_[0] = godRayDepthBlitFailed_[1] = true;
+            return false;
+        }
+    }
+
+    while (glGetError() != GL_NO_ERROR) {}
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(srcFbo));
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, godRayDepthFbo_);
+    glBlitFramebuffer(vp[0], vp[1], vp[0] + vp[2], vp[1] + vp[3], 0, 0, vp[2], vp[3], GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    const bool ok = (glGetError() == GL_NO_ERROR);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(srcFbo));
+    if (!ok) {
+        // This driver cannot copy that depth buffer: fall back to the depth test (once, no retries)
+        godRayDepthBlitFailed_[kind] = true;
+    }
+    return ok;
+}
+
 void Renderer::DrawGodRayVolume(
     const glm::mat4& viewProj,
     const glm::vec3& camPos,
     bool ogreMode,
     const Scene& scene,
     const SceneObject& obj,
-    float elapsedSeconds
+    float elapsedSeconds,
+    bool hasSceneDepth,
+    const glm::vec4& viewportRect
 ) {
-    if (godRaySlices_.vertexCount <= 0 || obj.godRay.intensity <= 0.005f) return;
+    if (unitBox_.vertexCount <= 0 || obj.godRay.intensity <= 0.005f) return;
 
     const glm::vec3 worldHalf = glm::max(obj.halfExtents * glm::abs(obj.scale), glm::vec3(0.15f));
+    const glm::quat rot = glm::normalize(obj.rotation);
     const glm::mat4 model =
         glm::translate(glm::mat4(1.0f), obj.position) *
-        glm::mat4_cast(glm::normalize(obj.rotation)) *
+        glm::mat4_cast(rot) *
         glm::scale(glm::mat4(1.0f), worldHalf);
     const glm::mat4 invModel = glm::inverse(model);
-    const glm::vec3 camLocal = glm::vec3(invModel * glm::vec4(camPos, 1.0f));
 
-    // Determine primary sun/directional ray vector in world space
+    // Direction toward the light (world space)
     const float pitchR = glm::radians(std::clamp(obj.godRay.beamPitchDeg, 5.0f, 89.0f));
     const float yawR = glm::radians(obj.godRay.beamYawDeg);
     glm::vec3 lightOriginDirWorld(
@@ -893,15 +954,44 @@ void Renderer::DrawGodRayVolume(
             if (glm::length(delta) > 0.25f) lightOriginDirWorld = glm::normalize(delta);
         }
     }
-    glm::vec3 lightDirLocal = glm::normalize(glm::vec3(glm::mat3(glm::inverse(glm::mat4_cast(glm::normalize(obj.rotation)))) * lightOriginDirWorld));
+    glm::vec3 lightDirLocal = glm::normalize(glm::conjugate(rot) * lightOriginDirWorld);
     if (!std::isfinite(lightDirLocal.x) || glm::length(lightDirLocal) < 0.05f) {
         lightDirLocal = glm::normalize(glm::vec3(0.35f, 0.25f, 0.90f));
+    }
+
+    // Shadow-map occlusion only when the beams come from the light that casts the real-time shadow
+    bool useShadow = false;
+    if (shadowReady_ && shadowTex_ != 0) {
+        glm::vec3 shadowDirToLight(0.0f);
+        if (shadowLightVec_.w < 0.5f) {
+            shadowDirToLight = glm::vec3(shadowLightVec_);
+        } else {
+            shadowDirToLight = glm::vec3(shadowLightVec_) - obj.position;
+        }
+        if (glm::length(shadowDirToLight) > 1e-4f) {
+            useShadow = glm::dot(glm::normalize(shadowDirToLight), lightOriginDirWorld) > 0.94f;
+        }
     }
 
     ogreGodRayShader_.Bind();
     ogreGodRayShader_.SetMat4("uViewProj", viewProj);
     ogreGodRayShader_.SetMat4("uModel", model);
-    ogreGodRayShader_.SetVec3("uCameraLocalPos", camLocal);
+    ogreGodRayShader_.SetMat4("uInvModel", invModel);
+    ogreGodRayShader_.SetVec3("uCameraPos", camPos);
+    {
+        // Orthographic camera: the last row of the view-projection matrix is (0, 0, 0, 1)
+        const bool orthoView = std::abs(viewProj[0][3]) < 1e-6f && std::abs(viewProj[1][3]) < 1e-6f &&
+                               std::abs(viewProj[2][3]) < 1e-6f;
+        glm::vec4 orthoView4(0.0f);
+        if (orthoView) {
+            const glm::mat4 inv = glm::inverse(viewProj);
+            glm::vec4 a = inv * glm::vec4(0.0f, 0.0f, -1.0f, 1.0f);
+            glm::vec4 b = inv * glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+            const glm::vec3 dir = glm::vec3(b) / b.w - glm::vec3(a) / a.w;
+            if (glm::length(dir) > 1e-5f) orthoView4 = glm::vec4(glm::normalize(dir), 1.0f);
+        }
+        ogreGodRayShader_.SetVec4("uOrthoView", orthoView4);
+    }
     ogreGodRayShader_.SetVec3("uHalfExtents", worldHalf);
     ogreGodRayShader_.SetVec3("uLightDirLocal", lightDirLocal);
     ogreGodRayShader_.SetVec3("uGodRayColor", obj.godRay.color);
@@ -911,10 +1001,35 @@ void Renderer::DrawGodRayVolume(
     ogreGodRayShader_.SetFloat("uDustSpeed", obj.godRay.dustSpeed);
     ogreGodRayShader_.SetFloat("uTime", elapsedSeconds);
     ogreGodRayShader_.SetInt("uOgreMode", ogreMode ? 1 : 0);
+    ogreGodRayShader_.SetInt("uSteps", ogreMode ? 32 : 24);
 
-    glBindVertexArray(godRaySlices_.vao);
-    glDrawArrays(GL_TRIANGLES, 0, godRaySlices_.vertexCount);
+    ogreGodRayShader_.SetInt("uHasSceneDepth", hasSceneDepth ? 1 : 0);
+    ogreGodRayShader_.SetVec4("uViewportRect", viewportRect);
+    ogreGodRayShader_.SetMat4("uInvViewProj", glm::inverse(viewProj));
+    ogreGodRayShader_.SetInt("uSceneDepth", 6);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, hasSceneDepth ? godRayDepthTex_ : 0);
+
+    ogreGodRayShader_.SetInt("uUseShadow", useShadow ? 1 : 0);
+    ogreGodRayShader_.SetMat4("uShadowViewProj", shadowViewProj_);
+    ogreGodRayShader_.SetFloat("uShadowBias", shadowBias_);
+    ogreGodRayShader_.SetInt("uShadowMap", 5);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, shadowTex_);
+    glActiveTexture(GL_TEXTURE0);
+
+    // Back faces: exactly one fragment per covered pixel, also with the camera inside the volume
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_FRONT);
+    glBindVertexArray(unitBox_.vao);
+    glDrawArrays(GL_TRIANGLES, 0, unitBox_.vertexCount);
     glBindVertexArray(0);
+    glCullFace(GL_BACK);
+    glDisable(GL_CULL_FACE);
+
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
 }
 
 void Renderer::DrawAudioGizmo(const glm::mat4& viewProj, const SceneObject& obj, bool selected) {

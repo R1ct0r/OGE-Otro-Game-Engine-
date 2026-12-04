@@ -280,10 +280,8 @@ void Camera::Orbit(float deltaX, float deltaY) {
 }
 
 void Camera::Pan(float deltaX, float deltaY) {
-    const glm::vec3 pos = Position();
-    const glm::vec3 forward = glm::normalize(target_ - pos);
-    const glm::vec3 right = glm::normalize(glm::cross(forward, WorldUp));
-    const glm::vec3 up = glm::normalize(glm::cross(right, forward));
+    const glm::vec3 right = Right();
+    const glm::vec3 up = Up();
 
     const float panSpeed = distance_ * 0.0014f;
     target_ -= right * (deltaX * panSpeed);
@@ -313,7 +311,8 @@ void Camera::FrameScene(const glm::vec3& target, float distance, float yaw, floa
     target_ = target;
     distance_ = std::clamp(distance, 0.55f, 180.0f);
     yaw_ = yaw;
-    pitch_ = std::clamp(pitch, -1.535f, 1.535f);
+    // Exact +-90 degrees is allowed here (axis views); free orbiting stays within +-88 degrees
+    pitch_ = std::clamp(pitch, -1.57079632679f, 1.57079632679f);
 }
 
 glm::vec3 Camera::Position() const {
@@ -326,12 +325,38 @@ glm::vec3 Camera::Position() const {
     return target_ + offset * distance_;
 }
 
+glm::vec3 Camera::Forward() const {
+    const float cosPitch = std::cos(pitch_);
+    return -glm::vec3(cosPitch * std::cos(yaw_), cosPitch * std::sin(yaw_), std::sin(pitch_));
+}
+
+glm::vec3 Camera::Right() const {
+    // Horizontal, from the yaw alone: never degenerates looking straight down or up
+    return glm::vec3(-std::sin(yaw_), std::cos(yaw_), 0.0f);
+}
+
+glm::vec3 Camera::Up() const {
+    // Same as world-up projected onto the view plane for any pitch below 90 degrees
+    const float sinPitch = std::sin(pitch_);
+    return glm::vec3(-sinPitch * std::cos(yaw_), -sinPitch * std::sin(yaw_), std::cos(pitch_));
+}
+
+float Camera::OrthoHalfHeight() const {
+    return std::max(distance_, 0.05f) * std::tan(glm::radians(fovDegrees_) * 0.5f);
+}
+
 glm::mat4 Camera::ViewMatrix() const {
-    return glm::lookAt(Position(), target_, WorldUp);
+    return glm::lookAt(Position(), target_, Up());
 }
 
 glm::mat4 Camera::ProjectionMatrix(float aspectRatio) const {
     const float safeAspect = aspectRatio > 0.001f ? aspectRatio : 1.0f;
+    if (orthographic_) {
+        const float halfH = OrthoHalfHeight();
+        const float halfW = halfH * safeAspect;
+        // The near plane reaches behind the eye so nothing in front of the target is clipped
+        return glm::ortho(-halfW, halfW, -halfH, halfH, -farPlane_ * 0.5f, farPlane_);
+    }
     return glm::perspective(glm::radians(fovDegrees_), safeAspect, nearPlane_, farPlane_);
 }
 

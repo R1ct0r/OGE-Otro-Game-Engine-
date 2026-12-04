@@ -544,6 +544,11 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
 
     if (glm::length(actions.gizmoOrbitDelta) > 1e-4f) {
         state.camTweenActive = false;
+        state.camTweenToOrtho = false;
+        if (state.camera.IsOrthographic() && state.orthoIsAuto) {
+            state.camera.SetOrthographic(false);
+            state.orthoIsAuto = false;
+        }
         state.camera.Orbit(actions.gizmoOrbitDelta.x, actions.gizmoOrbitDelta.y);
     }
     if (actions.gizmoSnapAxis >= 0) {
@@ -556,6 +561,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         state.camTweenTargetPitch = tp;
         state.camTweenTime = 0.0f;
         state.camTweenActive = true;
+        state.camTweenToOrtho = true;
     }
 }
 

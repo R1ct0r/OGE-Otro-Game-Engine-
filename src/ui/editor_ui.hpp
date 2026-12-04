@@ -213,6 +213,8 @@ public:
 
     // Asset library addon shown under the node canvas (nullptr = addon not installed).
     void SetAssetLibrary(PolyHavenLibrary* library) { assetLibrary_ = library; }
+    /// Text shown in the viewport header for the current view ("Ortográfica · Superior"); empty = nothing.
+    void SetViewportViewLabel(const std::string& label) { viewportViewLabel_ = label; }
     bool IsAssetLibraryVisible() const { return assetLibraryVisible_; }
 
 private:
@@ -278,6 +280,7 @@ private:
     void DrawAssetLibraryPanel(float x, float y, float width, float height, UIActions& actions);
 
     PolyHavenLibrary* assetLibrary_ = nullptr;
+    std::string viewportViewLabel_;
     bool assetLibraryVisible_ = false;
     int assetLibraryKindShown_ = 0;
     std::string assetLibraryCategory_[2] = {"all", "all"};

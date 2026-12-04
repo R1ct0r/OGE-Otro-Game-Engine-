@@ -199,8 +199,13 @@ private:
         bool ogreMode,
         const Scene& scene,
         const SceneObject& obj,
-        float elapsedSeconds
+        float elapsedSeconds,
+        bool hasSceneDepth,
+        const glm::vec4& viewportRect
     );
+    /// Copies the depth of the render target currently bound (viewport area) into godRayDepthTex_.
+    bool CaptureSceneDepthForGodRays();
+    void DestroyGodRayDepth();
     void DrawSkyDome(const glm::mat4& viewProj, const glm::vec3& camPos, const EvaluatedOgreEnvironment& env, const TextureManager& textures);
     void DrawTransformGuide(const glm::mat4& viewProj, const TransformGuideOverlay& guide);
     void DrawThirdPersonCameraGizmo(const glm::mat4& viewProj, const Scene& scene, float aspectRatio);
@@ -237,6 +242,7 @@ private:
     Shader ogreSkyShader_;
     Shader ogreBloomShader_;
     Shader ogreCrtShader_;
+    Shader ogreCompositeShader_;
     Shader outlineShader_;
     Shader instancedOutlineShader_;
     Shader gridShader_;
@@ -252,7 +258,6 @@ private:
     MeshBuffer unitCylinder_;
     MeshBuffer unitBarrel_;
     MeshBuffer unitHemisphere_;
-    MeshBuffer godRaySlices_;
 
     GLuint instanceVbo_ = 0;
     GLuint grassVao_ = 0;
@@ -304,6 +309,13 @@ private:
     GLuint ogreBloomFbo_ = 0;
     GLuint ogreBloomTex_ = 0;
     GLuint ogreHistoryTex_ = 0;
+    GLuint godRayDepthFbo_ = 0;     // Copy of the scene depth so GodRays stop at geometry
+    GLuint godRayDepthTex_ = 0;
+    int godRayDepthW_ = 0;
+    int godRayDepthH_ = 0;
+    bool godRayDepthBlitFailed_[2] = {false, false};  // [window framebuffer, offscreen FBO]
+    GLuint ogreCompositeFbo_ = 0;   // GS-resolution post-process result (pass 1)
+    GLuint ogreCompositeTex_ = 0;
     glm::mat4 prevOgreViewProj_{1.0f};
     bool hasPrevOgreViewProj_ = false;
     int ogreFbWidth_ = 0;

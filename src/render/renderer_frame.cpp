@@ -585,15 +585,28 @@ void Renderer::RenderWorldContents(
     }
 
     if (!godRayQueue.empty() && !isolatedAny) {
+        // The volume shader stops each ray at the scene surface using a copy of the depth buffer.
+        // If the copy is not possible, the ordinary depth test is used instead.
+        const bool hasSceneDepth = CaptureSceneDepthForGodRays();
+        GLint vpRect[4] = {0, 0, 1, 1};
+        glGetIntegerv(GL_VIEWPORT, vpRect);
+        const glm::vec4 viewportRect(
+            static_cast<float>(vpRect[0]), static_cast<float>(vpRect[1]),
+            static_cast<float>(vpRect[2]), static_cast<float>(vpRect[3])
+        );
+        const GLboolean depthTestWasOn = glIsEnabled(GL_DEPTH_TEST);
+        if (hasSceneDepth) glDisable(GL_DEPTH_TEST);
+        else glEnable(GL_DEPTH_TEST);
         glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        glBlendFunc(GL_ONE, GL_ONE);
         glDepthMask(GL_FALSE);
-        glDisable(GL_CULL_FACE);
         for (const SceneObject* grObj : godRayQueue) {
-            DrawGodRayVolume(viewProj, camPos, ogreMode, scene, *grObj, elapsedSeconds);
+            DrawGodRayVolume(viewProj, camPos, ogreMode, scene, *grObj, elapsedSeconds, hasSceneDepth, viewportRect);
         }
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_TRUE);
+        if (depthTestWasOn) glEnable(GL_DEPTH_TEST);
+        else glDisable(GL_DEPTH_TEST);
     }
 
     if (!isolatedAny && scene.rain.enabled) {
@@ -755,41 +768,49 @@ void Renderer::RenderScene(
         glBindVertexArray(0);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_STENCIL_TEST);
 
-    ogreCrtShader_.Bind();
+    // Pass 1 at GS resolution: defocus, motion blur, RCA chroma and bloom
+    glBindFramebuffer(GL_FRAMEBUFFER, ogreCompositeFbo_);
+    glViewport(0, 0, gsW, gsH);
+    ogreCompositeShader_.Bind();
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, ogreColorTex_);
-    ogreCrtShader_.SetInt("uGsTexture", 0);
+    ogreCompositeShader_.SetInt("uGsTexture", 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, ogreBloomTex_);
-    ogreCrtShader_.SetInt("uBloomTexture", 1);
+    ogreCompositeShader_.SetInt("uBloomTexture", 1);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, ogreHistoryTex_);
-    ogreCrtShader_.SetInt("uHistoryTexture", 2);
-    ogreCrtShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
-    ogreCrtShader_.SetVec2("uOutputResolution", glm::vec2(static_cast<float>(viewport.width), static_cast<float>(viewport.height)));
-    ogreCrtShader_.SetFloat("uTime", elapsedSeconds);
-    ogreCrtShader_.SetFloat("uBloomIntensity", effBloom);
-    ogreCrtShader_.SetFloat("uBlurIntensity", std::max(ogreBlurIntensity, og.defocusBlur));
-    ogreCrtShader_.SetFloat("uMotionBlur", og.motionBlurAmount);
-    ogreCrtShader_.SetVec2("uMotionVec", motionVec);
-    ogreCrtShader_.SetInt("uHasHistory", (hasPrevOgreViewProj_ && ogreHistoryTex_ != 0) ? 1 : 0);
-    ogreCrtShader_.SetFloat("uInterlaceScanlines", og.interlaceScanlines);
-    ogreCrtShader_.SetFloat("uCrtCurvature", og.crtCurvature);
-    ogreCrtShader_.SetFloat("uRcaChroma", og.rcaCompositeChroma);
-
+    ogreCompositeShader_.SetInt("uHistoryTexture", 2);
+    ogreCompositeShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
+    ogreCompositeShader_.SetFloat("uBloomIntensity", effBloom);
+    ogreCompositeShader_.SetFloat("uBlurIntensity", std::max(ogreBlurIntensity, og.defocusBlur));
+    ogreCompositeShader_.SetFloat("uMotionBlur", og.motionBlurAmount);
+    ogreCompositeShader_.SetVec2("uMotionVec", motionVec);
+    ogreCompositeShader_.SetInt("uHasHistory", (hasPrevOgreViewProj_ && ogreHistoryTex_ != 0) ? 1 : 0);
+    ogreCompositeShader_.SetFloat("uRcaChroma", og.rcaCompositeChroma);
     glBindVertexArray(gridVao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);
-    glBindVertexArray(0);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
+
+    // Pass 2 at window resolution: CRT curvature, scanlines, mask, grain
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
+    ogreCrtShader_.Bind();
     glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, ogreCompositeTex_);
+    ogreCrtShader_.SetInt("uCompositeTexture", 0);
+    ogreCrtShader_.SetVec2("uGsResolution", glm::vec2(static_cast<float>(gsW), static_cast<float>(gsH)));
+    ogreCrtShader_.SetFloat("uTime", elapsedSeconds);
+    ogreCrtShader_.SetFloat("uInterlaceScanlines", og.interlaceScanlines);
+    ogreCrtShader_.SetFloat("uCrtCurvature", og.crtCurvature);
+    glDrawArrays(GL_TRIANGLES, 0, 6);
+    glBindVertexArray(0);
     glBindTexture(GL_TEXTURE_2D, 0);
 
     // Capture current GS color buffer into history texture for next frame's accumulation motion blur
@@ -811,6 +832,27 @@ void Renderer::DrawGrid(const glm::mat4& viewProj, const glm::vec3& cameraPos) {
     gridShader_.SetMat4("uInvViewProj", glm::inverse(viewProj));
     gridShader_.SetMat4("uViewProj", viewProj);
     gridShader_.SetVec3("uCameraPos", cameraPos);
+    // Side orthographic views (Frontal / Derecha / ...): the grid lies on the vertical plane through the
+    // origin and is drawn behind every object, like Blender. Every other view keeps the floor grid.
+    int gridAxis = 2;
+    int backgroundGrid = 0;
+    const bool orthoView = std::abs(viewProj[0][3]) < 1e-6f && std::abs(viewProj[1][3]) < 1e-6f &&
+                           std::abs(viewProj[2][3]) < 1e-6f;
+    if (orthoView) {
+        const glm::mat4 inv = glm::inverse(viewProj);
+        const glm::vec4 a = inv * glm::vec4(0.0f, 0.0f, -1.0f, 1.0f);
+        const glm::vec4 b = inv * glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        glm::vec3 dir = glm::vec3(b) / b.w - glm::vec3(a) / a.w;
+        if (glm::length(dir) > 1e-5f) {
+            dir = glm::normalize(dir);
+            if (std::abs(dir.z) < 0.05f) {
+                gridAxis = (std::abs(dir.x) > std::abs(dir.y)) ? 0 : 1;
+                backgroundGrid = 1;
+            }
+        }
+    }
+    gridShader_.SetInt("uGridAxis", gridAxis);
+    gridShader_.SetInt("uBackgroundGrid", backgroundGrid);
 
     glBindVertexArray(gridVao_);
     glDrawArrays(GL_TRIANGLES, 0, 6);

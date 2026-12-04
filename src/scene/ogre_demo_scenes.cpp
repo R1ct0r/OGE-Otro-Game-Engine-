@@ -9,6 +9,7 @@
 //   3. Luz Horneada      - LightBaker room: hemispherical AO, soft penumbra, bounce (pre-baked).
 //   4. Atmosfera PS2     - Shadow of the Colossus style plain: fur colossus, fog range, god rays,
 //                          bloom, UV-mapped rolling terrain.
+//   5. GodRays           - stone hall lit through windows: volumetric beams cut by the sun's shadow map.
 
 #include "scene/ogre_demo_scenes.hpp"
 
@@ -1045,6 +1046,109 @@ void BuildAtmosphereDemo(GameBundle& b) {
     rays.godRay.beamDensity = 0.6f;
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Demo 5: GodRays Volumetricos
+// ---------------------------------------------------------------------------------------------
+
+void BuildGodRaysDemo(GameBundle& b) {
+    DemoBuilder d(b);
+    Scene& s = d.S();
+    s.name = "OGRE 5 - GodRays Volumétricos";
+    s.cameraTarget = glm::vec3(2.5f, 1.5f, 2.4f);
+    s.cameraDistance = 8.5f;
+    s.cameraYaw = 3.55f;
+    s.cameraPitch = 0.06f;
+    s.timeline.frameEnd = 240.0f;
+    BaseSettings(b, OgreShowcasePreset::Ps2Classic);
+    auto& og = s.ogreSettings;
+    og.preset = OgreShowcasePreset::Custom;
+    og.ambientSkyColor = glm::vec3(0.10f, 0.11f, 0.15f);
+    og.ambientGroundColor = glm::vec3(0.07f, 0.06f, 0.05f);
+    og.exposure = 1.05f;
+    og.bloomIntensity = 0.55f;
+    og.bloomThreshold = 0.72f;
+    og.bloomTintWarmth = 0.45f;
+    b.ogreBloomIntensity = og.bloomIntensity;
+    og.realtimeShadows = true;
+    og.shadowMapResolution = 1024;
+    og.shadowDistanceMeters = 24.0f;
+    og.shadowStrength = 0.92f;
+    og.shadowSoftness = 0.35f;
+    og.fogStartMeters = 30.0f;
+    og.fogRangeMeters = 60.0f;
+
+    const uint32_t texTiles = d.AddTexture(MakeTilesTexture(1));
+    const uint32_t texBrick = d.AddTexture(MakeBrickColorTexture(2));
+
+    // Low afternoon sun behind the window wall (+Y): it is the shadow-casting light, so the god rays
+    // align to it and are cut by the wall, the window bars and the columns.
+    d.AddLight("Sol de la Tarde", LightType::Sun, glm::vec3(3.0f, 16.0f, 12.0f), glm::vec3(-0.22f, -0.78f, -0.58f),
+               glm::vec3(1.0f, 0.84f, 0.62f), 5.0f, 80.0f, true);
+
+    auto surface = [&](SceneObject& o, const char* matName, const glm::vec3& color, uint32_t tex, float rough) {
+        OgreNode& n = d.Surface(o, OgreNodeType::Base, matName);
+        n.baseColor = color;
+        n.roughness = rough;
+        n.gsSpecular = 0.10f;
+        if (tex != 0) d.Texture(o, tex, 0);
+    };
+
+    // Hall: 14 x 10 m, 6 m high, closed by a roof so the sun only enters through the windows
+    SceneObject& floor = d.Add("Suelo de la Nave", ShapeType::Box, {0, 0, -0.2f}, {9.0f, 7.0f, 0.2f}, {0.7f, 0.7f, 0.7f});
+    surface(floor, "Baldosas", glm::vec3(0.85f), texTiles, 0.7f);
+    SceneObject& roof = d.Add("Techo", ShapeType::Box, {0, 0, 6.2f}, {7.4f, 5.4f, 0.2f}, {0.5f, 0.5f, 0.5f});
+    surface(roof, "Techo de Piedra", glm::vec3(0.45f), 0, 0.9f);
+    for (int side = -1; side <= 1; side += 2) {
+        SceneObject& w = d.Add(side < 0 ? "Muro Izquierdo" : "Muro Derecho", ShapeType::Box,
+                               {7.15f * static_cast<float>(side), 0.0f, 3.0f}, {0.15f, 5.3f, 3.0f}, {0.6f, 0.4f, 0.3f});
+        surface(w, "Ladrillo", glm::vec3(0.9f), texBrick, 0.9f);
+    }
+
+    // Window wall (y = +5) built from pieces around three tall windows
+    const float wy = 5.15f;
+    auto wallPiece = [&](const std::string& name, float x0, float x1, float z0, float z1) {
+        SceneObject& w = d.Add(name, ShapeType::Box, {(x0 + x1) * 0.5f, wy, (z0 + z1) * 0.5f},
+                               {(x1 - x0) * 0.5f, 0.15f, (z1 - z0) * 0.5f}, {0.6f, 0.4f, 0.3f});
+        surface(w, "Ladrillo", glm::vec3(0.9f), texBrick, 0.9f);
+    };
+    wallPiece("Muro Ventanas - Zócalo", -7.3f, 7.3f, 0.0f, 1.6f);
+    wallPiece("Muro Ventanas - Dintel", -7.3f, 7.3f, 4.8f, 6.0f);
+    const float winX[3] = {-4.0f, 0.0f, 4.0f};
+    const float winHalf = 0.8f;
+    wallPiece("Muro Ventanas - Pilar 1", -7.3f, winX[0] - winHalf, 1.6f, 4.8f);
+    wallPiece("Muro Ventanas - Pilar 2", winX[0] + winHalf, winX[1] - winHalf, 1.6f, 4.8f);
+    wallPiece("Muro Ventanas - Pilar 3", winX[1] + winHalf, winX[2] - winHalf, 1.6f, 4.8f);
+    wallPiece("Muro Ventanas - Pilar 4", winX[2] + winHalf, 7.3f, 1.6f, 4.8f);
+    for (int i = 0; i < 3; ++i) {
+        SceneObject& v = d.Add("Ventana " + std::to_string(i + 1) + " - Parteluz", ShapeType::Box,
+                               {winX[i], wy, 3.2f}, {0.05f, 0.08f, 1.6f}, {0.2f, 0.15f, 0.1f});
+        surface(v, "Hierro", glm::vec3(0.18f, 0.15f, 0.12f), 0, 0.6f);
+        SceneObject& h = d.Add("Ventana " + std::to_string(i + 1) + " - Travesaño", ShapeType::Box,
+                               {winX[i], wy, 3.4f}, {winHalf, 0.08f, 0.05f}, {0.2f, 0.15f, 0.1f});
+        surface(h, "Hierro", glm::vec3(0.18f, 0.15f, 0.12f), 0, 0.6f);
+    }
+
+    // Columns that stand in the light and cut the beams
+    const glm::vec2 colPos[4] = {{-2.0f, 1.2f}, {2.0f, 1.2f}, {-2.0f, -2.2f}, {2.0f, -2.2f}};
+    for (int i = 0; i < 4; ++i) {
+        SceneObject& c = d.Add("Columna " + std::to_string(i + 1), ShapeType::Cylinder, {colPos[i].x, colPos[i].y, 3.0f},
+                               {0.32f, 0.32f, 3.0f}, {0.8f, 0.78f, 0.72f});
+        surface(c, "Columna de Piedra", glm::vec3(0.80f, 0.77f, 0.70f), 0, 0.8f);
+    }
+    SceneObject& altar = d.Add("Altar", ShapeType::Box, {0.0f, -3.4f, 0.5f}, {1.2f, 0.6f, 0.5f}, {0.6f, 0.55f, 0.5f});
+    surface(altar, "Piedra del Altar", glm::vec3(0.70f, 0.66f, 0.60f), 0, 0.8f);
+
+    // The volume fills the hall; the beams appear only where the sun really reaches
+    SceneObject& rays = d.Add("Haces de Luz (GodRay)", ShapeType::GodRay, {0.0f, 0.0f, 3.0f}, {7.0f, 5.0f, 3.0f}, {1.0f, 0.9f, 0.7f});
+    rays.godRay.color = glm::vec3(1.0f, 0.86f, 0.62f);
+    rays.godRay.intensity = 2.2f;
+    rays.godRay.beamDensity = 0.55f;
+    rays.godRay.edgeSoftness = 0.25f;
+    rays.godRay.dustSpeed = 0.6f;
+    rays.godRay.alignToSunLight = true;
+}
+
 } // namespace
 
 const char* OgreDemoTitle(int demoIndex) {
@@ -1053,6 +1157,7 @@ const char* OgreDemoTitle(int demoIndex) {
     case 1: return "Galería de Materiales";
     case 2: return "Luz Horneada";
     case 3: return "Atmósfera PS2";
+    case 4: return "GodRays Volumétricos";
     default: return "";
     }
 }
@@ -1063,6 +1168,7 @@ const char* OgreDemoDescription(int demoIndex) {
     case 1: return "Todos los nodos: pintura Clear Coat, metales con textura, vidrio, agua, emisivo, pelaje, volumen, follaje, normal map, UV y HDRI.";
     case 2: return "Habitación horneada con AO hemisférica, penumbra suave y rebote de luz (LightBaker).";
     case 3: return "Llanura estilo Shadow of the Colossus: coloso con pelaje, niebla a distancia, GodRays, bloom y terreno con UV.";
+    case 4: return "Nave de piedra: el sol entra por las ventanas y los haces volumétricos se cortan con los muros, los barrotes y las columnas.";
     default: return "";
     }
 }
@@ -1073,6 +1179,7 @@ const char* OgreDemoFileName(int demoIndex) {
     case 1: return "ogre_2_materiales.oge";
     case 2: return "ogre_3_luz_horneada.oge";
     case 3: return "ogre_4_atmosfera_ps2.oge";
+    case 4: return "ogre_5_godrays.oge";
     default: return "";
     }
 }
@@ -1084,6 +1191,7 @@ bool CreateOgreDemoBundle(int demoIndex, GameBundle& outBundle, std::string* out
     case 1: BuildMaterialsDemo(outBundle); break;
     case 2: BuildBakingDemo(outBundle); break;
     case 3: BuildAtmosphereDemo(outBundle); break;
+    case 4: BuildGodRaysDemo(outBundle); break;
     default:
         if (outError) *outError = "Demo OGRE inexistente.";
         return false;

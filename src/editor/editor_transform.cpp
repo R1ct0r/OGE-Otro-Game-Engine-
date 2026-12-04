@@ -143,9 +143,9 @@ void ApplyModal3DTransform(GLFWwindow* window, AppState& state, double mouseX, d
         const float dist = std::max(glm::length(state.transformOrigPos - camPos), 1.0f);
         const float speed = dist * 0.0022f;
 
-        const glm::vec3 forward = glm::normalize(state.camera.Target() - camPos);
-        const glm::vec3 right = glm::normalize(glm::cross(forward, oge::Camera::WorldUp));
-        const glm::vec3 up = glm::normalize(glm::cross(right, forward));
+        // Camera basis that also works looking straight down (top view)
+        const glm::vec3 right = state.camera.Right();
+        const glm::vec3 up = state.camera.Up();
 
         if (state.transformAxis < 0) {
             obj->position = state.transformOrigPos + right * (dx * speed) + up * (-dy * speed);
@@ -252,7 +252,7 @@ bool SnapUnlockedTriggerToObjectCenter(AppState& state, uint32_t targetObjId) {
 void ComputeGizmoAxisAngles(const oge::Camera& cam, int axisIdx, float& outYaw, float& outPitch) {
     constexpr float kPi = 3.14159265359f;
     constexpr float kHalfPi = 1.57079632679f;
-    constexpr float kTopPitch = 1.535f;
+    constexpr float kTopPitch = 1.57079632679f; // Exactly straight down/up (orthographic top view)
 
     auto wrapDiff = [&](float a, float b) -> float {
         float d = a - b;
