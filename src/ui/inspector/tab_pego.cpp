@@ -123,8 +123,19 @@ void EditorUI::DrawInspectorTabPego(InspectorTabContext& ctx) {
                 }
                 ImGui::EndCombo();
             }
-            hint("Solo reproduce el audio vinculado al entrar en este Box Trigger (sin reiniciar audios ambiente).");
-            hint("Lo activan el personaje y también los objetos en movimiento (pelotas, cajas, escombros).");
+            const char* audioActivations[] = {"Al entrar", "Con tecla F", "Al entrar o con F"};
+            int activationIdx = static_cast<int>(selectedObject->trigger.audioActivation);
+            ImGui::SetNextItemWidth(175.0f);
+            if (ImGui::Combo("Se activa", &activationIdx, audioActivations, 3)) {
+                selectedObject->trigger.audioActivation = static_cast<TriggerAudioActivation>(activationIdx);
+            }
+            hint("Solo reproduce el audio vinculado a este Box Trigger (sin reiniciar audios ambiente).");
+            if (selectedObject->trigger.audioActivation != TriggerAudioActivation::OnInteract) {
+                hint("Al entrar: lo activan el personaje y los objetos en movimiento (pelotas, cajas, escombros).");
+            }
+            if (selectedObject->trigger.audioActivation != TriggerAudioActivation::OnEnter) {
+                hint("Tecla F: con el personaje dentro de la zona. Para repetirlo, desmarca \"Sonar solo una vez\" en el sonido.");
+            }
         } else if (selectedObject->trigger.action == TriggerActionType::InteractCharacter) {
             std::string previewTgt = "(Ninguno)";
             for (const auto& cand : scene.objects) {

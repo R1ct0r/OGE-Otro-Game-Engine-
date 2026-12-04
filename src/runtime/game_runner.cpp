@@ -1058,6 +1058,9 @@ void PlayCharacterSession::Step(
             inWallTouch = true;
         } else if (trig.trigger.action == TriggerActionType::InteractCharacter) {
             activeInteractTrigger = &trig;
+        } else if (trig.trigger.action == TriggerActionType::TriggerAudio && input.interactPressed && audio &&
+                   trig.trigger.audioActivation != TriggerAudioActivation::OnEnter) {
+            audio->TriggerByTriggerBox(scene, trig.id, trig.trigger.targetAudioObjectId);
         }
     }
 

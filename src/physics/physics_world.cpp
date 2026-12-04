@@ -1779,6 +1779,7 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             bodyInterface.SetLinearVelocity(oid, JPH::Vec3::sZero());
             bodyInterface.SetAngularVelocity(oid, JPH::Vec3::sZero());
         } else if (trig->trigger.action == TriggerActionType::TriggerAudio &&
+                   trig->trigger.audioActivation != TriggerAudioActivation::OnInteract &&
                    (!sceneHasCharacter || (other->shape != ShapeType::Character && other->shape != ShapeType::Npc &&
                                            other->motion != MotionType::Static))) {
             // Moving objects (balls, crates, debris) fire sound triggers too; with a player character in the scene
@@ -1934,7 +1935,8 @@ void PhysicsWorld::StepCharacter(
                 rt.controller->SetLinearVelocity(JPH::Vec3::sZero());
                 rt.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
                 charPos = charObj.initialPosition;
-            } else if (obj.trigger.action == TriggerActionType::TriggerAudio) {
+            } else if (obj.trigger.action == TriggerActionType::TriggerAudio &&
+                       obj.trigger.audioActivation != TriggerAudioActivation::OnInteract) {
                 if (obj.trigger.targetAudioObjectId != 0) {
                     impl_->triggeredAudioQueue.push_back(obj.trigger.targetAudioObjectId);
                 }

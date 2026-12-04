@@ -342,6 +342,7 @@ struct AppState {
                 oa.trigger.interactPlayMode != ob.trigger.interactPlayMode ||
                 oa.trigger.playVideoOnInteract != ob.trigger.playVideoOnInteract ||
                 oa.trigger.animTriggerLoop != ob.trigger.animTriggerLoop ||
+                oa.trigger.audioActivation != ob.trigger.audioActivation ||
                 oa.trigger.lockedToObject != ob.trigger.lockedToObject ||
                 glm::length(oa.trigger.lockedLocalOffset - ob.trigger.lockedLocalOffset) > 1e-4f ||
                 oa.audio.spatialMode != ob.audio.spatialMode ||

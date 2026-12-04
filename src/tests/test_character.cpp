@@ -1070,6 +1070,33 @@ int RunCharacterAlsSelfTest() {
         }
         const float gainYawPi = aScene.FindById(4)->audio.effectiveGain;
         audioFacingRangeOk = mutedWhenBackOutside && gainYaw0 > 0.5f && std::abs(gainYaw0 - gainYawPi) < 0.05f;
+
+        // "Con tecla F": entering must stay silent, pressing F inside must play; the mode survives save/load
+        aScene.FindById(3)->trigger.audioActivation = oge::TriggerAudioActivation::OnInteract;
+        aPhys.BuildFromScene(aScene);
+        aEng.ResetPlaySessionAudio(aScene);
+        aSess.Reset(aScene);
+        auto stepF = [&](bool pressF) {
+            oge::CharacterInputState fInput;
+            fInput.interactPressed = pressF;
+            aSess.Step(aScene, aPhys, aCam, &aEng, fInput, 0.0f, 0.0f, 1.0f / 60.0f);
+            aPhys.Step(aScene, 1.0f / 60.0f);
+            for (const auto& ev : aPhys.ConsumeTriggeredAudioEvents()) {
+                aEng.TriggerByTriggerBox(aScene, ev.triggerObjectId, ev.targetAudioObjectId);
+            }
+        };
+        for (int i = 0; i < 15; ++i) stepF(false);
+        const bool silentOnEnter = !aScene.FindById(4)->audio.hasTriggeredOnce;
+        stepF(true);
+        const bool playsOnF = aScene.FindById(4)->audio.hasTriggeredOnce;
+        const std::string fTmp = (std::filesystem::temp_directory_path() / "oge_selftest_v24_audiotrig.oge").string();
+        std::string fErr;
+        oge::Scene fIn;
+        const bool fSaved = oge::SaveOgeScene(fTmp, aScene, &fErr) && oge::LoadOgeScene(fTmp, fIn, &fErr) && fIn.FindById(3) &&
+                            fIn.FindById(3)->trigger.audioActivation == oge::TriggerAudioActivation::OnInteract;
+        std::error_code fEc;
+        std::filesystem::remove(fTmp, fEc);
+        audioFacingRangeOk = audioFacingRangeOk && silentOnEnter && playsOnF && fSaved;
         aPhys.Clear();
     }
 

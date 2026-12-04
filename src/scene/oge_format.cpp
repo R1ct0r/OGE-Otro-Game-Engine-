@@ -54,6 +54,7 @@ constexpr uint32_t kFormatVersionV20 = 20; // v19 + TriggerData::matchTargetShap
 constexpr uint32_t kFormatVersionV21 = 21; // v20 + Character SkinnedVertex::uv + submeshes + sourceTexturePath + morphTargets
 constexpr uint32_t kFormatVersionV22 = 22; // v21 + OGRE ambient/fog range/real-time shadows + MeshAsset UVs
 constexpr uint32_t kFormatVersionV23 = 23; // v22 + ZEGO cloth (ZOZO solver) settings + baked cloth cache
+constexpr uint32_t kFormatVersionV24 = 24; // v23 + TriggerData::audioActivation (enter / F key)
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -1330,6 +1331,17 @@ bool ParseV2OrV3Payload(
             }
         }
     }
+    if (version >= kFormatVersionV24) {
+        for (auto& o : parsed.objects) {
+            uint8_t activationRaw = 0;
+            if (!reader.ReadPod(activationRaw)) {
+                SetError(outError, "Datos v24 de Trigger de sonido corruptos.");
+                return false;
+            }
+            o.trigger.audioActivation = static_cast<TriggerAudioActivation>(
+                std::min<uint8_t>(activationRaw, static_cast<uint8_t>(TriggerAudioActivation::EnterOrInteract)));
+        }
+    }
     return true;
 }
 
@@ -1933,11 +1945,16 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
         }
     }
 
+    // v24: TriggerData::audioActivation
+    for (const auto& obj : scene.objects) {
+        payload.WritePod(static_cast<uint8_t>(obj.trigger.audioActivation));
+    }
+
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV23;
+    header.formatVersion = kFormatVersionV24;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -1994,7 +2011,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV20 &&
         header.formatVersion != kFormatVersionV21 &&
         header.formatVersion != kFormatVersionV22 &&
-        header.formatVersion != kFormatVersionV23) {
+        header.formatVersion != kFormatVersionV23 &&
+        header.formatVersion != kFormatVersionV24) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2131,7 +2149,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV23) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV24) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

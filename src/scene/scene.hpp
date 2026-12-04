@@ -283,6 +283,13 @@ enum class TriggerActionType : uint8_t {
     AnimationTrigger = 8   // Automatic animation initiator on player entry (no F key needed)
 };
 
+/// How a TriggerAudio volume is fired
+enum class TriggerAudioActivation : uint8_t {
+    OnEnter = 0,       // Character / moving object enters the volume
+    OnInteract = 1,    // Player presses F inside the volume
+    EnterOrInteract = 2
+};
+
 enum class TriggerInteractPlayMode : uint8_t {
     PlayOnce = 0,       // "Reproducir": plays assigned animation once forward
     PlayAndReverse = 1  // "Reproducir y Reversa": plays forward, waits 1s after exit, reverses back to start
@@ -316,6 +323,7 @@ struct TriggerData {
     TriggerActionType action = TriggerActionType::DetectOnly;
     float strength = 8.5f;
     uint32_t targetAudioObjectId = 0;
+    TriggerAudioActivation audioActivation = TriggerAudioActivation::OnEnter;
     uint32_t targetObjectId = 0;     // Animated / target object activated on Interact (F)
     TriggerInteractPlayMode interactPlayMode = TriggerInteractPlayMode::PlayOnce;
     bool togglePlayOnInteract = true;
