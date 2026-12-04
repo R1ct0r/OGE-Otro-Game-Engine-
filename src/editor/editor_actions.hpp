@@ -68,6 +68,9 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
 
 void ScrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset);
 
+// Files dropped on the window (addon .zip files); handled next frame by HandleAddonActions.
+void DropCallback(GLFWwindow* window, int count, const char** paths);
+
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*/);
 
 void CursorPosCallback(GLFWwindow* window, double xpos, double ypos);

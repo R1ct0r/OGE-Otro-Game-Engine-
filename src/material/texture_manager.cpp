@@ -1182,6 +1182,47 @@ std::vector<ClassifiedTextureImport> TextureManager::ImportTexturesSmart(
     return results;
 }
 
+uint32_t TextureManager::ImportTextureWithRole(
+    const std::string& filePath,
+    TextureSlotRole role,
+    const std::string& displayName
+) {
+    std::vector<uint8_t> rawBytes;
+    if (!ReadFileBytes(filePath, rawBytes) || rawBytes.empty()) return 0;
+
+    int w = 0, h = 0, ch = 0;
+    stbi_set_flip_vertically_on_load(1);
+    unsigned char* pixels = stbi_load_from_memory(rawBytes.data(), static_cast<int>(rawBytes.size()), &w, &h, &ch, 4);
+    if (!pixels) return 0;
+
+    const PixelStats stats = AnalyzeLdrPixels(pixels, w, h);
+    int ps2W = 0, ps2H = 0;
+    const bool quantize16 = (role != TextureSlotRole::Normal);
+    std::vector<unsigned char> ps2Pixels = CompressRgba8ToPs2(pixels, w, h, quantize16, ps2W, ps2H);
+    stbi_image_free(pixels);
+
+    LoadedTexture entry;
+    entry.id = nextId_++;
+    entry.glTex = UploadRgba8Texture(ps2Pixels.data(), ps2W, ps2H, activeFilterMode_);
+    entry.width = ps2W;
+    entry.height = ps2H;
+    entry.isHdri = false;
+    entry.hasAlphaTransparency = (role == TextureSlotRole::Color) && stats.hasAlphaVariation;
+    entry.sourcePath = filePath;
+    entry.displayName = displayName.empty()
+        ? std::filesystem::path(Utf8ToWide(filePath)).filename().string()
+        : displayName;
+    entry.rgba8Pixels = std::move(ps2Pixels);
+    const uint32_t id = entry.id;
+    textures_[id] = std::move(entry);
+    return id;
+}
+
+void TextureManager::SetTextureSourcePath(uint32_t id, const std::string& sourcePath) {
+    auto it = textures_.find(id);
+    if (it != textures_.end()) it->second.sourcePath = sourcePath;
+}
+
 bool TextureManager::LoadHdriCpu(const std::string& filePath, LoadedTexture& outTexture, std::string* outError) {
     std::vector<uint8_t> rawBytes;
     if (!ReadFileBytes(filePath, rawBytes)) {

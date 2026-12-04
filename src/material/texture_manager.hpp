@@ -65,6 +65,17 @@ public:
         std::string* outSummary = nullptr
     );
 
+    /// Imports one image whose role is already known (asset libraries: Color/Alpha/Roughness/Normal maps).
+    /// Same PS2 GS compression as ImportTexturesSmart. Returns 0 on failure.
+    uint32_t ImportTextureWithRole(
+        const std::string& filePath,
+        TextureSlotRole role,
+        const std::string& displayName = std::string()
+    );
+
+    /// Updates where a loaded texture came from (e.g. after copying it into the project folder).
+    void SetTextureSourcePath(uint32_t id, const std::string& sourcePath);
+
     /// Loads an .hdr file directly as float16/32 HDRI, or runs the Simil-HDRI expansion
     /// algorithm on .png/.jpg/.jpeg/.tga/.bmp images.
     uint32_t LoadEnvironmentHdri(

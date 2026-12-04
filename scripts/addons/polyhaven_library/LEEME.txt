@@ -1,0 +1,28 @@
+LIBRERIA POLYHAVEN - addon para OGE
+===================================
+
+INSTALAR
+  Arrastra el archivo "polyhaven_library.zip" sobre la ventana de OGE (el espacio 3D)
+  y sueltalo. OGE lo instala en la carpeta "addons" y queda activo para siempre.
+
+USAR TEXTURAS
+  1. Selecciona un objeto y abre el editor de nodos OGRE.
+  2. El material debe tener un nodo "Base": bajo el lienzo aparece la libreria.
+  3. Elige una categoria (pestanas; Alt + rueda las recorre) o busca por nombre.
+  4. Arrastra una miniatura al lienzo y sueltala (sobre un nodo Base o en cualquier lugar).
+     OGE descarga a 1k SOLO los mapas que usa el nodo Base:
+       Color -> Color, Rugosidad -> Rugosidad, Normal (OpenGL) -> Normal, y Alpha si existe,
+     y los conecta automaticamente. Doble clic en una miniatura hace lo mismo.
+
+USAR HDRIs (CIELOS)
+  Cambia el editor de nodos a "Entorno": la libreria muestra los HDRIs de PolyHaven.
+  Arrastra uno al lienzo: se descarga en 1k y se conecta al nodo Entorno.
+
+DONDE SE GUARDAN
+  - Las descargas quedan en addons/polyhaven_library/cache (no se vuelven a descargar).
+  - Al guardar el proyecto, las imagenes usadas se copian a la carpeta
+    "textures_<nombre del proyecto>" junto al archivo .oge.
+
+LICENCIA
+  Los recursos de PolyHaven son CC0 (dominio publico). https://polyhaven.com/license
+  El catalogo se pide a la API publica de PolyHaven (api.polyhaven.com).

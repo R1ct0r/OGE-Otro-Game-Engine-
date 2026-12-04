@@ -101,6 +101,7 @@ int main(int argc, char** argv) {
     glfwSetScrollCallback(window, ScrollCallback);
     glfwSetMouseButtonCallback(window, MouseButtonCallback);
     glfwSetCursorPosCallback(window, CursorPosCallback);
+    glfwSetDropCallback(window, DropCallback);
 
     if (!state.renderer.Initialize()) {
         std::cerr << "[OGE] Failed to initialize 3D renderer.\n";
@@ -132,6 +133,9 @@ int main(int argc, char** argv) {
         oge::ShutdownMainThreadStaCom(didInitComSta);
         return dlgOk ? 0 : 1;
     }
+
+    // Installed addons (<OGE>/addons) are always active
+    InitAddons(state);
 
     // "OGE.exe proyecto.oge": open a project passed on the command line (e.g. double-click / drag onto the exe)
     if (argc >= 2 && argv[1][0] != '-') {
@@ -456,6 +460,7 @@ int main(int argc, char** argv) {
     state.bogeBlast.Clear(&state.physics);
     state.physics.Clear();
     state.audio.Shutdown();
+    ShutdownAddons(state);
     state.textures.Shutdown();
     state.ui.Shutdown();
     state.renderer.Shutdown();

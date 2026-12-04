@@ -24,3 +24,6 @@ __pycache__/
 
 # ZEGO: ZOZO ppf-contact-solver Windows bundle (~1 GB unpacked, downloaded locally)
 zego_solver/
+
+# Installed addons (extracted from their .zip by OGE) and their download caches
+addons/*/

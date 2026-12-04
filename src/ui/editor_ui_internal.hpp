@@ -11,6 +11,34 @@
 
 namespace oge::ui_detail {
 
+// Drag & drop payload of the asset library addon (thumbnail -> node canvas).
+inline constexpr const char* kAssetDragPayloadType = "OGE_ASSET_LIB";
+struct AssetDragPayload {
+    int kind = 0;        // 0 = textura, 1 = HDRI
+    char id[128] = {};
+    char name[128] = {};
+};
+
+// Base node that receives an asset library texture: the one connected to the Output, else the
+// selected Base, else the first Base of the graph (0 when the graph has none).
+inline uint32_t FindPreferredBaseNode(const OgreMaterialGraph& graph) {
+    uint32_t outputId = 0;
+    for (const auto& n : graph.nodes) {
+        if (n.type == OgreNodeType::Output) { outputId = n.id; break; }
+    }
+    for (const auto& l : graph.links) {
+        if (l.toNodeId == outputId && l.toSocket == 0) {
+            const OgreNode* src = graph.FindNode(l.fromNodeId);
+            if (src && src->type == OgreNodeType::Base) return src->id;
+        }
+    }
+    if (const OgreNode* sel = graph.FindNode(graph.selectedNodeId); sel && sel->type == OgreNodeType::Base) return sel->id;
+    for (const auto& n : graph.nodes) {
+        if (n.type == OgreNodeType::Base) return n.id;
+    }
+    return 0;
+}
+
 struct SocketLayout {
     int index = 0;
     const char* label = "";

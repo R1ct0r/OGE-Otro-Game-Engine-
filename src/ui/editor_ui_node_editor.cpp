@@ -3,6 +3,7 @@
 
 #include "ui/editor_ui.hpp"
 
+#include "addons/polyhaven_library.hpp"
 #include "physics/boge_world.hpp"
 #include "physics/fego_fluid.hpp"
 #include "physics/physics_world.hpp"
@@ -13,7 +14,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_opengl3.h>
 #include <unordered_set>
@@ -341,9 +344,17 @@ void EditorUI::DrawMaterialNodeEditor(
         }
         ImGui::Separator();
 
+        // Asset library addon (PolyHaven): Base materials show textures, the Entorno graph shows HDRIs
+        const bool showAssetLibrary = assetLibrary_ != nullptr &&
+            (editingEnvironment_ || (hasSelectableObj && graph.HasNodeOfType(OgreNodeType::Base)));
+        assetLibraryVisible_ = showAssetLibrary;
+        const float assetLibH = showAssetLibrary ? std::clamp(std::floor(fullH * 0.27f), 215.0f, 300.0f) : 0.0f;
+        const float assetLibGap = showAssetLibrary ? 6.0f : 0.0f;
+
         const ImVec2 canvasP0 = ImGui::GetCursorScreenPos();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const ImVec2 canvasP1(canvasP0.x + std::max(avail.x, 60.0f), canvasP0.y + std::max(avail.y, 60.0f));
+        const ImVec2 canvasP1(canvasP0.x + std::max(avail.x, 60.0f),
+                              canvasP0.y + std::max(avail.y - assetLibH - assetLibGap, 60.0f));
         const ImVec2 mousePos = io.MousePos;
         mouseOverNodeEditor_ = (mousePos.x >= viewport->WorkPos.x && mousePos.x <= viewport->WorkPos.x + halfW &&
                                 mousePos.y >= viewport->WorkPos.y && mousePos.y <= viewport->WorkPos.y + fullH);
@@ -771,11 +782,106 @@ void EditorUI::DrawMaterialNodeEditor(
             graph.selectedNodeId = 0;
         }
 
+        // Asset library: drop target (whole canvas) + downloads in progress drawn where they will land
+        if (showAssetLibrary) {
+            const ImGuiPayload* dragPayload = ImGui::GetDragDropPayload();
+            if (dragPayload && dragPayload->IsDataType(kAssetDragPayloadType) &&
+                dragPayload->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
+                AssetDragPayload info;
+                std::memcpy(&info, dragPayload->Data, sizeof(info));
+                const float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ImGui::GetTime()) * 6.0f);
+                draw->AddRect(ImVec2(canvasP0.x + 2.0f, canvasP0.y + 2.0f), ImVec2(canvasP1.x - 2.0f, canvasP1.y - 2.0f),
+                              IM_COL32(76, 141, 255, static_cast<int>(90 + 110 * (inCanvas ? pulse : 0.3f))), 5.0f, 0, 2.0f);
+                uint32_t targetNodeId = 0;
+                if (info.kind == 1) {
+                    for (const auto& n : graph.nodes) {
+                        if (n.type == OgreNodeType::Environment) { targetNodeId = n.id; break; }
+                    }
+                } else {
+                    for (const auto& n : graph.nodes) {
+                        if (n.type != OgreNodeType::Base) continue;
+                        const ImVec2 np0 = worldToScreen(n.canvasPos);
+                        const glm::vec2 sz = ComputeNodeBodySize(n) * graph.zoom;
+                        if (mousePos.x >= np0.x && mousePos.x <= np0.x + sz.x && mousePos.y >= np0.y && mousePos.y <= np0.y + sz.y) {
+                            targetNodeId = n.id;
+                        }
+                    }
+                    if (targetNodeId == 0) targetNodeId = FindPreferredBaseNode(graph);
+                }
+                if (const OgreNode* tn = graph.FindNode(targetNodeId); tn && inCanvas) {
+                    const ImVec2 np0 = worldToScreen(tn->canvasPos);
+                    const glm::vec2 sz = ComputeNodeBodySize(*tn) * graph.zoom;
+                    draw->AddRect(ImVec2(np0.x - 4.0f, np0.y - 4.0f), ImVec2(np0.x + sz.x + 4.0f, np0.y + sz.y + 4.0f),
+                                  IM_COL32(110, 175, 255, static_cast<int>(140 + 110 * pulse)), 8.0f, 0, 3.0f);
+                    const char* hint = (info.kind == 1) ? "Soltar: usar como cielo (HDRI 1k)" : "Soltar: conectar a este nodo Base";
+                    const ImVec2 ts = ImGui::CalcTextSize(hint);
+                    const ImVec2 hp(np0.x + (sz.x - ts.x) * 0.5f, np0.y - ts.y - 12.0f);
+                    draw->AddRectFilled(ImVec2(hp.x - 8.0f, hp.y - 4.0f), ImVec2(hp.x + ts.x + 8.0f, hp.y + ts.y + 4.0f), IM_COL32(28, 52, 96, 235), 5.0f);
+                    draw->AddText(hp, IM_COL32(235, 242, 255, 255), hint);
+                }
+            }
+            if (ImGui::BeginDragDropTargetCustom(ImRect(canvasP0, canvasP1), ImGui::GetID("##AssetLibraryCanvasDrop"))) {
+                if (const ImGuiPayload* dropped = ImGui::AcceptDragDropPayload(kAssetDragPayloadType)) {
+                    if (dropped->DataSize == static_cast<int>(sizeof(AssetDragPayload))) {
+                        AssetDragPayload info;
+                        std::memcpy(&info, dropped->Data, sizeof(info));
+                        info.id[sizeof(info.id) - 1] = '\0';
+                        info.name[sizeof(info.name) - 1] = '\0';
+                        uint32_t dropBase = 0;
+                        if (info.kind == 0) {
+                            for (const auto& n : graph.nodes) {
+                                if (n.type != OgreNodeType::Base) continue;
+                                const ImVec2 np0 = worldToScreen(n.canvasPos);
+                                const glm::vec2 sz = ComputeNodeBodySize(n) * graph.zoom;
+                                if (mousePos.x >= np0.x && mousePos.x <= np0.x + sz.x && mousePos.y >= np0.y && mousePos.y <= np0.y + sz.y) {
+                                    dropBase = n.id;
+                                }
+                            }
+                        }
+                        actions.assetLibraryApplyRequested = true;
+                        actions.assetLibraryKind = info.kind;
+                        actions.assetLibraryAssetId = info.id;
+                        actions.assetLibraryAssetName = info.name;
+                        actions.assetLibraryBaseNodeId = dropBase;
+                        actions.assetLibraryCanvasPos = screenToWorld(mousePos);
+                        actions.assetLibraryHasCanvasPos = true;
+                    }
+                }
+                ImGui::EndDragDropTarget();
+            }
+
+            for (const auto& pend : assetLibrary_->Pending()) {
+                if (pend.target.environment != editingEnvironment_) continue;
+                if (!editingEnvironment_ && pend.target.materialId != activeMatId) continue;
+                ImVec2 cardPos(canvasP0.x + 24.0f, canvasP0.y + 24.0f);
+                if (pend.target.hasCanvasPos) {
+                    cardPos = worldToScreen(glm::vec2(pend.target.canvasX, pend.target.canvasY));
+                }
+                const float cw = 210.0f;
+                const float chh = 50.0f;
+                cardPos.x -= cw * 0.5f;
+                cardPos.y -= chh * 0.5f;
+                draw->AddRectFilled(cardPos, ImVec2(cardPos.x + cw, cardPos.y + chh), IM_COL32(24, 30, 42, 240), 6.0f);
+                draw->AddRect(cardPos, ImVec2(cardPos.x + cw, cardPos.y + chh), IM_COL32(76, 141, 255, 200), 6.0f, 0, 1.5f);
+                const std::string label = "Descargando " + pend.assetName;
+                draw->AddText(ImVec2(cardPos.x + 10.0f, cardPos.y + 7.0f), IM_COL32(225, 232, 245, 255), label.c_str());
+                const ImVec2 b0(cardPos.x + 10.0f, cardPos.y + chh - 16.0f);
+                const ImVec2 b1(cardPos.x + cw - 10.0f, cardPos.y + chh - 9.0f);
+                draw->AddRectFilled(b0, b1, IM_COL32(50, 58, 74, 255), 3.0f);
+                const float pr = std::clamp(pend.progress, 0.03f, 1.0f);
+                draw->AddRectFilled(b0, ImVec2(b0.x + (b1.x - b0.x) * pr, b1.y), ui::kAccent, 3.0f);
+            }
+        }
+
         draw->PopClipRect();
 
         // Bottom subtle Node Editor shortcuts hint
         ImGui::SetCursorScreenPos(ImVec2(canvasP0.x + 10.0f, canvasP1.y - 22.0f));
         ImGui::TextDisabled("Shift+A: Agregar Nodo | G: Mover Nodo | Ctrl+T (en Base/Emisivo): Texturas/Video | Rueda: Zoom/Pan");
+
+        if (showAssetLibrary) {
+            DrawAssetLibraryPanel(canvasP0.x, canvasP1.y + assetLibGap, canvasP1.x - canvasP0.x, assetLibH, actions);
+        }
 
         // Shift+A Add Material Node Popup
         if (openNodeAddMenu) {

@@ -3,6 +3,8 @@
 // Editor-wide state (scene, selection, undo history, async import jobs...).
 // Moved verbatim from src/main.cpp during the Step 3 reorganisation (no behaviour change).
 
+#include "addons/addon_manager.hpp"
+#include "addons/polyhaven_library.hpp"
 #include "animation/scene_evaluator.hpp"
 #include "audio/audio_engine.hpp"
 #include "character/fbx_importer.hpp"
@@ -38,6 +40,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -71,6 +74,11 @@ struct AppState {
     oge::AudioEngine audio;
     oge::OgreMaterialLibrary materials;
     oge::TextureManager textures;
+
+    // Addons (<OGE>/addons): installed by dropping their .zip on the window, active forever.
+    oge::AddonManager addons;
+    std::unique_ptr<oge::PolyHavenLibrary> assetLibrary; // "asset_library"/"polyhaven" addon, when installed
+    std::vector<std::string> droppedFiles;                // From the GLFW drop callback (UTF-8 paths)
 
     oge::RenderMode renderMode = oge::RenderMode::Normal;
     bool materialEditorOpen = false;

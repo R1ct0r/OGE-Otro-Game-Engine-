@@ -272,6 +272,17 @@ add_library(OGE_EditorLib STATIC
     src/ui/editor_ui.cpp
     src/ui/editor_ui_internal.hpp
     src/ui/editor_ui_node_editor.cpp
+    src/ui/editor_ui_asset_library.cpp
+    src/addons/zip_archive.hpp
+    src/addons/zip_archive.cpp
+    src/addons/json_lite.hpp
+    src/addons/json_lite.cpp
+    src/addons/http_client.hpp
+    src/addons/http_client.cpp
+    src/addons/addon_manager.hpp
+    src/addons/addon_manager.cpp
+    src/addons/polyhaven_library.hpp
+    src/addons/polyhaven_library.cpp
     src/ui/ui_theme.hpp
     src/ui/ui_theme.cpp
     src/ui/fonts/embedded_fonts.hpp
@@ -292,6 +303,7 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_bake.cpp
     src/editor/editor_ui_actions.hpp
     src/editor/editor_ui_actions.cpp
+    src/editor/editor_addon_actions.cpp
     src/editor/zego_bake_runner.hpp
     src/editor/zego_bake_runner.cpp
 )
@@ -301,6 +313,7 @@ target_link_libraries(OGE_EditorLib PUBLIC
     imgui
     comdlg32
     $<$<PLATFORM_ID:Windows>:shell32>
+    $<$<PLATFORM_ID:Windows>:winhttp>
 )
 
 # OGE Editor Executable
@@ -327,6 +340,7 @@ add_executable(OGE_Tests
     src/tests/test_audio.cpp
     src/tests/test_zego.cpp
     src/tests/test_zego_live.cpp
+    src/tests/test_addons.cpp
     src/tests/test_character.cpp
     src/tests/test_boge_calibration.cpp
 )

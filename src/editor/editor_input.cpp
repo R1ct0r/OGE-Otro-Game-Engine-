@@ -379,6 +379,14 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
     }
 }
 
+void DropCallback(GLFWwindow* window, int count, const char** paths) {
+    auto* state = static_cast<AppState*>(glfwGetWindowUserPointer(window));
+    if (!state || !paths) return;
+    for (int i = 0; i < count; ++i) {
+        if (paths[i]) state->droppedFiles.emplace_back(paths[i]);
+    }
+}
+
 void ScrollCallback(GLFWwindow* window, double /*xoffset*/, double yoffset) {
     auto* state = static_cast<AppState*>(glfwGetWindowUserPointer(window));
     if (!state) return;

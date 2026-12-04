@@ -1113,6 +1113,9 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
                 state.scene.name = std::filesystem::path(targetPath).stem().string();
             }
 
+            // Asset library textures (PolyHaven) are linked to the project: copied to textures_<proyecto>
+            SyncAssetLibraryTexturesToProject(state, targetPath);
+
             const std::string title = std::filesystem::path(targetPath).stem().string();
             const oge::GameBundle projectBundle = oge::BuildGameBundleFromState(
                 title,

@@ -44,6 +44,7 @@ void PrintHelp() {
         "  --verify-audio                     Sonido: mezcla limpia, sin chasquidos, muros amortiguan, triggers\n"
         "  --verify-zego                      ZEGO: telas con ZOZO (horneado real en GPU si esta zego_solver)\n"
         "  --verify-zego-vivo                 ZEGO Vivo: telas en el juego (personaje <-> tela en tiempo real)\n"
+        "  --verify-addons [demo.oge]         Addons: instalar .zip + libreria PolyHaven (texturas al nodo Base, HDRIs)\n"
         "  --verify-pego-audio                Fisicas PEGO + audio\n"
         "  --verify-character                 Personaje ALS, NPC, BOGE, FEGO, entorno (usa Blender)\n"
         "  --verify-boge-calibration          Banco de 13 escenarios BOGE normal vs precalculado\n"
@@ -111,6 +112,7 @@ int RunAll() {
         {"Sonido (mezcla, muros, triggers)", {{"--verify-audio"}}},
         {"ZEGO telas (ZOZO contact solver)", {{"--verify-zego"}}},
         {"ZEGO Vivo (telas en el juego)", {{"--verify-zego-vivo"}}},
+        {"Addons (instalacion .zip + PolyHaven)", {{"--verify-addons"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -186,6 +188,7 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-audio") return RunAudioSelfTest();
     if (cmd == "--verify-zego") return RunZegoSelfTest(hasArg ? arg : std::string());
     if (cmd == "--verify-zego-vivo") return RunZegoLiveSelfTest(hasArg ? arg : std::string());
+    if (cmd == "--verify-addons") return RunAddonsSelfTest(hasArg ? arg : std::string());
     if (hasArg && cmd == "--generate-ogre-demos") return RunOgreDemoFilesGenerator(arg);
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);

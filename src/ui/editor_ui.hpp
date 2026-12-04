@@ -12,6 +12,8 @@ struct GLFWwindow;
 
 namespace oge {
 
+class PolyHavenLibrary;
+
 struct UIActions {
     bool openProjectRequested = false;
     bool importSceneRequested = false;
@@ -49,6 +51,15 @@ struct UIActions {
     bool bakeLightsRequested = false;
     uint32_t targetMaterialId = 1;
     bool editingEnvironment = false;
+
+    // Asset library addon (PolyHaven): an asset was dropped on the node canvas (or double-clicked)
+    bool assetLibraryApplyRequested = false;
+    int assetLibraryKind = 0;              // 0 = texturas (nodo Base), 1 = HDRI (Entorno)
+    std::string assetLibraryAssetId;
+    std::string assetLibraryAssetName;
+    uint32_t assetLibraryBaseNodeId = 0;   // Base node under the drop point (0 = automatic)
+    glm::vec2 assetLibraryCanvasPos{0.0f};
+    bool assetLibraryHasCanvasPos = false;
 
     // Entorno (PS2 Rain & Painted Grass) & FEGO (Fluids) actions
     bool createGrassOnSelectedRequested = false;
@@ -200,6 +211,10 @@ public:
 
     void TriggerNodeGrab(OgreMaterialLibrary& materials, uint32_t activeMaterialId);
 
+    // Asset library addon shown under the node canvas (nullptr = addon not installed).
+    void SetAssetLibrary(PolyHavenLibrary* library) { assetLibrary_ = library; }
+    bool IsAssetLibraryVisible() const { return assetLibraryVisible_; }
+
 private:
     void ApplyMinimalistStyle();
     void DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions);
@@ -259,6 +274,16 @@ private:
         UIActions& actions
     );
     bool DrawTimelineBar(Scene& scene, const SceneObject* selectedObject, float leftX, float width);
+    // Category tabs + thumbnail grid of the asset library addon (src/ui/editor_ui_asset_library.cpp).
+    void DrawAssetLibraryPanel(float x, float y, float width, float height, UIActions& actions);
+
+    PolyHavenLibrary* assetLibrary_ = nullptr;
+    bool assetLibraryVisible_ = false;
+    int assetLibraryKindShown_ = 0;
+    std::string assetLibraryCategory_[2] = {"all", "all"};
+    int assetLibraryPendingTab_[2] = {-1, -1};
+    char assetLibrarySearch_[2][64] = {};
+    std::string assetLibrarySelected_;
 
     bool contextMenuOpen_ = false;
     bool contextMenuForObject_ = false;
