@@ -1165,6 +1165,59 @@ const char* PegoDemoTitle(int i) { return (i >= 0 && i < kPegoDemoCount) ? kTitl
 const char* PegoDemoDescription(int i) { return (i >= 0 && i < kPegoDemoCount) ? kDescriptions[i] : ""; }
 const char* PegoDemoFileName(int i) { return (i >= 0 && i < kPegoDemoCount) ? kFiles[i] : ""; }
 
+bool CreateTerrainDemoScene(Scene& s, std::string* outError) {
+    s = Scene{};
+    s.name = "Terreno Procedural";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.2f);
+    s.cameraDistance = 14.0f;
+    s.cameraYaw = -1.9f;
+    s.cameraPitch = 0.22f;
+    s.terrain.enabled = true;
+    s.terrain.weatherAuto = true;
+    s.terrain.seasonAuto = true;
+    s.ogreSettings.interlaceScanlines = 0.12f;
+    s.ogreSettings.motionBlurAmount = 0.1f;
+    s.ogreSettings.shadowDistanceMeters = 55.0f;
+    s.ogreSettings.ambientSkyColor = glm::vec3(0.40f, 0.43f, 0.50f);
+    s.ogreSettings.ambientGroundColor = glm::vec3(0.24f, 0.23f, 0.20f);
+    SceneBuilder b(s);
+    AddSun(b);
+    SceneObject& sun = s.objects.back();
+    sun.light.intensity = 5.2f;
+    sun.light.color = glm::vec3(1.0f, 0.93f, 0.78f);
+    sun.localEulerXYZ = glm::radians(glm::vec3(42.0f, 24.0f, 0.0f));
+    sun.rotation = glm::quat(sun.localEulerXYZ);
+    for (int i = 0; i < 3; ++i) {
+        b.Box("Caja " + std::to_string(i + 1), {6.0f, 2.0f, 0.5f + 1.01f * static_cast<float>(i)}, glm::vec3(0.48f), {0.56f, 0.40f, 0.25f}, MotionType::Dynamic);
+    }
+    // One of each physics system standing on the generated ground
+    const uint32_t wallId = b.Box("Muro Rompible", {7.0f, -5.0f, 0.95f}, {1.6f, 0.25f, 1.0f}, {0.62f, 0.56f, 0.48f}, MotionType::Static).id;
+    ConvertObjectHierarchyToBogeDestructible(s, wallId, BogeComplexityLevel::Balanced);
+    if (SceneObject* w = s.FindById(wallId)) {
+        w->boge.impactThreshold = 2.5f;
+        w->boge.destroyActions.push_back({CharacterAnimRole::AttackPrimary, 0, FormatCharacterActionLabel(CharacterAnimRole::AttackPrimary)});
+    }
+    const glm::vec3 stone(0.50f, 0.48f, 0.43f);
+    b.Box("Pileta N", {-7.0f, -3.4f, 0.25f}, {2.4f, 0.2f, 0.35f}, stone, MotionType::Static);
+    b.Box("Pileta S", {-7.0f, -7.6f, 0.25f}, {2.4f, 0.2f, 0.35f}, stone, MotionType::Static);
+    b.Box("Pileta O", {-9.2f, -5.5f, 0.25f}, {0.2f, 1.9f, 0.35f}, stone, MotionType::Static);
+    b.Box("Pileta E", {-4.8f, -5.5f, 0.25f}, {0.2f, 1.9f, 0.35f}, stone, MotionType::Static);
+    b.Box("Pileta Fondo", {-7.0f, -5.5f, 0.0f}, {2.2f, 2.1f, 0.05f}, stone, MotionType::Static);
+    AddFluid(b, "Agua FEGO (Contenedor)", FegoFluidRole::Container, {-7.0f, -5.5f, 0.4f}, {2.0f, 1.9f, 0.5f});
+    AddFluid(b, "Agua Inicial", FegoFluidRole::Initial, {-7.0f, -5.5f, 0.12f}, {2.0f, 1.9f, 0.22f});
+    s.zegoGlobal.windSpeed = 2.0f;
+    b.Box("Barra de la Tela", {-6.0f, 5.0f, 2.15f}, {0.9f, 0.04f, 0.04f}, {0.36f, 0.26f, 0.17f}, MotionType::Static);
+    b.Box("Poste Izq.", {-6.9f, 5.0f, 1.05f}, {0.06f, 0.06f, 1.15f}, {0.36f, 0.26f, 0.17f}, MotionType::Static);
+    b.Box("Poste Der.", {-5.1f, 5.0f, 1.05f}, {0.06f, 0.06f, 1.15f}, {0.36f, 0.26f, 0.17f}, MotionType::Static);
+    AddZegoCloth(s, b, "Estandarte", {-6.0f, 5.0f, 1.35f}, 1.5f, 24, true, ZegoClothPreset::Cotton, ZegoPinMode::TopEdge, {0.55f, 0.18f, 0.16f});
+    AddZegoCloth(s, b, "Manta (cae al suelo)", {-3.0f, 7.0f, 1.0f}, 1.6f, 24, false, ZegoClothPreset::Cotton, ZegoPinMode::None, {0.70f, 0.62f, 0.42f});
+    if (!AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 3.1416f)) {
+        if (outError) *outError = "Falta character_and_animations/ChICO.fbx";
+        return false;
+    }
+    return true;
+}
+
 bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
     s = Scene{};
     s.name = "Cinematica 1 - La Llegada";

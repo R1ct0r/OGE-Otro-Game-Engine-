@@ -1,4 +1,5 @@
 #include "runtime/game_runner.hpp"
+#include "procgen/terrain_world.hpp"
 #include "runtime/npc_navigation.hpp"
 
 #include "animation/scene_evaluator.hpp"
@@ -434,6 +435,7 @@ void StepPlaySimulation(
     BogeBlastWorld* bogeBlast,
     ZegoLiveWorld* zegoLive
 ) {
+    SyncTerrain(scene);
     StepInteractTriggerAnimations(scene, dt);
     SyncLockedTriggersToObjects(scene);
 

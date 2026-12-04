@@ -7,6 +7,7 @@
 #include "scene/scene.hpp"
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -160,6 +161,16 @@ private:
     );
 
     void UploadLightsToShader(const Shader& shader, const Scene& scene);
+
+    // Procedural terrain (renderer_terrain.cpp)
+    bool EnsureTerrainRenderer(const Scene& scene);
+    void BindTerrainShader(const Shader& sh, const Scene& scene, const glm::mat4& viewProj, const glm::vec3& camPos, bool ogreMode, float time);
+    void DrawTerrainSky(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time);
+    void DrawTerrain(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time);
+    void DrawTerrainGround(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& lodCenter, float maxDistance);
+    void DrawTerrainProps(const glm::mat4& viewProj, const Scene& scene, const glm::vec3& eye, float maxDistance, bool withPlants);
+    void DrawTerrainDepth(const glm::mat4& viewProj, const glm::vec3& center, const Scene& scene, float radius, bool withTrees);
+    void DrawTerrainWater(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time, bool editor);
 
     void DrawSceneObjectGeometry(
         const Shader& shader,
@@ -335,6 +346,9 @@ private:
     float shadowBias_ = 0.0005f;
     int shadowLightIndex_ = -1;
     bool shadowReady_ = false;
+
+    std::shared_ptr<struct TerrainRenderData> terrain_;
+    Ps2RainSettings rainNow_; // Rain of the scene, or the one the terrain weather brings
 
     int lastCulledCount_ = 0;
     int lastDrawnCount_ = 0;

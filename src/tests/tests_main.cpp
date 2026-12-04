@@ -37,6 +37,7 @@ void PrintHelp() {
         "  --all                              Ejecuta toda la bateria y muestra un resumen\n"
         "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
         "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
+        "  --verify-terrain                   Terreno procedural: mundo, caminos, nado y todas las fisicas juntas\n"
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
         "  --generate-pego-demos <carpeta>    Genera los archivos .oge de las demos PEGO\n"
         "  --verify-character-controls        Personaje PEGO: salto desde reposo y tras caer, pasos\n"
@@ -115,6 +116,7 @@ int RunAll() {
         {"ZEGO Vivo (telas en el juego)", {{"--verify-zego-vivo"}}},
         {"Addons (instalacion .zip + PolyHaven)", {{"--verify-addons"}}},
         {"Cinematicas + UV tras editar el .blend", {{"--verify-cinematics"}}},
+        {"Terreno procedural (mundo, nado, fisicas juntas)", {{"--verify-terrain"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -194,6 +196,10 @@ int main(int argc, char** argv) {
     if (hasArg && cmd == "--generate-ogre-demos") return RunOgreDemoFilesGenerator(arg);
     if (cmd == "--verify-cinematics") return RunCinematicsSelfTest(hasArg ? arg : std::string());
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
+    if (cmd == "--verify-terrain") return RunTerrainSelfTest();
+    if (hasArg && cmd == "--generate-terrain-demo") return GenerateTerrainDemo(arg);
+    if (hasArg && cmd == "--terrain-places") return ListTerrainPlaces(std::atoi(arg.c_str()));
+    if (hasArg && cmd == "--terrain-shot") return RunTerrainShots(arg);
     if (hasArg && cmd == "--verify-demo") return RunHeadlessPhysicsVerification(arg);
     if (hasArg && cmd == "--verify-blend") return RunBlendImportVerification(arg);
     if (hasArg && cmd == "--generate-pego-demos") return RunPegoDemoFilesGenerator(arg);

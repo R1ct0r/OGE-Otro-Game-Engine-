@@ -26,6 +26,10 @@ int RunAudioSelfTest();
 int RunZegoSelfTest(const std::string& savePath = std::string());
 int RunZegoLiveSelfTest(const std::string& savePath = std::string());
 int RunCinematicsSelfTest(const std::string& projectPath = std::string());
+int RunTerrainSelfTest();
+int GenerateTerrainDemo(const std::string& path);
+int ListTerrainPlaces(int seed);
+int RunTerrainShots(const std::string& listPath);
 int RunAddonsSelfTest(const std::string& savePath = std::string());
 } // namespace oge_editor
 

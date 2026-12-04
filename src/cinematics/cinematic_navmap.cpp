@@ -1,4 +1,5 @@
 #include "cinematics/cinematic_planner.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #include <algorithm>
@@ -112,29 +113,11 @@ void CinematicNavMap::Build(const Scene& scene, const glm::vec3& boundsMin, cons
     std::vector<std::vector<Span>> spans(cells);
     cellTris_.resize(cells);
 
-    for (const auto& obj : scene.objects) {
-        if (obj.pegoType == PegoPhysicsType::WaterVolume ||
-            (obj.shape == ShapeType::Trigger && obj.trigger.action == TriggerActionType::WaterSwimVolume)) {
-            Water w;
-            w.center = obj.position;
-            w.invRotation = glm::inverse(glm::normalize(obj.rotation));
-            w.half = glm::abs(obj.halfExtents * obj.scale);
-            const glm::mat3 r = glm::mat3_cast(glm::normalize(obj.rotation));
-            w.surfaceZ = obj.position.z + std::abs(r[0].z) * w.half.x + std::abs(r[1].z) * w.half.y + std::abs(r[2].z) * w.half.z;
-            waters_.push_back(w);
-            continue;
-        }
-        if (!IsSolidForCinematics(obj)) continue;
-        std::vector<MeshVertex> local;
-        BuildObjectLocalTriangles(scene, obj, local);
-        const glm::quat q = glm::normalize(obj.rotation);
-        const bool closed = (obj.shape != ShapeType::Mesh); // Primitives are solid inside
+    auto addTriangles = [&](const std::vector<glm::vec3>& local, bool closed) {
         std::vector<std::pair<uint32_t, Span>> fill;
         std::vector<glm::vec3> row, poly, tmp;
         for (size_t i = 0; i + 2 < local.size(); i += 3) {
-            const Triangle t{obj.position + q * (obj.scale * local[i].position),
-                             obj.position + q * (obj.scale * local[i + 1].position),
-                             obj.position + q * (obj.scale * local[i + 2].position)};
+            const Triangle t{local[i], local[i + 1], local[i + 2]};
             const glm::vec3 lo = glm::min(t.a, glm::min(t.b, t.c)), hi = glm::max(t.a, glm::max(t.b, t.c));
             if (hi.x < min_.x || hi.y < min_.y || lo.x > max_.x || lo.y > max_.y) continue;
             const glm::vec3 n = glm::cross(t.b - t.a, t.c - t.a);
@@ -190,6 +173,65 @@ void CinematicNavMap::Build(const Scene& scene, const glm::vec3& boundsMin, cons
                 }
                 spans[fill[i].first].push_back(merged);
                 i = j;
+            }
+        }
+    };
+
+    for (const auto& obj : scene.objects) {
+        if (obj.pegoType == PegoPhysicsType::WaterVolume ||
+            (obj.shape == ShapeType::Trigger && obj.trigger.action == TriggerActionType::WaterSwimVolume)) {
+            Water w;
+            w.center = obj.position;
+            w.invRotation = glm::inverse(glm::normalize(obj.rotation));
+            w.half = glm::abs(obj.halfExtents * obj.scale);
+            const glm::mat3 r = glm::mat3_cast(glm::normalize(obj.rotation));
+            w.surfaceZ = obj.position.z + std::abs(r[0].z) * w.half.x + std::abs(r[1].z) * w.half.y + std::abs(r[2].z) * w.half.z;
+            waters_.push_back(w);
+            continue;
+        }
+        if (!IsSolidForCinematics(obj)) continue;
+        std::vector<MeshVertex> local;
+        BuildObjectLocalTriangles(scene, obj, local);
+        const glm::quat q = glm::normalize(obj.rotation);
+        const bool closed = (obj.shape != ShapeType::Mesh); // Primitives are solid inside
+        std::vector<glm::vec3> world;
+        world.reserve(local.size());
+        for (const auto& v : local) world.push_back(obj.position + q * (obj.scale * v.position));
+        addTriangles(world, closed);
+    }
+
+    if (scene.terrainWorld) {
+        TerrainWorld& tw = *scene.terrainWorld;
+        std::vector<glm::vec3> ground;
+        tw.CollectTriangles(glm::vec2(min_), glm::vec2(max_), ground);
+        addTriangles(ground, false);
+        auto chunk = [](float v) { return static_cast<int>(std::floor(v / kTerrainChunk)); };
+        for (int cy = chunk(min_.y); cy <= chunk(max_.y); ++cy) {
+            for (int cx = chunk(min_.x); cx <= chunk(max_.x); ++cx) {
+                for (const auto& b : tw.Chunk(cx, cy, true)->swimBoxes) {
+                    waters_.push_back({(b.lo + b.hi) * 0.5f, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), (b.hi - b.lo) * 0.5f, b.hi.z});
+                }
+                const auto objects = tw.ChunkObjects(cx, cy, true);
+                for (const auto& b : objects->bridges) {
+                    const glm::vec2 d = glm::normalize(glm::vec2(b.b - b.a));
+                    const glm::vec3 side(glm::vec2(-d.y, d.x) * (b.width * 0.5f), 0.0f);
+                    addTriangles({b.a - side, b.b - side, b.b + side, b.a - side, b.b + side, b.a + side}, false);
+                }
+                for (const auto& g : objects->groups) { // Trunks and rocks are walked around
+                    const TerrainAssetMesh& m = TerrainAssetLibrary::Instance().Get(g.asset, g.variant);
+                    if (m.trunkRadius <= 0.0f && m.hull.empty()) continue;
+                    for (const auto& it : g.items) {
+                        const float r = (m.trunkRadius > 0.0f ? m.trunkRadius : m.radius) * it.scale;
+                        const float h = (m.trunkRadius > 0.0f ? m.trunkHeight : m.height) * it.scale;
+                        const glm::ivec2 c0 = glm::ivec2(glm::floor((glm::vec2(it.pos) - r - glm::vec2(min_)) / cell_));
+                        const glm::ivec2 c1 = glm::ivec2(glm::floor((glm::vec2(it.pos) + r - glm::vec2(min_)) / cell_));
+                        for (int y = std::max(c0.y, 0); y <= std::min(c1.y, ny_ - 1); ++y) {
+                            for (int x = std::max(c0.x, 0); x <= std::min(c1.x, nx_ - 1); ++x) {
+                                spans[static_cast<size_t>(y * nx_ + x)].push_back({it.pos.z - 0.6f, it.pos.z + h, false});
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -2,6 +2,7 @@
 // Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
 
 #include "render/renderer.hpp"
+#include "procgen/terrain_world.hpp"
 #include <string>
 
 #include "animation/scene_evaluator.hpp"
@@ -633,9 +634,11 @@ void Renderer::CreateCursorGeometry() {
 
 void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
     int count = 0;
+    const glm::vec3 sky = scene.terrainWorld ? scene.terrainWorld->Atmosphere().lightTint : glm::vec3(1.0f);
     for (const auto& obj : scene.objects) {
         if (obj.shape != ShapeType::Light || count >= kMaxLights) continue;
         char nameBuf[32];
+        const glm::vec3 weather = obj.light.type == LightType::Sun ? sky : glm::vec3(1.0f);
         const glm::vec3 dir = glm::normalize(obj.rotation * glm::vec3(0.0f, 0.0f, -1.0f));
         const float spotCosOuter = std::cos(glm::radians(obj.light.spotAngleDeg * 0.5f));
 
@@ -644,7 +647,7 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
         std::snprintf(nameBuf, sizeof(nameBuf), "uLightDir[%d]", count);
         shader.SetVec3(nameBuf, dir);
         std::snprintf(nameBuf, sizeof(nameBuf), "uLightColor[%d]", count);
-        shader.SetVec3(nameBuf, obj.light.color);
+        shader.SetVec3(nameBuf, obj.light.color * weather);
         std::snprintf(nameBuf, sizeof(nameBuf), "uLightParams[%d]", count);
         shader.SetVec4(nameBuf, glm::vec4(
             static_cast<float>(obj.light.type),
@@ -659,8 +662,8 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
         ++count;
     }
     shader.SetInt("uLightCount", count);
-    shader.SetVec3("uAmbientSky", scene.ogreSettings.ambientSkyColor);
-    shader.SetVec3("uAmbientGround", scene.ogreSettings.ambientGroundColor);
+    shader.SetVec3("uAmbientSky", scene.ogreSettings.ambientSkyColor * sky);
+    shader.SetVec3("uAmbientGround", scene.ogreSettings.ambientGroundColor * sky);
     shader.SetInt("uShadowLightIndex", shadowReady_ ? shadowLightIndex_ : -1);
 }
 

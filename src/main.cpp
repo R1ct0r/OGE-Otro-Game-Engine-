@@ -3,6 +3,7 @@
 // and the engine self-tests in the separate OGE_Tests executable (src/tests/).
 
 #include "editor/editor_ui_actions.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #include "audio/audio_engine.hpp"
@@ -241,6 +242,8 @@ int main(int argc, char** argv) {
             state.playMode ? &state.bogeBlast : nullptr,
             state.playMode ? &state.zegoLive : nullptr
         );
+        oge::SyncTerrain(state.scene);
+        state.camera.SetFarPlane(state.scene.terrain.enabled ? state.scene.terrain.viewDistance + 250.0f : 300.0f);
         state.textures.StepVideos(
             dt,
             state.playMode,

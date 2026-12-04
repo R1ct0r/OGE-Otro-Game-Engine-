@@ -188,6 +188,8 @@ void Renderer::RenderOgreShadowMap(const Camera& camera, const Scene& scene, con
         }
     }
 
+    if (scene.terrainWorld) DrawTerrainDepth(shadowViewProj_, camera.Target(), scene, std::clamp(og.shadowDistanceMeters, 5.0f, 400.0f) * 1.8f, true);
+
     glDisable(GL_POLYGON_OFFSET_FILL);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));

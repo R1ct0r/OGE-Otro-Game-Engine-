@@ -1,6 +1,8 @@
 // ZEGO: cloth physics through the ZOZO ppf-contact-solver (offline bake + timeline playback).
 
 #include "physics/zego_cloth.hpp"
+#include "procgen/terrain_world.hpp"
+#include <map>
 
 #include "animation/scene_evaluator.hpp"
 
@@ -796,6 +798,27 @@ bool BuildZegoJob(const Scene& scene, ZegoJob& job, std::string* outError) {
             }
             job.totalColliderTriangles += col.faces.size();
             job.colliders.push_back(std::move(col));
+        }
+        if (scene.terrainWorld) {
+            std::vector<glm::vec3> g;
+            scene.terrainWorld->CollectTriangles(glm::vec2(regionMin), glm::vec2(regionMax), g);
+            ZegoJobCollider col;
+            col.name = "Terreno";
+            col.friction = 0.8f;
+            std::map<std::pair<float, float>, uint32_t> ids; // Shared corners
+            for (size_t i = 0; i + 2 < g.size(); i += 3) {
+                glm::uvec3 f;
+                for (int k = 0; k < 3; ++k) {
+                    const glm::vec3& p = g[i + static_cast<size_t>(k)];
+                    const auto it = ids.emplace(std::make_pair(p.x, p.y), static_cast<uint32_t>(col.positions.size()));
+                    if (it.second) col.positions.push_back(p);
+                    f[k] = it.first->second;
+                    lowestObstacleZ = std::min(lowestObstacleZ, p.z);
+                }
+                col.faces.push_back(f);
+            }
+            job.totalColliderTriangles += col.faces.size();
+            if (!col.faces.empty()) job.colliders.push_back(std::move(col));
         }
     }
 

@@ -2,6 +2,7 @@
 // Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
 
 #include "render/renderer.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #include "environment/env_systems.hpp"
@@ -99,9 +100,20 @@ void Renderer::RenderWorldContents(
     }
 
     const SceneObject* selectedObj = nullptr;
+    const bool terrainVisible = scene.terrainWorld && guide.isolatedGrassPaintObjId == 0 && (playMode || guide.materialAssignObjId == 0);
+    if (terrainVisible && !(ogreMode && env.active && envGlTex != 0)) {
+        DrawTerrainSky(viewProj, camPos, scene, ogreMode, elapsedSeconds);
+    }
 
     // Helper to bind OGRE surface parameters & textures
-    const auto& og = scene.ogreSettings;
+    OgreRenderSettings og = scene.ogreSettings;
+    if (terrainVisible) { // Objects melt into the same haze as the terrain
+        const TerrainAtmosphere& air = scene.terrainWorld->Atmosphere();
+        og.fogStartMeters = air.hazeStart;
+        og.fogRangeMeters = air.hazeEnd - air.hazeStart;
+        og.fogColor = air.skyHorizon;
+        og.fogDensity = 1.0f;
+    }
     auto bindOgreSurface = [&](const Shader& sh, const SceneObject& obj, const EvaluatedOgreSurface& surf, GLuint bakedVbo) {
         sh.SetVec3("uCameraPos", camPos);
         sh.SetVec2("uGsResolution", gsRes);
@@ -113,9 +125,9 @@ void Renderer::RenderWorldContents(
         sh.SetVec2("uUvScale", obj.uvScale);
         sh.SetFloat("uUvRotRad", obj.uvRotationRad);
         sh.SetInt("uUseMeshUv", ObjectUsesMeshUv(scene, obj) ? 1 : 0);
-        const bool rainEnvActive = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
-        sh.SetFloat("uRainFog", rainEnvActive ? scene.rain.fogInfluence : 0.0f);
-        sh.SetFloat("uRainWetness", rainEnvActive ? scene.rain.wetnessGloss : 0.0f);
+        const bool rainEnvActive = rainNow_.enabled && (guide.isolatedGrassPaintObjId == 0);
+        sh.SetFloat("uRainFog", rainEnvActive ? rainNow_.fogInfluence : 0.0f);
+        sh.SetFloat("uRainWetness", rainEnvActive ? rainNow_.wetnessGloss : 0.0f);
         {
             const bool shelterMap = rainEnvActive && rainOcclusionReady_ && rainDepthTex_ != 0;
             sh.SetInt("uHasRainOcclusion", shelterMap ? 1 : 0);
@@ -256,6 +268,8 @@ void Renderer::RenderWorldContents(
         glDepthMask(GL_FALSE);
         glDisable(GL_CULL_FACE);
     }
+
+    if (terrainVisible) DrawTerrain(viewProj, camPos, scene, ogreMode, elapsedSeconds);
 
     // 1. Opaque scene objects & Light bulbs
     for (const auto& obj : scene.objects) {
@@ -411,9 +425,9 @@ void Renderer::RenderWorldContents(
             ogreFurShader_.SetFloat("uGsDitherStrength", og.gsDitherStrength);
             ogreFurShader_.SetInt("uGs16BitQuantize", og.gs16BitQuantize ? 1 : 0);
             {
-                const bool rainEnv = scene.rain.enabled && (guide.isolatedGrassPaintObjId == 0);
-                ogreFurShader_.SetFloat("uRainFog", rainEnv ? scene.rain.fogInfluence : 0.0f);
-                ogreFurShader_.SetFloat("uRainWetness", rainEnv ? scene.rain.wetnessGloss : 0.0f);
+                const bool rainEnv = rainNow_.enabled && (guide.isolatedGrassPaintObjId == 0);
+                ogreFurShader_.SetFloat("uRainFog", rainEnv ? rainNow_.fogInfluence : 0.0f);
+                ogreFurShader_.SetFloat("uRainWetness", rainEnv ? rainNow_.wetnessGloss : 0.0f);
             }
             UploadLightsToShader(ogreFurShader_, scene);
             ogreFurShader_.SetVec3("uRootColor", surf.color);
@@ -531,6 +545,8 @@ void Renderer::RenderWorldContents(
         DrawGrid(viewProj, camPos);
     }
 
+    if (terrainVisible && !wireframe) DrawTerrainWater(viewProj, camPos, scene, ogreMode, elapsedSeconds, !playMode);
+
     if (!transparentQueue.empty() && !isolatedAny) {
         if (wireframe) {
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -609,7 +625,7 @@ void Renderer::RenderWorldContents(
         else glDisable(GL_DEPTH_TEST);
     }
 
-    if (!isolatedAny && scene.rain.enabled) {
+    if (!isolatedAny && rainNow_.enabled) {
         DrawPs2Rain(viewProj, camPos, scene, elapsedSeconds);
     }
 
@@ -698,6 +714,29 @@ void Renderer::RenderScene(
         return;
     }
 
+    rainNow_ = scene.rain;
+    if (scene.terrainWorld) {
+        scene.terrainWorld->Update(camera.Position(), elapsedSeconds, playMode);
+        const TerrainAtmosphere& air = scene.terrainWorld->Atmosphere();
+        if (!rainNow_.enabled && (air.rain > 0.02f || air.snowfall > 0.02f)) {
+            rainNow_ = Ps2RainSettings{};
+            rainNow_.enabled = true;
+            rainNow_.fogInfluence = 0.0f;
+            if (air.rain >= air.snowfall) {
+                rainNow_.intensity = std::clamp(air.rain, 0.05f, 1.0f);
+                rainNow_.wetnessGloss = 0.55f * air.wet;
+            } else { // Snow falls slowly and leaves no splashes
+                rainNow_.intensity = std::clamp(air.snowfall, 0.05f, 1.0f);
+                rainNow_.fallSpeed = 4.0f;
+                rainNow_.windXY = glm::vec2(1.0f, 0.5f);
+                rainNow_.streakLengthMeters = 0.15f;
+                rainNow_.splashIntensity = 0.0f;
+                rainNow_.wetnessGloss = 0.0f;
+                rainNow_.alpha = 0.95f;
+                rainNow_.color = glm::vec3(1.0f);
+            }
+        }
+    }
     RenderRainOcclusionMap(camera.Position(), scene);
     shadowReady_ = false;
 

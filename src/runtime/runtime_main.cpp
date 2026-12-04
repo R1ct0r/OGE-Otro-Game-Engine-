@@ -334,6 +334,7 @@ int main(int argc, char** argv) {
         st->cinematics.BlendToGameplay(st->camera, dt);
 
         oge::StepPlaySimulation(st->bundle.scene, st->physics, st->bundle.animatedBakedLights, st->renderer, dt, &audio, &st->camera, &st->fegoFluids, &st->bogeBlast, &st->zegoLive);
+        st->camera.SetFarPlane(st->bundle.scene.terrain.enabled ? st->bundle.scene.terrain.viewDistance + 250.0f : 300.0f);
         textures.StepVideos(dt, true, oge::BuildTriggerVideoActiveMap(st->bundle.scene, st->bundle.materials));
 
         int fbW = 0, fbH = 0;

@@ -236,6 +236,8 @@ private:
         float topY,
         UIActions& actions
     );
+    /// Generadores Procedurales, right below the Outliner.
+    void DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActions& actions);
     void DrawLightPropertiesPanel(SceneObject& lightObj, float topY);
     void DrawPegoAndAudioPanel(
         Scene& scene,
@@ -333,6 +335,10 @@ private:
     uint32_t grassPaintObjectId_ = 0;
     uint32_t audioEyedropperSourceId_ = 0;
     bool outlinerExpanded_ = true;
+    float outlinerBottomY_ = 380.0f;
+    bool proceduralExpanded_ = true;
+    TerrainSettings terrainDraft_; // Parameters being edited, applied by "Generar Terreno"
+    TerrainSettings terrainSeen_;
     char outlinerFilter_[64] = {};
     int activeMaterialSlot_ = 0;
     uint32_t lastSelectedSlotObjId_ = 0;

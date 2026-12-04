@@ -3,6 +3,7 @@
 #include "character/als_animator.hpp"
 #include "character/character_data.hpp"
 #include "cinematics/cinematic_data.hpp"
+#include "procgen/terrain_settings.hpp"
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -1186,6 +1187,8 @@ inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset pr
     }
 }
 
+class TerrainWorld;
+
 struct Scene {
     std::string name = "Escena 3D Vacia";
     std::string sourcePath;
@@ -1203,6 +1206,8 @@ struct Scene {
     ZegoGlobalSettings zegoGlobal;
     Ps2RainSettings rain;
     OgreRenderSettings ogreSettings;
+    TerrainSettings terrain;                    // Procedural terrain (Generadores Procedurales)
+    std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain, kept in step by SyncTerrain()
     bool fegoSimulationActive = true;
     ThirdPersonCameraConfig thirdPersonCamera;
     std::vector<MeshAsset> meshAssets;

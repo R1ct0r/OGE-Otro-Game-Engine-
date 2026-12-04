@@ -1,4 +1,5 @@
 #include "editor/cinematic_editor.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #include "character/fbx_importer.hpp"
@@ -619,6 +620,13 @@ bool CinematicEditor::FloorBelow(const AppState& state, const glm::vec3& from, f
             hit = true;
         }
     }
+    if (state.scene.terrainWorld) {
+        const float drop = from.z - state.scene.terrainWorld->HeightAt(glm::vec2(from));
+        if (drop >= 0.0f && drop <= best) {
+            best = drop;
+            hit = true;
+        }
+    }
     outZ = from.z - best;
     return hit;
 }
@@ -636,6 +644,10 @@ bool CinematicEditor::SurfaceUnderMouse(AppState& state, glm::vec3& outPoint) co
         if (!CanStandOn(obj)) continue;
         float dist = 0.0f;
         if (IntersectRaySceneObject(o, d, state.scene, obj, dist) && dist < best && dist > 0.05f) best = dist;
+    }
+    if (state.scene.terrainWorld) {
+        float dist = 0.0f;
+        if (state.scene.terrainWorld->Raycast(o, d, 1000.0f, dist) && dist < best) best = dist;
     }
     if (best < (state.camera.IsOrthographic() ? 1000.0f : 200.0f)) { // Orthographic rays start far behind the view
         outPoint = o + d * best;

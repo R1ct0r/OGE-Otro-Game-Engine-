@@ -196,6 +196,8 @@ add_library(OGE_Core STATIC
     src/material/light_baker.cpp
     src/physics/physics_world.hpp
     src/physics/physics_world.cpp
+    src/physics/terrain_physics.hpp
+    src/physics/terrain_physics.cpp
     src/physics/boge_world.hpp
     src/physics/boge_world.cpp
     src/physics/fego_fluid.hpp
@@ -206,6 +208,10 @@ add_library(OGE_Core STATIC
     src/physics/zego_live.cpp
     src/environment/env_systems.hpp
     src/environment/env_systems.cpp
+    src/procgen/terrain_generator.cpp
+    src/procgen/terrain_assets.cpp
+    src/procgen/terrain_world.cpp
+    src/render/renderer_terrain.cpp
     src/audio/audio_engine.hpp
     src/audio/audio_engine.cpp
     src/render/shader.hpp
@@ -280,6 +286,7 @@ add_library(OGE_EditorLib STATIC
     src/ui/editor_ui.cpp
     src/ui/editor_ui_internal.hpp
     src/ui/editor_ui_node_editor.cpp
+    src/ui/editor_ui_procgen.cpp
     src/ui/editor_ui_asset_library.cpp
     src/addons/zip_archive.hpp
     src/addons/zip_archive.cpp
@@ -347,6 +354,7 @@ add_executable(OGE_Tests
     src/tests/test_ogre.cpp
     src/tests/test_ogre_demos.cpp
     src/tests/test_triggers.cpp
+    src/tests/test_terrain.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp

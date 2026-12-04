@@ -2,6 +2,7 @@
 // Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
 
 #include "render/renderer.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "animation/scene_evaluator.hpp"
 #include "environment/env_systems.hpp"
@@ -136,12 +137,12 @@ void Renderer::DrawPaintBrushRing(const glm::mat4& viewProj, const TransformGuid
 }
 
 void Renderer::RenderRainOcclusionMap(const glm::vec3& camPos, const Scene& scene) {
-    if (!scene.rain.enabled || rainDepthFbo_ == 0 || rainDepthTex_ == 0) {
+    if (!rainNow_.enabled || rainDepthFbo_ == 0 || rainDepthTex_ == 0) {
         rainOcclusionReady_ = false;
         return;
     }
 
-    const Ps2RainSettings& rs = scene.rain;
+    const Ps2RainSettings& rs = rainNow_;
     const glm::vec3 vel(rs.windXY.x, rs.windXY.y, -std::max(rs.fallSpeed, 4.0f));
     const glm::vec3 rainDir = vel / std::max(glm::length(vel), 1e-4f);
     const glm::vec3 skyEye = camPos - rainDir * 44.0f;
@@ -189,15 +190,17 @@ void Renderer::RenderRainOcclusionMap(const glm::vec3& camPos, const Scene& scen
         }
     }
 
+    if (scene.terrainWorld) DrawTerrainDepth(rainViewProj_, camPos, scene, 90.0f, false);
+
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     rainOcclusionReady_ = true;
 }
 
-void Renderer::DrawPs2Rain(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, float elapsedSeconds) {
-    if (!scene.rain.enabled || rainVao_ == 0 || rainVbo_ == 0) return;
+void Renderer::DrawPs2Rain(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene&, float elapsedSeconds) {
+    if (!rainNow_.enabled || rainVao_ == 0 || rainVbo_ == 0) return;
 
-    const Ps2RainSettings& rs = scene.rain;
+    const Ps2RainSettings& rs = rainNow_;
     const int baseDrops = std::clamp(static_cast<int>(std::lround(180.0f + rs.intensity * 1120.0f)), 60, 1300);
     const glm::vec3 vel(rs.windXY.x, rs.windXY.y, -std::max(rs.fallSpeed, 4.0f));
     const float velLen = std::max(glm::length(vel), 1.0f);
@@ -361,7 +364,7 @@ void Renderer::DrawGrassForObject(
     grassShader_.SetFloat("uWindSpeed", obj.grass.windSpeed);
     grassShader_.SetVec3("uBaseColor", obj.grass.baseColor);
     grassShader_.SetVec3("uTipColor", obj.grass.tipColor);
-    grassShader_.SetFloat("uRainFog", scene.rain.enabled ? scene.rain.fogInfluence : 0.0f);
+    grassShader_.SetFloat("uRainFog", rainNow_.enabled ? rainNow_.fogInfluence : 0.0f);
     {
         std::vector<glm::vec4> pushers;
         CollectGrassPushers(scene, camPos, pushers);
@@ -484,8 +487,8 @@ void Renderer::DrawFegoFluidObject(
             sh.SetInt("uHasRoughTex", 0);
             sh.SetInt("uHasNormalTex", 0);
             sh.SetInt("uHasEnvTex", 0);
-            sh.SetFloat("uRainFog", scene.rain.enabled ? scene.rain.fogInfluence : 0.0f);
-            sh.SetFloat("uRainWetness", scene.rain.enabled ? scene.rain.wetnessGloss : 0.0f);
+            sh.SetFloat("uRainFog", rainNow_.enabled ? rainNow_.fogInfluence : 0.0f);
+            sh.SetFloat("uRainWetness", rainNow_.enabled ? rainNow_.wetnessGloss : 0.0f);
         }
         glDisable(GL_CULL_FACE);
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(obj.fluidRenderVertices.size()));

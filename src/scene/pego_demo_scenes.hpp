@@ -61,6 +61,8 @@ bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError =
 // Cinematics showcase: opening cinematic (Semi-Auto) and a box that plays a second one (Manual).
 // ---------------------------------------------------------------------------------------------
 inline constexpr const char* kCinematicDemoFileName = "cinematica_1_llegada.oge";
+/// Procedural terrain with a playable character, a crate tower and a cloth, to try every physics system on it.
+bool CreateTerrainDemoScene(Scene& outScene, std::string* outError = nullptr);
 bool CreateCinematicDemoScene(Scene& outScene, std::string* outError = nullptr);
 
 // True when the demo is meant to be baked with ZOZO (false: its cloths are simulated live in game).

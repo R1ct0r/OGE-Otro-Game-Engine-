@@ -1,5 +1,6 @@
 // ZEGO Vivo: real-time cloth <-> character interaction (see zego_live.hpp).
 #include "physics/zego_live.hpp"
+#include "procgen/terrain_world.hpp"
 #include "physics/zego_cloth.hpp"
 
 #include <glm/gtc/quaternion.hpp>
@@ -541,6 +542,19 @@ void ZegoLiveWorld::Impl::BuildStaticGrid(const Scene& scene, Cloth& c) {
             const float l = glm::length(n);
             if (l < 1e-10f) continue;
             t.n = n / l;
+            grid->tris.push_back(t);
+        }
+    }
+    if (scene.terrainWorld) {
+        std::vector<glm::vec3> g;
+        scene.terrainWorld->CollectTriangles(glm::vec2(mn), glm::vec2(mx), g);
+        for (size_t i = 0; i + 2 < g.size() && grid->tris.size() < 40000; i += 3) {
+            if (std::max({g[i].z, g[i + 1].z, g[i + 2].z}) < mn.z || std::min({g[i].z, g[i + 1].z, g[i + 2].z}) > mx.z) continue;
+            Tri t;
+            t.p0 = g[i];
+            t.p1 = g[i + 1];
+            t.p2 = g[i + 2];
+            t.n = glm::normalize(glm::cross(t.p1 - t.p0, t.p2 - t.p0));
             grid->tris.push_back(t);
         }
     }

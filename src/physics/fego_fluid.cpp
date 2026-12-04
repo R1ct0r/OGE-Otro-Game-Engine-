@@ -1,4 +1,5 @@
 #include "physics/fego_fluid.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "scene/camera.hpp"
 #include <algorithm>
@@ -347,6 +348,15 @@ void FegoFluidWorld::SampleOptedInTerrainForContainer(const Scene& scene, const 
     const glm::mat4 invCont = glm::inverse(contWorld);
     const float halfX = static_cast<float>(sim.nx) * sim.cellW * 0.5f;
     const float halfY = static_cast<float>(sim.ny) * sim.cellH * 0.5f;
+
+    if (scene.terrainWorld) { // The procedural terrain is always solid for fluids
+        for (int y = 0; y < sim.ny; ++y) {
+            for (int x = 0; x < sim.nx; ++x) {
+                const glm::vec3 p = containerObj.position + contRot * glm::vec3(-halfX + (static_cast<float>(x) + 0.5f) * sim.cellW, -halfY + (static_cast<float>(y) + 0.5f) * sim.cellH, 0.0f);
+                sim.groundH[static_cast<size_t>(y * sim.nx + x)] = std::clamp(scene.terrainWorld->HeightAt(glm::vec2(p)) - sim.baseZ, 0.0f, sim.maxDepth);
+            }
+        }
+    }
 
     std::vector<float> inBoxH(nCells, -1.0f);
     std::vector<uint8_t> aboveParity(nCells, 0u);

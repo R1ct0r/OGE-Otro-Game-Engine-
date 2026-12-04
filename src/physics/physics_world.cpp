@@ -1,4 +1,6 @@
 #include "physics/physics_world.hpp"
+#include "physics/terrain_physics.hpp"
+#include "procgen/terrain_world.hpp"
 
 #include "core/units.hpp"
 
@@ -1080,6 +1082,31 @@ struct PhysicsWorld::Impl {
     std::vector<uint32_t> triggeredAudioQueue;
     std::vector<PhysicsWorld::TriggeredAudioEvent> triggeredAudioEventQueue;
     std::unordered_set<uint64_t> prevCharacterTriggerOverlaps;
+    TerrainBodies terrain;
+    std::unordered_set<uint32_t> charactersAboveTerrain;
+
+    /// Solid procedural ground under everything that moves.
+    void UpdateTerrain(const Scene& scene) {
+        std::vector<TerrainBodies::Focus> focus;
+        if (scene.terrainWorld) {
+            for (const auto& c : characters) {
+                const glm::vec3 p = ToGlmVec(c.second.controller->GetPosition());
+                focus.push_back({glm::vec2(p), 40.0f});
+            }
+            JPH::BodyIDVector ids;
+            physicsSystem->GetBodies(ids);
+            for (const JPH::BodyID& id : ids) {
+                JPH::BodyLockRead lock(physicsSystem->GetBodyLockInterface(), id);
+                if (!lock.Succeeded() || lock.GetBody().IsStatic() || lock.GetBody().IsSensor()) continue;
+                const JPH::AABox box = lock.GetBody().GetWorldSpaceBounds();
+                const JPH::Vec3 c = box.GetCenter(), e = box.GetExtent();
+                if (!(std::abs(c.GetX()) < 1e6f && std::abs(c.GetY()) < 1e6f)) continue;
+                const float r = std::min(std::max(e.GetX(), e.GetY()), 60.0f);
+                focus.push_back({{c.GetX(), c.GetY()}, 8.0f + r});
+            }
+        }
+        terrain.Update(*physicsSystem, Layers::kNonMoving, scene.terrainWorld, focus);
+    }
 };
 
 bool PhysicsWorld::InitializeEngineGlobals() {
@@ -1117,6 +1144,8 @@ void PhysicsWorld::Clear() {
         impl_->triggeredAudioQueue.clear();
         impl_->triggeredAudioEventQueue.clear();
         impl_->prevCharacterTriggerOverlaps.clear();
+        impl_->charactersAboveTerrain.clear();
+        impl_->terrain.Forget();
         if (impl_->physicsSystem) {
             impl_->physicsSystem->SetContactListener(nullptr);
             impl_->physicsSystem.reset();
@@ -1152,6 +1181,7 @@ std::vector<PhysicsWorld::TriggeredAudioEvent> PhysicsWorld::ConsumeTriggeredAud
 bool PhysicsWorld::BuildFromScene(Scene& scene) {
     InitializeEngineGlobals();
     Clear();
+    SyncTerrain(scene);
 
     impl_->tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(16 * 1024 * 1024);
     const unsigned int workerThreads = std::max(1u, std::thread::hardware_concurrency() > 1 ? std::thread::hardware_concurrency() - 1 : 1u);
@@ -1519,6 +1549,17 @@ bool PhysicsWorld::BuildFromScene(Scene& scene) {
         }
     }
 
+    if (scene.terrainWorld) {
+        // A character placed at the old floor level must not start inside a hill
+        for (auto& c : impl_->characters) {
+            const glm::vec3 p = ToGlmVec(c.second.controller->GetPosition());
+            const float ground = scene.terrainWorld->HeightAt(glm::vec2(p));
+            if (p.z >= ground || p.z < ground - 60.0f) continue;
+            c.second.controller->SetPosition(JPH::RVec3(p.x, p.y, ground + 0.02f));
+            if (SceneObject* o = scene.FindById(c.first)) o->position.z = ground + 0.02f;
+        }
+    }
+    impl_->UpdateTerrain(scene);
     impl_->physicsSystem->OptimizeBroadPhase();
 
     // Auto-seat Companion NPCs cleanly onto terrain surface below/under-penetration
@@ -1575,6 +1616,7 @@ void PhysicsWorld::TeleportCharacter(uint32_t objectId, const glm::vec3& positio
     if (!impl_ || !impl_->physicsSystem) return;
     auto it = impl_->characters.find(objectId);
     if (it == impl_->characters.end() || !it->second.controller) return;
+    impl_->charactersAboveTerrain.erase(objectId);
     it->second.controller->SetPosition(JPH::RVec3(position.x, position.y, position.z));
     it->second.controller->SetLinearVelocity(JPH::Vec3::sZero());
 }
@@ -1589,6 +1631,7 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
     constexpr float kFixedStep = 1.0f / 60.0f;
     const float clampedDt = std::clamp(deltaTimeSeconds, 0.0f, 0.1f);
     accumulator_ += clampedDt;
+    impl_->UpdateTerrain(scene);
 
     JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
     const int substeps = std::clamp(scene.pegoGlobal.solverSubsteps, 1, 8);
@@ -1713,6 +1756,27 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
             }
         }
 
+        // Lakes and rivers of the procedural terrain
+        if (scene.terrainWorld) {
+            for (const auto& bodyObj : scene.objects) {
+                if (!bodyObj.physicsEnabled || bodyObj.motion != MotionType::Dynamic || bodyObj.pegoType == PegoPhysicsType::SoftBody ||
+                    bodyObj.shape == ShapeType::Character || bodyObj.shape == ShapeType::Npc ||
+                    bodyObj.physicsBodyId == JPH::BodyID::cInvalidBodyID) {
+                    continue;
+                }
+                const JPH::BodyID bid(bodyObj.physicsBodyId);
+                const glm::vec3 com = ToGlmVec(bodyInterface.GetCenterOfMassPosition(bid));
+                TerrainWaterInfo water;
+                if (!scene.terrainWorld->WaterAt(glm::vec2(com), water) || com.z > water.surfaceZ + 0.65f) continue;
+                const WaterBuoyancyData still;
+                bodyInterface.ApplyBuoyancyImpulse(
+                    bid, JPH::RVec3(com.x, com.y, water.surfaceZ), JPH::Vec3::sAxisZ(),
+                    std::max(0.05f, bodyObj.material.waterBuoyancyScale) * still.buoyancy, still.linearDrag, still.angularDrag,
+                    JPH::Vec3(water.flow.x, water.flow.y, 0.0f), JPH::Vec3(0.0f, 0.0f, scene.pegoGlobal.gravityZ), kFixedStep
+                );
+            }
+        }
+
         impl_->physicsSystem->Update(
             kFixedStep,
             substeps,
@@ -1722,6 +1786,7 @@ void PhysicsWorld::Step(Scene& scene, float deltaTimeSeconds) {
 
         accumulator_ -= kFixedStep;
     }
+    if (scene.terrainWorld) impl_->terrain.Rescue(*impl_->physicsSystem, *scene.terrainWorld);
 
     // Process Trigger Volume events safely on main physics thread
     std::vector<std::pair<uint32_t, uint32_t>> entered, exited, active;
@@ -1956,6 +2021,22 @@ void PhysicsWorld::StepCharacter(
     }
     impl_->prevCharacterTriggerOverlaps = std::move(activePairs);
 
+    // Automatic swim boxes of the procedural terrain. Water too small for them is only waded.
+    float terrainWading = 0.0f;
+    glm::vec2 terrainFlow(0.0f);
+    if (scene.terrainWorld) {
+        TerrainWaterInfo water;
+        if (scene.terrainWorld->WaterAt(glm::vec2(charPos), water)) {
+            if (water.swimmable && charPos.z + 0.85f < water.surfaceZ + 0.30f) {
+                inWater = true;
+                waterSurfaceZ = std::max(waterSurfaceZ, water.surfaceZ);
+                terrainFlow = water.flow * 0.35f;
+            } else {
+                terrainWading = std::max(water.surfaceZ - charPos.z, 0.0f);
+            }
+        }
+    }
+
     // 3. Velocity integration (Land, Stairs/Slope, Air, and Water Surface Floating)
     rt.controller->UpdateGroundVelocity();
     const JPH::CharacterBase::EGroundState gState = rt.controller->GetGroundState();
@@ -1967,7 +2048,7 @@ void PhysicsWorld::StepCharacter(
     // animations instead of "treading water" while standing. Hysteresis avoids flickering at the edge.
     const float swimCharHeight = std::clamp(2.0f * charObj.halfExtents.z * std::abs(charObj.scale.z), 1.20f, 3.00f);
     const float swimDepth = std::clamp(swimCharHeight * 0.68f, 1.02f, 1.48f);
-    float wadingDepth = 0.0f;
+    float wadingDepth = terrainWading;
     if (inWater) {
         const float depthAboveFeet = waterSurfaceZ - charPos.z;
         const bool wasSwimming = rt.state.inWater;
@@ -2044,8 +2125,8 @@ void PhysicsWorld::StepCharacter(
         if (jumpRequested && charPos.z >= waterSurfaceZ - (swimDepth + 0.22f)) {
             velZ = std::max(velZ, jumpSpeed * 0.85f);
         }
-        newVel.x *= 0.72f;
-        newVel.y *= 0.72f;
+        newVel.x = newVel.x * 0.72f + terrainFlow.x;
+        newVel.y = newVel.y * 0.72f + terrainFlow.y;
         newVel.z = std::clamp(velZ, -4.5f, 11.0f);
         rt.state.airtimeSeconds = 0.0f;
     } else if (grounded || stationarySupportedOnEdge) {
@@ -2133,6 +2214,20 @@ void PhysicsWorld::StepCharacter(
             rt.controller->SetLinearVelocity(v);
             rt.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
             charObj.position = rescued;
+            postState = JPH::CharacterBase::EGroundState::OnGround;
+        }
+    }
+
+    // Safety net: whoever crosses the procedural ground from above is put back on it
+    if (scene.terrainWorld) {
+        const float ground = scene.terrainWorld->HeightAt(glm::vec2(charObj.position));
+        if (charObj.position.z > ground - 0.25f) {
+            impl_->charactersAboveTerrain.insert(charObj.id);
+        } else if (impl_->charactersAboveTerrain.count(charObj.id)) {
+            charObj.position.z = ground + 0.01f;
+            rt.controller->SetPosition(JPH::RVec3(charObj.position.x, charObj.position.y, charObj.position.z));
+            rt.controller->SetLinearVelocity(JPH::Vec3::sZero());
+            rt.controller->RefreshContacts(bpFilter, objFilter, bodyFilter, shapeFilter, *impl_->tempAllocator);
             postState = JPH::CharacterBase::EGroundState::OnGround;
         }
     }

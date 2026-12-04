@@ -50,6 +50,9 @@ public:
         glm::vec3& outDir
     ) const;
 
+    /// How far the camera sees (grows with the procedural terrain).
+    void SetFarPlane(float meters) { farPlane_ = meters; }
+
 private:
     glm::vec3 target_{0.0f, 0.0f, 0.0f};
     float distance_ = 7.5f;
