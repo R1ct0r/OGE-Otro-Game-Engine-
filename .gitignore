@@ -27,3 +27,23 @@ zego_solver/
 
 # Installed addons (extracted from their .zip by OGE) and their download caches
 addons/*/
+
+# Personal files: they stay on this PC, not on GitHub
+/1A.blend.exe
+/demo_scenes/1A.oge
+/demo_scenes/bases_1_estilo_propio.oge
+/demo_scenes/cinematica_1_llegada.oge
+/demo_scenes/ciudad_1_moderna.oge
+/demo_scenes/entorno_1_lluvia_pasto.oge
+/demo_scenes/pego_1_parque_triggers.oge
+/demo_scenes/pego_2_destruccion_precalculo.oge
+/demo_scenes/pego_3_mecanismos.oge
+/demo_scenes/pego_4_fluidos.oge
+/demo_scenes/personaje_1_parkour.oge
+/demo_scenes/sonido_1_muros_triggers.oge
+/demo_scenes/terreno_1_mundo.oge
+/demo_scenes/zego_1_telas.oge
+/demo_scenes/zego_2_tendedero_vivo.oge
+/demo_sounds/002.mp3
+/to_study/historial_prompts_y_respuestas_oge.txt
+/character_and_animations/
