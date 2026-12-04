@@ -23,6 +23,10 @@ bool SnapUnlockedTriggerToObjectCenter(AppState& state, uint32_t targetObjId);
 
 void ComputeGizmoAxisAngles(const oge::Camera& cam, int axisIdx, float& outYaw, float& outPitch);
 
+// Camera views: orbit / axis click on the 3D gizmo, and the numpad (true when the key was one of them).
+void ApplyNavGizmo(AppState& state, const oge::UIActions& actions);
+bool ApplyViewKey(AppState& state, int key, int mods);
+
 bool SupportsUvEdit(oge::ShapeType shape);
 
 void StartModalTransform(GLFWwindow* window, AppState& state, const oge::SceneObject& sel, Transform3DMode mode);

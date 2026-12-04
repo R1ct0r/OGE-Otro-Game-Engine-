@@ -23,6 +23,8 @@ void SampleCinematicClip(const Cinematic& cin, const CharacterAsset& ch, int32_t
 /// Moves and skins the character object of the scene.
 void ApplyCinematicPose(SceneObject& obj, const CharacterAsset& ch, const glm::vec3& pos, float yaw, const CinematicPose& pose);
 
+/// Object used by a cinematic: by id, or by name when the .blend sync changed the ids.
+SceneObject* FindCinematicObject(Scene& scene, uint32_t id, const std::string& name);
 /// First / last keyframe of an object's own (Blender) animation. False if it has none.
 bool ObjectAnimationSpan(const SceneObject& obj, float& outStart, float& outEnd);
 /// Moves the Blender animations that belong to the cinematic to `frame` (held before they start and after they end).

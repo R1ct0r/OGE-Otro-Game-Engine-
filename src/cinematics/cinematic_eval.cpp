@@ -175,11 +175,19 @@ float CameraYawBehindCharacter(float characterYaw) {
 }
 
 bool EvaluateCinematicCamera(const Cinematic& cin, float frame, CinematicCameraKey& out) {
-    const auto& k = cin.cameraKeys;
-    if (k.empty()) return false;
+    const auto& keys = cin.cameraKeys;
+    if (keys.empty()) return false;
+    // Only the keys joined by movement with the current one count: static cameras and cuts separate the shots
+    auto moves = [&](size_t i) { return !keys[i].still && !keys[i + 1].cut; };
+    size_t first = 0;
+    while (first + 1 < keys.size() && frame >= keys[first + 1].frame) ++first;
+    size_t last = first;
+    while (first > 0 && moves(first - 1)) --first;
+    while (last + 1 < keys.size() && moves(last)) ++last;
+    const CinematicCameraKey* k = &keys[first];
+    const size_t n = last - first + 1;
     auto frameAt = [&](size_t i) { return k[i].frame; };
-    const KeySegment s = FindSegment(k.size(), frame, frameAt);
-    const size_t n = k.size();
+    const KeySegment s = FindSegment(n, frame, frameAt);
     out.frame = frame;
     for (int a = 0; a < 3; ++a) {
         out.position[a] = SmoothValue(s, n, frameAt, [&](size_t i) { return k[i].position[a]; });
@@ -323,24 +331,25 @@ bool ObjectAnimationSpan(const SceneObject& obj, float& outStart, float& outEnd)
     return true;
 }
 
+SceneObject* FindCinematicObject(Scene& scene, uint32_t id, const std::string& name) {
+    SceneObject* obj = scene.FindById(id);
+    if (obj && (name.empty() || obj->name == name)) return obj;
+    for (auto& o : scene.objects) {
+        if (o.name == name) return &o;
+    }
+    return obj;
+}
+
 void ApplyCinematicMeshAnims(const Cinematic& cin, Scene& scene, float frame) {
     for (const auto& m : cin.meshAnims) {
-        SceneObject* obj = scene.FindById(m.objectId);
-        if (!obj || (!m.objectName.empty() && obj->name != m.objectName)) {
-            for (auto& o : scene.objects) {
-                if (o.name == m.objectName) {
-                    obj = &o;
-                    break;
-                }
-            }
-        }
+        SceneObject* obj = FindCinematicObject(scene, m.objectId, m.objectName);
         float a = 0.0f, b = 0.0f;
         if (!obj || !ObjectAnimationSpan(*obj, a, b)) continue;
         auto& ta = obj->triggerAnim;
         ta.animStartFrame = a;
         ta.animEndFrame = b;
         ta.currentAnimFrame = std::clamp(frame - m.shiftFrames, a, b);
-        // HeldAtEnd without a controller trigger keeps whatever frame is set here (the door stays open afterwards)
+        // HeldAtEnd without a controller trigger keeps whatever frame is set here (until the cinematic ends)
         ta.state = TriggerAnimState::HeldAtEnd;
         ta.controllerTriggerId = 0;
         ta.reverseWhenExited = false;

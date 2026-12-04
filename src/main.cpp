@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
                     dt
                 );
             }
-            if (state.cinematicPlayer.Step(state.scene, state.physics, state.camera, state.characterSession, dt)) {
+            if (state.cinematicPlayer.Step(state.scene, state.physics, state.camera, state.characterSession, dt, &state.audio)) {
                 state.playMouseDx = 0.0f;
                 state.playMouseDy = 0.0f;
             } else if (!state.scene.characterAssets.empty()) {

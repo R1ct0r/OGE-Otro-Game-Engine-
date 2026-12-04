@@ -310,7 +310,7 @@ int main(int argc, char** argv) {
             );
         }
 
-        if (st->cinematics.Step(st->bundle.scene, st->physics, st->camera, st->characterSession, dt)) {
+        if (st->cinematics.Step(st->bundle.scene, st->physics, st->camera, st->characterSession, dt, &audio)) {
             st->frameMouseDx = 0.0f;
             st->frameMouseDy = 0.0f;
         } else if (!st->bundle.scene.characterAssets.empty()) {

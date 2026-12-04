@@ -347,6 +347,14 @@ enum class AudioSpatialMode : uint8_t {
     Localized = 1  // 3D distance attenuation + mesh raycast occlusion
 };
 
+/// Who is in charge of a sound while the game runs (never saved).
+enum class AudioCinematicState : uint8_t {
+    None = 0,     // Nobody: it follows its own settings
+    Waiting = 1,  // Silent until its cinematic starts it
+    Once = 2,     // Started by a cinematic, plays a single time
+    InGame = 3    // Started by a cinematic, keeps going with the game
+};
+
 struct AudioSourceData {
     AudioSpatialMode spatialMode = AudioSpatialMode::General;
     std::string fileName;
@@ -362,6 +370,7 @@ struct AudioSourceData {
     bool playOncePerTrigger = true;     // "Sonar solo una vez" al activar el trigger
     uint32_t linkedTriggerId = 0;       // Box Trigger vinculado mediante selector / cuentagotas (0 = legacy targetAudioObjectId)
     bool hasTriggeredOnce = false;      // Runtime telemetry (not persisted)
+    AudioCinematicState cinematic = AudioCinematicState::None; // Runtime (not persisted)
     float effectiveGain = 0.0f;         // Runtime telemetry
     int occludingHits = 0;              // Runtime telemetry
     float muffleCutoffHz = 20000.0f;    // Runtime telemetry: low-pass cutoff (walls muffle the sound)

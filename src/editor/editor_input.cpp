@@ -390,34 +390,7 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
         return;
     }
 
-    // Blender numpad views: 1 Frontal, 3 Derecha, 7 Superior (Ctrl = opuesta), 5 Perspectiva/Ortografica
-    if (key == GLFW_KEY_KP_5) {
-        const bool toOrtho = !state->camera.IsOrthographic();
-        state->camera.SetOrthographic(toOrtho);
-        state->orthoIsAuto = false;
-        state->camTweenToOrtho = false;
-        state->statusMessage = toOrtho ? "Vista Ortografica (Num 5 para volver a Perspectiva)" : "Vista en Perspectiva";
-        state->statusIsError = false;
-        return;
-    }
-    if (key == GLFW_KEY_KP_1 || key == GLFW_KEY_KP_3 || key == GLFW_KEY_KP_7) {
-        constexpr float kPi = 3.14159265359f;
-        constexpr float kHalfPi = 1.57079632679f;
-        const bool opposite = (mods & GLFW_MOD_CONTROL) != 0;
-        float ty = state->camera.Yaw();
-        float tp = 0.0f;
-        if (key == GLFW_KEY_KP_1) ty = opposite ? kHalfPi : -kHalfPi;     // Frontal / Posterior
-        else if (key == GLFW_KEY_KP_3) ty = opposite ? kPi : 0.0f;        // Derecha / Izquierda
-        else { ty = -kHalfPi; tp = opposite ? -kHalfPi : kHalfPi; }       // Superior / Inferior
-        state->camTweenStartYaw = state->camera.Yaw();
-        state->camTweenStartPitch = state->camera.Pitch();
-        state->camTweenTargetYaw = ty;
-        state->camTweenTargetPitch = tp;
-        state->camTweenTime = 0.0f;
-        state->camTweenActive = true;
-        state->camTweenToOrtho = true;
-        return;
-    }
+    if (ApplyViewKey(*state, key, mods)) return;
 
     if (key == GLFW_KEY_P && (mods & GLFW_MOD_CONTROL) == 0) {
         state->EnterPlayMode();

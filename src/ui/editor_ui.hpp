@@ -221,6 +221,8 @@ public:
     void SetAssetLibrary(PolyHavenLibrary* library) { assetLibrary_ = library; }
     /// Text shown in the viewport header for the current view ("Ortográfica · Superior"); empty = nothing.
     void SetViewportViewLabel(const std::string& label) { viewportViewLabel_ = label; }
+    const std::string& ViewportViewLabel() const { return viewportViewLabel_; }
+    void Draw3DNavGizmo(const Camera& camera, float rightEdgeX, float topY, UIActions& actions);
     bool IsAssetLibraryVisible() const { return assetLibraryVisible_; }
 
 private:
@@ -235,7 +237,6 @@ private:
         UIActions& actions
     );
     void DrawLightPropertiesPanel(SceneObject& lightObj, float topY);
-    void Draw3DNavGizmo(const Camera& camera, float rightEdgeX, float topY, UIActions& actions);
     void DrawPegoAndAudioPanel(
         Scene& scene,
         SceneObject* selectedObject,

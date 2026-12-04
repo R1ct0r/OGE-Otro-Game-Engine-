@@ -1,5 +1,7 @@
 #include "cinematics/cinematic_player.hpp"
 
+#include "animation/scene_evaluator.hpp"
+#include "audio/audio_engine.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/game_runner.hpp"
 #include <algorithm>
@@ -44,6 +46,28 @@ bool GameplayCameraPose(const Scene& scene, const PhysicsWorld& physics, uint32_
     return true;
 }
 
+void CinematicSoundTrack::Wait(const Cinematic& cin, Scene& scene) {
+    for (const auto& s : cin.sounds) {
+        SceneObject* o = FindCinematicObject(scene, s.objectId, s.objectName);
+        if (o && o->shape == ShapeType::Audio) o->audio.cinematic = AudioCinematicState::Waiting;
+    }
+}
+
+void CinematicSoundTrack::Step(const Cinematic& cin, Scene& scene, AudioEngine* audio, float frame) {
+    for (const auto& s : cin.sounds) {
+        if (frame < s.startFrame || !started_.insert(s.objectId).second) continue;
+        SceneObject* o = FindCinematicObject(scene, s.objectId, s.objectName);
+        if (o && audio) audio->StartCinematicSound(*o, s.mode == CinematicSoundMode::InGame, (frame - s.startFrame) / std::max(cin.fps, 1.0f));
+    }
+}
+
+void CinematicSoundTrack::End(const Cinematic& cin, Scene& scene) {
+    for (const auto& s : cin.sounds) {
+        SceneObject* o = FindCinematicObject(scene, s.objectId, s.objectName);
+        if (o && o->audio.cinematic == AudioCinematicState::Once) o->audio.cinematic = AudioCinematicState::Waiting;
+    }
+}
+
 void CinematicPlayer::Clear() {
     *this = CinematicPlayer{};
 }
@@ -52,15 +76,7 @@ void CinematicPlayer::BeginSession(Scene& scene, const Camera& camera) {
     Clear();
     startPitch_ = scene.thirdPersonCamera.pitch;
     viewBefore_ = CameraKeyFromView(camera, 1.0f);
-    // Animations that belong to a cinematic wait at their first frame (unless another trigger already controls them)
-    for (const auto& c : scene.cinematics) {
-        Cinematic waiting;
-        for (const auto& m : c.meshAnims) {
-            const SceneObject* o = scene.FindById(m.objectId);
-            if (!o || o->triggerAnim.state == TriggerAnimState::IdleUncontrolled) waiting.meshAnims.push_back(m);
-        }
-        ApplyCinematicMeshAnims(waiting, scene, -1e9f);
-    }
+    for (const auto& c : scene.cinematics) CinematicSoundTrack::Wait(c, scene);
     if (scene.startCinematicNumber != 0) Start(scene, scene.startCinematicNumber);
 }
 
@@ -71,10 +87,16 @@ bool CinematicPlayer::Start(Scene& scene, int32_t number) {
     frame_ = 1.0f;
     firstFrame_ = true;
     handoff_ = 1.0f;
+    sounds_.Restart();
+    animsBefore_.clear();
+    for (const auto& m : c->meshAnims) {
+        if (const SceneObject* o = FindCinematicObject(scene, m.objectId, m.objectName)) animsBefore_[o->id] = o->triggerAnim;
+    }
     return true;
 }
 
-bool CinematicPlayer::Step(Scene& scene, PhysicsWorld& physics, Camera& camera, PlayCharacterSession& session, float dt) {
+bool CinematicPlayer::Step(Scene& scene, PhysicsWorld& physics, Camera& camera, PlayCharacterSession& session, float dt,
+                           AudioEngine* audio) {
     SceneObject* ch = PlayerObject(scene);
     if (active_ == 0) {
         if (!ch) return false;
@@ -115,6 +137,7 @@ bool CinematicPlayer::Step(Scene& scene, PhysicsWorld& physics, Camera& camera, 
         }
     }
     ApplyCinematicMeshAnims(*cin, scene, frame);
+    sounds_.Step(*cin, scene, audio, frame);
     CinematicCameraKey shot;
     if (EvaluateCinematicCamera(*cin, frame, shot)) {
         ApplyCinematicCamera(shot, camera);
@@ -130,6 +153,13 @@ void CinematicPlayer::Finish(Scene& scene, PhysicsWorld& physics, Camera& camera
     active_ = 0;
     lastShot_ = CameraKeyFromView(camera, 1.0f);
     handoff_ = 0.0f;
+    if (cin) CinematicSoundTrack::End(*cin, scene);
+    // Outside the cinematic the animations are exactly as they were
+    for (const auto& [id, anim] : animsBefore_) {
+        if (SceneObject* o = scene.FindById(id)) o->triggerAnim = anim;
+    }
+    if (!animsBefore_.empty() && !scene.timeline.isPlaying) EvaluateSceneAtFrame(scene, scene.timeline.currentFrame);
+    animsBefore_.clear();
     SceneObject* ch = PlayerObject(scene);
     const CharacterAsset* asset = ch ? scene.FindCharacterAsset(ch->characterAssetId) : nullptr;
     glm::vec3 pos(0.0f);

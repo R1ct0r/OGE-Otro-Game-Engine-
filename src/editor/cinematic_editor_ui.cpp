@@ -3,6 +3,7 @@
 #include "editor/cinematic_editor.hpp"
 
 #include "editor/app_state.hpp"
+#include "editor/editor_actions.hpp"
 #include "ui/ui_theme.hpp"
 #include <algorithm>
 #include <cmath>
@@ -19,6 +20,9 @@ constexpr ImU32 kYellow = IM_COL32(255, 214, 64, 255);
 constexpr ImU32 kCameraCol = IM_COL32(120, 190, 255, 255);
 constexpr ImU32 kCharCol = IM_COL32(120, 220, 150, 255);
 constexpr ImU32 kMeshCol = IM_COL32(255, 160, 70, 255);
+constexpr ImU32 kSoundCol = IM_COL32(190, 140, 255, 255);
+constexpr float kRowHeight = 24.0f;
+constexpr int kMaxBarRows = 6; // Animations and sounds shown at once (the wheel scrolls the rest)
 
 constexpr ImGuiWindowFlags kFixed = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse;
@@ -95,8 +99,18 @@ void CinematicEditor::DrawUi(AppState& state, const std::string& message, bool i
         if (draft_.mode == CinematicMode::SemiAuto) DrawActionsPanel(state);
         else DrawManualPanel(state);
         DrawMeshPanel(state);
+        DrawSoundPanel(state);
         DrawTimeline(state);
-        if (stage_ == Stage::SavePrompt) DrawSavePrompt(state);
+        if (stage_ == Stage::SavePrompt) {
+            DrawSavePrompt(state);
+            return;
+        }
+        // Same 3D gizmo as the editor, next to the panels on the right
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        UIActions view;
+        state.ui.Draw3DNavGizmo(state.camera, vp->WorkPos.x + vp->WorkSize.x - 286.0f, vp->WorkPos.y + 56.0f, view);
+        if (view.gizmoSnapAxis >= 0) playing_ = false;
+        ApplyNavGizmo(state, view);
         return;
     }
     DrawMenu(state);
@@ -223,7 +237,6 @@ void CinematicEditor::DrawSavePrompt(AppState& state) {
 }
 
 void CinematicEditor::DrawHelpBar(AppState& state) {
-    (void)state;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     constexpr ImGuiWindowFlags kBar = kFixed | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 14.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
@@ -239,9 +252,13 @@ void CinematicEditor::DrawHelpBar(AppState& state) {
         } else if (semi && placing_) {
             ImGui::TextUnformatted("G: mover   ·   R: girar   ·   Mantén Shift + flecha derecha: duración");
         } else if (semi) {
-            ImGui::TextUnformatted("Espacio: reproducir   ·   I: keyframe de cámara   ·   Shift+S: cámara de juego");
+            ImGui::TextUnformatted("Espacio: reproducir   ·   I: keyframe de cámara   ·   Ctrl+B: cámara estática   ·   Shift+S: cámara de juego");
         } else {
-            ImGui::TextUnformatted("I: keyframe   ·   Clic en un hueso + R: girarlo   ·   G: mover   ·   Espacio: reproducir   ·   Shift+S: cámara de juego");
+            ImGui::TextUnformatted("I: keyframe   ·   Ctrl+B: cámara estática   ·   Clic en un hueso + R: girarlo   ·   G: mover   ·   Espacio: reproducir");
+        }
+        if (!state.ui.ViewportViewLabel().empty()) {
+            ui::InlineDivider();
+            ImGui::TextColored(ImVec4(0.55f, 0.80f, 1.0f, 1.0f), "%s", state.ui.ViewportViewLabel().c_str());
         }
         ui::InlineDivider();
         ImGui::TextDisabled("C: terminar");
@@ -270,7 +287,7 @@ void CinematicEditor::DrawHelpBar(AppState& state) {
 void CinematicEditor::DrawActionsPanel(AppState& state) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 14.0f, vp->WorkPos.y + 60.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(290.0f, 60.0f), ImVec2(290.0f, std::max(vp->WorkSize.y - 270.0f, 160.0f)));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(290.0f, 60.0f), ImVec2(290.0f, std::max(vp->WorkSize.y - TimelineHeight() - 88.0f, 160.0f)));
     int select = -1;
     bool replan = false;
     if (ImGui::Begin("##OGE_CinematicActions", nullptr, kFixed | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)) {
@@ -329,7 +346,7 @@ void CinematicEditor::DrawActionsPanel(AppState& state) {
         const bool wasPlacing = placing_;
         Replan(state);
         if (wasPlacing) SelectAction(state, selectedAction_);
-        else GoToFrame(state, std::min(frame_, ContentEnd()), false);
+        else GoToFrame(state, std::min(frame_, ContentEnd(state)), false);
     }
 }
 
@@ -379,7 +396,7 @@ void CinematicEditor::DrawManualPanel(AppState& state) {
         if (ImGui::IsItemActivated()) PushUndo();
         if (changed) {
             draft_.lengthFrames = std::round(std::clamp(seconds, 0.5f, 600.0f) * draft_.fps);
-            draft_.lengthFrames = ContentEnd(); // Never shorter than its keyframes
+            draft_.lengthFrames = KeysEnd(); // Never shorter than its keyframes
         }
     }
     ImGui::End();
@@ -394,14 +411,15 @@ void CinematicEditor::DrawMeshPanel(AppState& state) {
         if (mesh && ObjectAnimationSpan(o, a, b)) animated.push_back(&o);
     }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float room = std::max(vp->WorkSize.y - TimelineHeight() - 88.0f, 160.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 14.0f, vp->WorkPos.y + 60.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(260.0f, 60.0f), ImVec2(260.0f, std::max(vp->WorkSize.y - 270.0f, 160.0f)));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(260.0f, 60.0f), ImVec2(260.0f, room * 0.5f - 5.0f));
     if (ImGui::Begin("##OGE_CinematicMeshes", nullptr, kFixed | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)) {
         ui::DrawWindowShadow();
         ui::SmoothScrollCurrentWindow();
-        ImGui::TextColored(ui::kAccentText, "Mallas animadas");
+        ImGui::TextColored(ui::kAccentText, "Animaciones");
         if (animated.empty()) Hint("No hay mallas con animación de Blender en esta escena.");
-        else Hint("Elige una y arrastra sus keyframes en la línea de tiempo.");
+        else Hint("Marca una y arrastra su barra en la línea de tiempo. Fuera de la cinemática no cambia.");
         for (const SceneObject* o : animated) {
             ImGui::PushID(static_cast<int>(o->id));
             int entry = -1;
@@ -409,32 +427,102 @@ void CinematicEditor::DrawMeshPanel(AppState& state) {
                 if (draft_.meshAnims[i].objectId == o->id) entry = static_cast<int>(i);
             }
             bool included = entry >= 0;
-            if (ImGui::Checkbox("##usar", &included)) {
+            if (ImGui::Checkbox(o->name.c_str(), &included)) {
                 PushUndo();
-                if (included) draft_.meshAnims.push_back({o->id, o->name, 0.0f});
-                else draft_.meshAnims.erase(draft_.meshAnims.begin() + entry);
+                const float before = ContentEnd(state);
+                if (included) {
+                    draft_.meshAnims.push_back({o->id, o->name, 0.0f});
+                    float a = 0.0f, b = 0.0f;
+                    if (ObjectAnimationSpan(*o, a, b) && a < 1.0f) draft_.meshAnims.back().shiftFrames = 1.0f - a;
+                } else {
+                    draft_.meshAnims.erase(draft_.meshAnims.begin() + entry);
+                }
+                selTrack_ = included ? Track::Mesh : Track::None;
+                selKey_ = included ? static_cast<int>(draft_.meshAnims.size()) - 1 : -1;
+                barScroll_ = included ? std::max(selKey_ - kMaxBarRows + 1, 0) : barScroll_;
                 ++draft_.revision;
+                if (ContentEnd(state) > before + 0.5f) Say("La cinemática se alarga para que la animación quepa entera");
                 if (!placing_) ShowFrame(state);
-            }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Marcada: se anima solo dentro de esta cinemática");
-            ImGui::SameLine();
-            if (ImGui::Selectable(o->name.c_str(), selMesh_ == o->id)) {
-                selMesh_ = (selMesh_ == o->id) ? 0 : o->id;
-                selTrack_ = selMesh_ ? Track::Mesh : Track::None;
-                selKey_ = -1;
             }
             ImGui::PopID();
         }
+        meshPanelHeight_ = ImGui::GetWindowHeight();
     }
     ImGui::End();
 }
 
+void CinematicEditor::DrawSoundPanel(AppState& state) {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float room = std::max(vp->WorkSize.y - TimelineHeight() - 88.0f, 160.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 14.0f, vp->WorkPos.y + 70.0f + meshPanelHeight_), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(260.0f, 60.0f), ImVec2(260.0f, std::max(room - meshPanelHeight_ - 10.0f, 70.0f)));
+    if (ImGui::Begin("##OGE_CinematicSounds", nullptr, kFixed | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing)) {
+        ui::DrawWindowShadow();
+        ui::SmoothScrollCurrentWindow();
+        ImGui::TextColored(ui::kAccentText, "Sonidos");
+        bool any = false;
+        for (auto& o : state.scene.objects) {
+            if (o.shape != ShapeType::Audio) continue;
+            if (!any) Hint("Marca uno y arrastra su barra para elegir cuándo empieza.");
+            any = true;
+            ImGui::PushID(static_cast<int>(o.id));
+            int entry = -1;
+            for (size_t i = 0; i < draft_.sounds.size(); ++i) {
+                if (draft_.sounds[i].objectId == o.id) entry = static_cast<int>(i);
+            }
+            bool included = entry >= 0;
+            if (ImGui::Checkbox(o.name.c_str(), &included)) {
+                PushUndo();
+                if (included) {
+                    // It starts at the playhead
+                    draft_.sounds.push_back({o.id, o.name, std::clamp(std::round(frame_), 1.0f, std::max(ContentEnd(state) - 1.0f, 1.0f)), CinematicSoundMode::Once});
+                    entry = static_cast<int>(draft_.sounds.size()) - 1;
+                    selTrack_ = Track::Sound;
+                    selKey_ = entry;
+                    barScroll_ = std::max(static_cast<int>(draft_.meshAnims.size()) + entry - kMaxBarRows + 1, 0);
+                } else {
+                    draft_.sounds.erase(draft_.sounds.begin() + entry);
+                    entry = -1;
+                    selTrack_ = Track::None;
+                    selKey_ = -1;
+                    o.audio.cinematic = AudioCinematicState::None;
+                }
+                ++draft_.revision;
+            }
+            if (entry >= 0) {
+                ImGui::Indent(14.0f);
+                int mode = static_cast<int>(draft_.sounds[static_cast<size_t>(entry)].mode);
+                const int old = mode;
+                ImGui::RadioButton("Sonido de Única Reproducción", &mode, 0);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Se oye una sola vez, dentro de la cinemática");
+                ImGui::RadioButton("Sonido In Game", &mode, 1);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Al terminar la cinemática sigue sonando en el juego, sin cortes");
+                if (mode != old) {
+                    PushUndo();
+                    draft_.sounds[static_cast<size_t>(entry)].mode = static_cast<CinematicSoundMode>(mode);
+                    ++draft_.revision;
+                }
+                ImGui::Unindent(14.0f);
+            }
+            ImGui::PopID();
+        }
+        if (!any) Hint("No hay sonidos en esta escena. Añádelos en la pestaña Audio.");
+    }
+    ImGui::End();
+}
+
+float CinematicEditor::TimelineHeight() const {
+    const int bars = static_cast<int>(draft_.meshAnims.size() + draft_.sounds.size());
+    return 70.0f + kRowHeight * static_cast<float>(2 + std::min(bars, kMaxBarRows));
+}
+
 void CinematicEditor::DrawTimeline(AppState& state) {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const SceneObject* mesh = selMesh_ ? state.scene.FindById(selMesh_) : nullptr;
-    const float rowH = 24.0f;
-    const int rows = mesh ? 3 : 2;
-    const float height = 70.0f + rowH * static_cast<float>(rows);
+    const float rowH = kRowHeight;
+    const int barCount = static_cast<int>(draft_.meshAnims.size() + draft_.sounds.size());
+    const int barRows = std::min(barCount, kMaxBarRows);
+    const int rows = 2 + barRows;
+    const float height = TimelineHeight();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 14.0f, vp->WorkPos.y + vp->WorkSize.y - height - 14.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x - 28.0f, height), ImGuiCond_Always);
     if (!ImGui::Begin("##OGE_CinematicTimeline", nullptr, kFixed | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
@@ -442,10 +530,15 @@ void CinematicEditor::DrawTimeline(AppState& state) {
         return;
     }
     ui::DrawWindowShadow();
-    const float end = ContentEnd();
+    if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.0f) barScroll_ -= (ImGui::GetIO().MouseWheel > 0.0f) ? 1 : -1;
+    barScroll_ = std::clamp(barScroll_, 0, barCount - barRows);
+    const float end = ContentEnd(state);
     if (ImGui::Button(playing_ ? "Pausa" : "Reproducir", ImVec2(92.0f, 0.0f))) OnKey(state, 32 /* GLFW_KEY_SPACE */, 0);
     ImGui::SameLine();
     if (ImGui::Button("Keyframe (I)")) InsertKeys(state);
+    ImGui::SameLine();
+    if (ImGui::Button("Cámara estática (Ctrl+B)")) InsertStaticCamera(state);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("La cámara se queda quieta aquí hasta el siguiente keyframe de cámara");
     ImGui::SameLine();
     ImGui::Checkbox("Ver por la cámara", &lookThrough_);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Al reproducir, la vista sigue los keyframes de cámara");
@@ -454,24 +547,13 @@ void CinematicEditor::DrawTimeline(AppState& state) {
     ui::InlineDivider();
     ImGui::TextDisabled("%.1f s", end / std::max(draft_.fps, 1.0f));
 
-    const float labelW = 86.0f;
+    const float labelW = 120.0f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float x0 = origin.x + labelW;
     const float width = std::max(ImGui::GetContentRegionAvail().x - labelW - 8.0f, 50.0f);
-    float meshLo = 0.0f, meshHi = 0.0f, meshShift = 0.0f;
-    int meshEntry = -1;
-    if (mesh) {
-        ObjectAnimationSpan(*mesh, meshLo, meshHi);
-        for (size_t i = 0; i < draft_.meshAnims.size(); ++i) {
-            if (draft_.meshAnims[i].objectId == selMesh_) {
-                meshEntry = static_cast<int>(i);
-                meshShift = draft_.meshAnims[i].shiftFrames;
-            }
-        }
-    }
     // While dragging, the scale does not move under the mouse
     static float viewEnd = 120.0f;
-    if (!draggingKey_ && !scrubbing_) viewEnd = std::max({end * 1.06f, meshHi + meshShift + 8.0f, 48.0f});
+    if (!draggingKey_ && !scrubbing_) viewEnd = std::max(end * 1.06f, 48.0f);
     auto xOf = [&](float f) { return x0 + (f - 1.0f) / (viewEnd - 1.0f) * width; };
     auto frameOf = [&](float x) { return 1.0f + (x - x0) / width * (viewEnd - 1.0f); };
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -504,7 +586,9 @@ void CinematicEditor::DrawTimeline(AppState& state) {
 
     auto rowY = [&](int r) { return origin.y + rulerH + rowH * (static_cast<float>(r) + 0.5f); };
     auto label = [&](int r, const char* text, ImU32 col) {
+        dl->PushClipRect(ImVec2(origin.x, rowY(r) - rowH * 0.5f), ImVec2(x0 - 10.0f, rowY(r) + rowH * 0.5f), true);
         dl->AddText(ImVec2(origin.x, rowY(r) - ImGui::GetFontSize() * 0.5f), col, text);
+        dl->PopClipRect();
         dl->AddLine(ImVec2(x0, rowY(r)), ImVec2(x0 + width, rowY(r)), IM_COL32(120, 130, 150, 45));
     };
     bool anyDrag = false;
@@ -539,7 +623,6 @@ void CinematicEditor::DrawTimeline(AppState& state) {
             if (clicked) {
                 selTrack_ = track;
                 selKey_ = static_cast<int>(i);
-                selMesh_ = 0;
             }
             if (to > 0.0f) {
                 // Keys keep their order: a key stops next to its neighbours
@@ -552,6 +635,11 @@ void CinematicEditor::DrawTimeline(AppState& state) {
     };
 
     label(0, "Cámara", kCameraCol);
+    for (size_t i = 0; i < draft_.cameraKeys.size(); ++i) {
+        if (!draft_.cameraKeys[i].still) continue;
+        const float to = (i + 1 < draft_.cameraKeys.size()) ? draft_.cameraKeys[i + 1].frame : end;
+        dl->AddRectFilled(ImVec2(xOf(draft_.cameraKeys[i].frame), rowY(0) - 6.0f), ImVec2(xOf(to), rowY(0) + 6.0f), IM_COL32(120, 190, 255, 90), 3.0f);
+    }
     keyRow(draft_.cameraKeys, "cam", Track::Camera, 0, kCameraCol);
     label(1, "Personaje", kCharCol);
     if (draft_.mode == CinematicMode::Manual) {
@@ -578,46 +666,86 @@ void CinematicEditor::DrawTimeline(AppState& state) {
             ImGui::PopID();
         }
     }
-    if (mesh) {
-        std::string name = mesh->name.substr(0, 11);
-        label(2, name.c_str(), kMeshCol);
-        // Every keyframe of the mesh is selected and they all move together
-        std::vector<float> frames;
-        auto add = [&](float f) {
-            for (float g : frames) {
-                if (std::abs(g - f) < 0.25f) return;
-            }
-            frames.push_back(f);
-        };
-        for (const auto& c : mesh->animationChannels) {
-            for (const auto& k : c.keyframes) add(k.frame);
+    // Animations and sounds: one bar each, as long as they last. Returns the frame it is being dragged to (or -1)
+    auto bar = [&](int index, int row, float from, float to, float tailTo, ImU32 col, const char* name, bool selected, bool& clicked) {
+        const float left = std::clamp(xOf(from), x0, x0 + width - 6.0f);
+        const ImVec2 p0(left, rowY(row) - 9.0f), p1(std::clamp(xOf(to), left + 6.0f, x0 + width), rowY(row) + 9.0f);
+        ImGui::PushID(index + 9000);
+        ImGui::SetCursorScreenPos(p0);
+        ImGui::InvisibleButton("##barra", ImVec2(p1.x - p0.x, p1.y - p0.y));
+        clicked = ImGui::IsItemActivated();
+        if (clicked) {
+            dragStartFrame_ = frameOf(mouseX);
+            dragOrigFrame_ = from;
+            draggingKey_ = false;
         }
-        if (frames.empty()) {
-            add(meshLo);
-            add(meshHi);
+        float moved = -1.0f;
+        if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+            if (!draggingKey_) PushUndo();
+            draggingKey_ = anyDrag = true;
+            moved = std::max(std::round(dragOrigFrame_ + frameOf(mouseX) - dragStartFrame_), 1.0f);
         }
-        std::sort(frames.begin(), frames.end());
-        dl->AddRectFilled(ImVec2(xOf(meshLo + meshShift), rowY(2) - 3.0f), ImVec2(xOf(meshHi + meshShift), rowY(2) + 3.0f), IM_COL32(255, 160, 70, 90), 3.0f);
-        const std::string fullName = mesh->name;
-        for (size_t i = 0; i < frames.size(); ++i) {
-            bool clicked = false;
-            const float to = keyHandle("malla", static_cast<int>(i), frames[i] + meshShift, 2, kMeshCol, true, clicked);
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered && !draggingKey_) ImGui::SetTooltip("%s\nEmpieza en el fotograma %d y dura %.1f s", name, static_cast<int>(std::round(from)), (to - from) / std::max(draft_.fps, 1.0f));
+        ImGui::PopID();
+        if (tailTo > to) dl->AddRectFilled(ImVec2(p1.x, p0.y + 5.0f), ImVec2(std::min(xOf(tailTo), x0 + width), p1.y - 5.0f), (col & 0x00FFFFFF) | (90u << 24), 3.0f);
+        dl->AddRectFilled(p0, p1, (col & 0x00FFFFFF) | ((hovered ? 235u : 190u) << 24), 4.0f);
+        if (selected) dl->AddRect(p0, p1, IM_COL32_WHITE, 4.0f, 0, 1.6f);
+        dl->PushClipRect(p0, p1, true);
+        dl->AddText(ImVec2(p0.x + 6.0f, rowY(row) - ImGui::GetFontSize() * 0.5f), IM_COL32(20, 20, 26, 255), name);
+        dl->PopClipRect();
+        return moved;
+    };
+    const int meshCount = static_cast<int>(draft_.meshAnims.size());
+    for (int r = 0; r < barRows; ++r) {
+        const int b = barScroll_ + r, row = 2 + r;
+        bool clicked = false;
+        if (b < meshCount) {
+            CinematicMeshAnim& m = draft_.meshAnims[static_cast<size_t>(b)];
+            float lo = 0.0f, hi = 0.0f;
+            const SceneObject* o = FindCinematicObject(state.scene, m.objectId, m.objectName);
+            label(row, m.objectName.c_str(), kMeshCol);
+            if (!o || !ObjectAnimationSpan(*o, lo, hi)) continue;
+            const float to = bar(b, row, lo + m.shiftFrames, hi + m.shiftFrames, 0.0f, kMeshCol, m.objectName.c_str(), selTrack_ == Track::Mesh && selKey_ == b, clicked);
             if (to > 0.0f) {
-                if (meshEntry < 0) {
-                    draft_.meshAnims.push_back({selMesh_, fullName, 0.0f});
-                    meshEntry = static_cast<int>(draft_.meshAnims.size()) - 1;
-                }
-                // The first keyframe cannot go before the cinematic starts
-                draft_.meshAnims[static_cast<size_t>(meshEntry)].shiftFrames = std::max(to - frames[i], 1.0f - meshLo);
+                m.shiftFrames = to - lo;
                 ++draft_.revision;
             }
+            if (clicked) {
+                selTrack_ = Track::Mesh;
+                selKey_ = b;
+            }
+        } else {
+            CinematicSound& snd = draft_.sounds[static_cast<size_t>(b - meshCount)];
+            const SceneObject* o = FindCinematicObject(state.scene, snd.objectId, snd.objectName);
+            label(row, snd.objectName.c_str(), kSoundCol);
+            if (!o) continue;
+            const float frames = state.audio.SoundDurationSeconds(o->audio) * draft_.fps;
+            const float tail = snd.mode == CinematicSoundMode::InGame && o->audio.loop ? 1e6f : 0.0f; // Goes on with the game
+            const float to = bar(b, row, snd.startFrame, snd.startFrame + frames, tail, kSoundCol, snd.objectName.c_str(),
+                                 selTrack_ == Track::Sound && selKey_ == b - meshCount, clicked);
+            if (to > 0.0f) {
+                snd.startFrame = std::min(to, std::max(end - 1.0f, 1.0f)); // It must start before the cinematic ends
+                ++draft_.revision;
+            }
+            if (clicked) {
+                selTrack_ = Track::Sound;
+                selKey_ = b - meshCount;
+            }
         }
+    }
+    if (barCount > barRows) {
+        const float top = origin.y + rulerH + rowH * 2.0f, h = rowH * static_cast<float>(barRows), x = x0 + width + 4.0f;
+        const float unit = h / static_cast<float>(barCount);
+        dl->AddRectFilled(ImVec2(x, top + unit * static_cast<float>(barScroll_)), ImVec2(x + 4.0f, top + unit * static_cast<float>(barScroll_ + barRows)), dim, 2.0f);
     }
     const bool released = draggingKey_ && !ImGui::IsMouseDown(ImGuiMouseButton_Left);
     if (released) {
         draggingKey_ = false;
-        if (draft_.mode == CinematicMode::SemiAuto) Replan(state);
-        else draft_.lengthFrames = ContentEnd();
+        if (selTrack_ == Track::Camera || selTrack_ == Track::Pose) {
+            if (draft_.mode == CinematicMode::SemiAuto) Replan(state);
+            else draft_.lengthFrames = KeysEnd();
+        }
         if (!placing_) GoToFrame(state, frame_, false);
     } else if (anyDrag && !placing_) {
         GoToFrame(state, frame_, false);
@@ -653,7 +781,7 @@ void CinematicEditor::DrawOverlay(AppState& state) {
         const auto& k = draft_.cameraKeys[i];
         const bool sel = selTrack_ == Track::Camera && selKey_ == static_cast<int>(i);
         if (glm::length(k.position - state.camera.Position()) > 0.5f) pr.CameraShape(dl, k, 0.35f, sel ? IM_COL32_WHITE : kCameraCol, 1.5f);
-        if (i + 1 < draft_.cameraKeys.size()) {
+        if (i + 1 < draft_.cameraKeys.size() && !k.still && !draft_.cameraKeys[i + 1].cut) {
             CinematicCameraKey a, b;
             EvaluateCinematicCamera(draft_, k.frame, a);
             for (int s = 1; s <= 16; ++s) {

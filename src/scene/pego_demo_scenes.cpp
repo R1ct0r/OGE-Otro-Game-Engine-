@@ -1193,7 +1193,13 @@ bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
     SceneObject& gate = b.Box("Porton", {4.6f, 3.6f, 1.9f}, {0.8f, 0.12f, 1.26f}, wood, MotionType::Kinematic);
     const uint32_t gateId = gate.id;
     AddKey(gate, AnimTargetProperty::Location, 2, 1.0f, 1.9f);
-    AddKey(gate, AnimTargetProperty::Location, 2, 48.0f, 4.3f);
+    AddKey(gate, AnimTargetProperty::Location, 2, 30.0f, 4.3f);
+    AddKey(gate, AnimTargetProperty::Location, 2, 56.0f, 4.3f);
+    AddKey(gate, AnimTargetProperty::Location, 2, 72.0f, 1.9f);
+
+    // Built-in tones: one carries on with the game after the opening, the other is heard once when the gate opens
+    const uint32_t musicId = b.Push(MakeDemoAudio(AudioSpatialMode::General, 0.4f), "Musica del Juego", {-8.0f, 3.0f, 2.5f}, glm::quat(1, 0, 0, 0)).id;
+    const uint32_t alarmId = b.Push(MakeDemoAudio(AudioSpatialMode::Localized, 0.95f), "Aviso del Porton", {4.6f, 3.2f, 3.6f}, glm::quat(1, 0, 0, 0)).id;
 
     SceneObject& box = b.Trigger("Box de Cinematica 2", TriggerActionType::PlayCinematic, {4.6f, 1.6f, 1.7f}, {1.6f, 0.8f, 1.1f});
     box.trigger.cinematicNumber = 2;
@@ -1256,13 +1262,18 @@ bool CreateCinematicDemoScene(Scene& s, std::string* outError) {
     intro.cameraKeys.push_back(lookAt(glm::mix(48.0f, end, 0.55f), {-1.5f, -8.0f, 3.2f}, {-1.5f, -0.5f, 1.0f}));
     intro.cameraKeys.push_back(lookAt(end, {3.5f, -6.2f, 2.4f}, {3.4f, -1.0f, 1.6f}));
 
+    intro.sounds.push_back({musicId, "Musica del Juego", 24.0f, CinematicSoundMode::InGame});
+
     // 2: played by the box. The camera shows the gate while it opens
     Cinematic open;
     open.number = 2;
     open.mode = CinematicMode::Manual;
     open.lengthFrames = 96.0f;
     open.cameraKeys.push_back(lookAt(1.0f, {7.6f, -2.4f, 2.4f}, {4.6f, 3.4f, 1.8f}));
-    open.cameraKeys.push_back(lookAt(84.0f, {2.2f, -2.0f, 3.0f}, {4.6f, 3.4f, 2.2f}));
+    open.cameraKeys.push_back(lookAt(50.0f, {2.2f, -2.0f, 3.0f}, {4.6f, 3.4f, 2.2f}));
+    open.cameraKeys.push_back(lookAt(56.0f, {6.6f, 0.6f, 1.3f}, {4.6f, 3.6f, 2.4f})); // Static camera from below
+    open.cameraKeys.back().still = open.cameraKeys.back().cut = true;
+    open.sounds.push_back({alarmId, "Aviso del Porton", 19.0f, CinematicSoundMode::Once});
     open.meshAnims.push_back({gateId, "Porton", 18.0f}); // Starts a moment after the camera arrives
 
     s.cinematics = {intro, open};

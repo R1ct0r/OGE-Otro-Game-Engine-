@@ -166,6 +166,8 @@ struct VoiceState {
     float lpL = 0.0f;        // filter state
     float lpR = 0.0f;
     double cursorFrame = 0.0;
+    bool snapGain = false;   // Next Update sets the gains at once (a cinematic sound starts on its exact frame)
+    bool keepTime = false;   // Advances while inaudible, so it stays in step with the cinematic
 };
 
 struct OcclusionCache {
@@ -208,6 +210,7 @@ struct AudioEngine::Impl {
             }
             if (v.gainL < 0.0005f && v.gainR < 0.0005f && v.curGainL < 0.0005f && v.curGainR < 0.0005f) {
                 v.curGainL = v.curGainR = 0.0f;
+                if (v.keepTime) v.cursorFrame += static_cast<double>(frameCount);
                 continue;
             }
 
@@ -395,6 +398,7 @@ void AudioEngine::TriggerByTriggerBox(Scene& scene, uint32_t triggerObjectId, ui
         if (obj.audio.playOncePerTrigger && obj.audio.hasTriggeredOnce) continue;
 
         obj.audio.hasTriggeredOnce = true;
+        obj.audio.cinematic = AudioCinematicState::None; // The trigger is in charge from now on
         std::lock_guard<std::mutex> lock(impl_->mutex);
         VoiceState& v = impl_->voices[obj.id];
         v.objectId = obj.id;
@@ -434,6 +438,35 @@ void AudioEngine::ResetPlaySessionAudio(Scene& scene) {
             }
         }
     }
+}
+
+void AudioEngine::StartCinematicSound(SceneObject& audioObj, bool continuesInGame, float offsetSec) {
+    if (!impl_ || audioObj.shape != ShapeType::Audio) return;
+    const double offset = std::max(static_cast<double>(offsetSec), 0.0);
+    const double duration = SoundDurationSeconds(audioObj.audio);
+    const bool loops = continuesInGame && audioObj.audio.loop;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    VoiceState& v = impl_->voices[audioObj.id];
+    if (continuesInGame && audioObj.audio.cinematic == AudioCinematicState::InGame && v.playing) return;
+    audioObj.audio.cinematic = continuesInGame ? AudioCinematicState::InGame : AudioCinematicState::Once;
+    v.objectId = audioObj.id;
+    v.audioAssetId = audioObj.audio.audioAssetId;
+    v.mode = audioObj.audio.spatialMode;
+    v.loop = loops;
+    Impl::RestartVoice(v);
+    v.gainL = v.gainR = 0.0f;
+    v.snapGain = v.keepTime = true;
+    if (!loops && offset >= duration) v.playing = false; // It would already be over
+    v.cursorFrame = std::floor((loops && duration > 0.0 ? std::fmod(offset, duration) : offset) * kMixerSampleRate);
+}
+
+float AudioEngine::SoundDurationSeconds(const AudioSourceData& audio) const {
+    if (!impl_) return 0.0f;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const std::vector<float>* pcm = (audio.spatialMode == AudioSpatialMode::Localized) ? &impl_->defaultLocalizedPcm : &impl_->defaultGeneralPcm;
+    const auto it = impl_->decodedPcmByAsset.find(audio.audioAssetId);
+    if (it != impl_->decodedPcmByAsset.end() && !it->second.empty()) pcm = &it->second;
+    return static_cast<float>(pcm->size() / kMixerChannels) / static_cast<float>(kMixerSampleRate);
 }
 
 double AudioEngine::GetVoiceCursorFrame(uint32_t objectId, bool* outPlaying) const {
@@ -494,9 +527,11 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
                 voicePlaying = vit->second.playing;
             }
         }
-        const bool shouldEmit = obj.audio.playOnTriggerOnly
+        const AudioCinematicState byCinematic = obj.audio.cinematic;
+        bool shouldEmit = obj.audio.playOnTriggerOnly
             ? (obj.audio.hasTriggeredOnce && voicePlaying)
             : obj.audio.playing;
+        if (byCinematic != AudioCinematicState::None) shouldEmit = (byCinematic != AudioCinematicState::Waiting) && voicePlaying;
 
         if (shouldEmit) {
             if (obj.audio.spatialMode == AudioSpatialMode::General) {
@@ -602,7 +637,13 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         auto [vit, inserted] = impl_->voices.try_emplace(obj.id);
         VoiceState& v = vit->second;
-        if (obj.audio.playOnTriggerOnly) {
+        if (byCinematic != AudioCinematicState::None) {
+            // Waiting: fades out, then stops
+            if (byCinematic == AudioCinematicState::Waiting && (inserted || std::max(v.gainL, v.gainR) < 0.002f)) {
+                v.playing = false;
+                v.cursorFrame = 0.0;
+            }
+        } else if (obj.audio.playOnTriggerOnly) {
             if (inserted || !obj.audio.hasTriggeredOnce) {
                 v.playing = false;
                 v.cursorFrame = 0.0;
@@ -614,12 +655,15 @@ void AudioEngine::Update(Scene& scene, const Camera& listenerCamera, float dt) {
         v.objectId = obj.id;
         v.audioAssetId = obj.audio.audioAssetId;
         v.mode = obj.audio.spatialMode;
-        v.loop = obj.audio.loop;
+        v.loop = obj.audio.loop && byCinematic != AudioCinematicState::Once;
         if (assetChanged) {
             v.cursorFrame = 0.0;
         }
-        v.gainL += (targetGainL - v.gainL) * smoothT;
-        v.gainR += (targetGainR - v.gainR) * smoothT;
+        const float gainT = v.snapGain ? 1.0f : smoothT;
+        v.snapGain = false;
+        v.keepTime = (byCinematic == AudioCinematicState::Once || byCinematic == AudioCinematicState::InGame);
+        v.gainL += (targetGainL - v.gainL) * gainT;
+        v.gainR += (targetGainR - v.gainR) * gainT;
         v.lpTarget = LowPassCoef(cutoffHz);
         obj.audio.muffleCutoffHz = cutoffHz;
     }

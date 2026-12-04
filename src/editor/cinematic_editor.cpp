@@ -4,6 +4,7 @@
 #include "character/fbx_importer.hpp"
 #include "core/paths.hpp"
 #include "editor/app_state.hpp"
+#include "editor/editor_actions.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -115,6 +116,7 @@ void CinematicEditor::EnterEditing(AppState& state) {
     savedTimeline_ = state.scene.timeline;
     savedView_ = CameraKeyFromView(state.camera, 1.0f);
     savedOrtho_ = state.camera.IsOrthographic();
+    savedOrthoAuto_ = state.orthoIsAuto;
     savedSimulation_ = state.scene.pegoGlobal.simulationActive;
     savedMaterialEditor_ = state.materialEditorOpen;
     savedSelected_ = state.selectedObjectId;
@@ -122,7 +124,7 @@ void CinematicEditor::EnterEditing(AppState& state) {
     state.grassPaintObjectId = 0;
     state.materialEditorOpen = false;
     state.selectedObjectId = 0;
-    state.camTweenActive = false;
+    state.camTweenActive = state.camTweenToOrtho = false;
     state.camera.SetOrthographic(false);
     state.scene.timeline.isPlaying = false;
     state.scene.pegoGlobal.simulationActive = false; // The set stays still while working
@@ -137,7 +139,8 @@ void CinematicEditor::EnterEditing(AppState& state) {
     selectedBone_ = -1;
     selTrack_ = Track::None;
     selKey_ = -1;
-    selMesh_ = 0;
+    barScroll_ = 0;
+    soundsRunning_ = false;
     const SceneObject* player = FindPlayer(state.scene);
     characterId_ = player ? player->id : 0;
     pose_.clear();
@@ -166,6 +169,8 @@ void CinematicEditor::RestoreScene(AppState& state) {
     state.selectedObjectId = savedSelected_;
     ApplyCinematicCamera(savedView_, state.camera);
     state.camera.SetOrthographic(savedOrtho_);
+    state.orthoIsAuto = savedOrthoAuto_;
+    state.camTweenActive = state.camTweenToOrtho = false;
     EvaluateSceneAtFrame(state.scene, state.scene.timeline.currentFrame);
     undo_.clear();
     nav_.Clear();
@@ -327,6 +332,7 @@ void CinematicEditor::SaveAndClose(AppState& state, int32_t number) {
     if (grab_ != Grab::None) EndGrab(state, true);
     Cinematic done = draft_;
     done.number = number;
+    done.lengthFrames = ContentEnd(state);
     static uint64_t savedRevisions = 1u << 20; // Unique, so undo always notices a replaced cinematic
     done.revision = ++savedRevisions;
     RestoreScene(state);
@@ -368,15 +374,25 @@ void CinematicEditor::Undo(AppState& state) {
     } else if (placing_ && selectedAction_ >= 0) {
         SelectAction(state, selectedAction_);
     } else {
-        GoToFrame(state, std::min(frame_, ContentEnd()), false);
+        GoToFrame(state, std::min(frame_, ContentEnd(state)), false);
     }
     Say("Deshecho");
 }
 
-float CinematicEditor::ContentEnd() const {
+float CinematicEditor::KeysEnd() const {
     float end = draft_.lengthFrames;
     for (const auto& k : draft_.cameraKeys) end = std::max(end, k.frame);
     for (const auto& k : draft_.poseKeys) end = std::max(end, k.frame);
+    return end;
+}
+
+float CinematicEditor::ContentEnd(AppState& state) const {
+    float end = KeysEnd();
+    for (const auto& m : draft_.meshAnims) {
+        float a = 0.0f, b = 0.0f;
+        const SceneObject* o = FindCinematicObject(state.scene, m.objectId, m.objectName);
+        if (o && ObjectAnimationSpan(*o, a, b)) end = std::max(end, b + m.shiftFrames);
+    }
     return end;
 }
 
@@ -385,7 +401,7 @@ void CinematicEditor::Replan(AppState& state) {
         draft_.lengthFrames = 2.0f;
         if (const CharacterAsset* ch = CharacterOf(state, characterId_)) PlanCinematic(draft_, state.scene, *ch, nav_);
     }
-    draft_.lengthFrames = ContentEnd();
+    draft_.lengthFrames = KeysEnd();
     ++draft_.revision;
 }
 
@@ -406,7 +422,7 @@ void CinematicEditor::SelectAction(AppState& state, int index) {
     selectedAction_ = index;
     placing_ = true;
     playing_ = false;
-    frame_ = (a.durationFrames > 0.0f) ? a.startFrame : ContentEnd();
+    frame_ = (a.durationFrames > 0.0f) ? a.startFrame : KeysEnd();
     ShowPlacement(state, 0.0f);
 }
 
@@ -438,9 +454,6 @@ void CinematicEditor::ShowPlacement(AppState& state, float clipSeconds) {
 
 void CinematicEditor::ShowFrame(AppState& state) {
     for (auto& o : state.scene.objects) o.triggerAnim = ObjectTriggerAnimRuntime{};
-    for (const auto& other : state.scene.cinematics) {
-        if (other.number != draft_.number) ApplyCinematicMeshAnims(other, state.scene, -1e9f); // They wait for their own cinematic
-    }
     ApplyCinematicMeshAnims(draft_, state.scene, frame_);
     // Animations outside the cinematic keep playing in a loop, as in the game
     const float first = savedTimeline_.frameStart, span = std::max(savedTimeline_.frameEnd - first, 1.0f);
@@ -464,19 +477,43 @@ void CinematicEditor::GoToFrame(AppState& state, float frame, bool moveCamera) {
     frame_ = std::max(frame, 1.0f);
     placing_ = false;
     CinematicCameraKey k;
-    if (moveCamera && lookThrough_ && EvaluateCinematicCamera(draft_, frame_, k)) ApplyCinematicCamera(k, state.camera);
+    // An orthographic view is for working: only playing leaves it
+    if (moveCamera && lookThrough_ && (playing_ || !state.camera.IsOrthographic()) && EvaluateCinematicCamera(draft_, frame_, k)) LookThrough(state, k);
     ShowFrame(state);
 }
 
+void CinematicEditor::LookThrough(AppState& state, const CinematicCameraKey& key) {
+    state.camTweenActive = state.camTweenToOrtho = false;
+    state.camera.SetOrthographic(false); // The game always uses the perspective camera
+    state.orthoIsAuto = false;
+    ApplyCinematicCamera(key, state.camera);
+}
+
+void CinematicEditor::SyncSounds(AppState& state) {
+    if (playing_) {
+        if (!soundsRunning_) soundTrack_.Restart();
+        soundTrack_.Step(draft_, state.scene, &state.audio, frame_);
+    } else {
+        // As in the game: the sounds of a cinematic are only heard when it starts them
+        for (auto& o : state.scene.objects) o.audio.cinematic = AudioCinematicState::None;
+        for (const auto& c : state.scene.cinematics) {
+            if (c.number != draft_.number) CinematicSoundTrack::Wait(c, state.scene);
+        }
+        CinematicSoundTrack::Wait(draft_, state.scene);
+    }
+    soundsRunning_ = playing_;
+}
+
 void CinematicEditor::InsertKeys(AppState& state) {
-    (void)state;
     PushUndo();
     const float f = std::round(frame_);
     const bool manual = draft_.mode == CinematicMode::Manual;
     // While posing a bone the view is only being used to look at it: it must not become a camera keyframe
     const KeyTarget target = selectedBone_ >= 0 ? KeyTarget::Character : keyTarget_;
     const bool character = manual && target != KeyTarget::Camera && !pose_.empty();
-    const bool camera = !manual || target != KeyTarget::Character || !character;
+    // Same with an orthographic view, unless only the camera is being animated
+    const bool onlyLooking = character && state.camera.IsOrthographic();
+    const bool camera = !manual || !character || (target != KeyTarget::Character && !onlyLooking);
     if (character) {
         CinematicPoseKey k;
         k.frame = f;
@@ -490,23 +527,45 @@ void CinematicEditor::InsertKeys(AppState& state) {
         selTrack_ = Track::Pose;
     }
     if (camera) {
-        selKey_ = UpsertKey(draft_.cameraKeys, CameraKeyFromView(state.camera, f));
+        const CinematicCameraKey k = CameraKeyFromView(state.camera, f);
+        selKey_ = UpsertKey(draft_.cameraKeys, k);
         selTrack_ = Track::Camera;
+        LookThrough(state, k);
     }
-    draft_.lengthFrames = ContentEnd();
+    draft_.lengthFrames = KeysEnd();
     ++draft_.revision;
     Say(std::string("Keyframe de ") + (camera && character ? "cámara y personaje" : (camera ? "cámara" : "personaje")) +
         " en el fotograma " + std::to_string(static_cast<int>(f)));
 }
 
+void CinematicEditor::InsertStaticCamera(AppState& state) {
+    PushUndo();
+    CinematicCameraKey k = CameraKeyFromView(state.camera, std::round(frame_));
+    k.still = k.cut = true;
+    for (const auto& old : draft_.cameraKeys) {
+        if (std::abs(old.frame - k.frame) < 0.5f) k.cut = old.cut; // A movement that ends here is kept
+    }
+    selKey_ = UpsertKey(draft_.cameraKeys, k);
+    selTrack_ = Track::Camera;
+    draft_.lengthFrames = KeysEnd();
+    ++draft_.revision;
+    LookThrough(state, k);
+    Say("Cámara estática desde el fotograma " + std::to_string(static_cast<int>(k.frame)) + " hasta el siguiente keyframe de cámara");
+}
+
 void CinematicEditor::DeleteSelectedKey(AppState& state) {
-    if (selKey_ < 0 || selTrack_ == Track::Mesh || selTrack_ == Track::None) return;
+    if (selKey_ < 0 || selTrack_ == Track::None) return;
     PushUndo();
     if (selTrack_ == Track::Camera && selKey_ < static_cast<int>(draft_.cameraKeys.size())) {
         draft_.cameraKeys.erase(draft_.cameraKeys.begin() + selKey_);
     } else if (selTrack_ == Track::Pose && selKey_ < static_cast<int>(draft_.poseKeys.size())) {
         draft_.poseKeys.erase(draft_.poseKeys.begin() + selKey_);
+    } else if (selTrack_ == Track::Mesh && selKey_ < static_cast<int>(draft_.meshAnims.size())) {
+        draft_.meshAnims.erase(draft_.meshAnims.begin() + selKey_);
+    } else if (selTrack_ == Track::Sound && selKey_ < static_cast<int>(draft_.sounds.size())) {
+        draft_.sounds.erase(draft_.sounds.begin() + selKey_);
     }
+    ++draft_.revision;
     selKey_ = -1;
     selTrack_ = Track::None;
     if (draft_.mode == CinematicMode::SemiAuto) Replan(state);
@@ -517,7 +576,7 @@ bool CinematicEditor::EndPlacement(AppState& state, glm::vec3& pos, float& yaw) 
     const CharacterAsset* ch = CharacterOf(state, characterId_);
     if (!ch) return false;
     CinematicPose pose;
-    if (!EvaluateCinematicCharacter(draft_, *ch, ContentEnd(), pos, yaw, pose)) {
+    if (!EvaluateCinematicCharacter(draft_, *ch, ContentEnd(state), pos, yaw, pose)) {
         pos = posePos_;
         yaw = poseYaw_;
     }
@@ -542,7 +601,7 @@ void CinematicEditor::CameraToReference(AppState& state) {
         Say("No hay cámara en tercera persona: créala en la pestaña Personaje", true);
         return;
     }
-    ApplyCinematicCamera(k, state.camera);
+    LookThrough(state, k);
     Say("Cámara en su posición de juego. Pulsa I para guardarla aquí");
 }
 
@@ -578,7 +637,7 @@ bool CinematicEditor::SurfaceUnderMouse(AppState& state, glm::vec3& outPoint) co
         float dist = 0.0f;
         if (IntersectRaySceneObject(o, d, state.scene, obj, dist) && dist < best && dist > 0.05f) best = dist;
     }
-    if (best < 200.0f) {
+    if (best < (state.camera.IsOrthographic() ? 1000.0f : 200.0f)) { // Orthographic rays start far behind the view
         outPoint = o + d * best;
         float z = 0.0f;
         if (FloorBelow(state, outPoint + glm::vec3(0, 0, 0.25f), 0.6f, z)) {
@@ -642,7 +701,13 @@ void CinematicEditor::UpdateGrab(AppState& state) {
     double mx = 0.0, my = 0.0;
     glfwGetCursorPos(state.window, &mx, &my);
     const float dx = static_cast<float>(mx - grabMouseX_), dy = static_cast<float>(my - grabMouseY_);
-    const float speed = glm::length(state.camera.Position() - grabPos_) * 0.0016f;
+    float speed = glm::length(state.camera.Position() - grabPos_) * 0.0016f;
+    const bool ortho = state.camera.IsOrthographic();
+    if (ortho) {
+        int w = 1, h = 1;
+        glfwGetWindowSize(state.window, &w, &h);
+        speed = 2.0f * state.camera.OrthoHalfHeight() / static_cast<float>(std::max(h, 1));
+    }
     const size_t bone = static_cast<size_t>(std::max(selectedBone_, 0));
     if (grab_ == Grab::Turn) {
         *yaw = WrapPi(grabYaw_ + dx * 0.012f);
@@ -650,6 +715,13 @@ void CinematicEditor::UpdateGrab(AppState& state) {
         glm::vec3 p(0.0f);
         if (grabAxis_ == 2) {
             *pos = grabPos_ - glm::vec3(0.0f, 0.0f, dy * speed);
+        } else if (ortho && std::abs(state.camera.Forward().z) < 0.2f) {
+            // Front / side views: slides across the view, standing on the floor below the mouse
+            glm::vec3 move = state.camera.Right() * (dx * speed);
+            if (grabAxis_ >= 0) move[1 - grabAxis_] = 0.0f;
+            *pos = grabPos_ + move;
+            float z = 0.0f;
+            if (FloorBelow(state, *pos + glm::vec3(0.0f, 0.0f, 0.5f - dy * speed), 30.0f, z)) pos->z = z;
         } else if (SurfaceUnderMouse(state, p)) {
             p += grabOffset_;
             *pos = p;
@@ -768,8 +840,15 @@ void CinematicEditor::OnKey(AppState& state, int key, int mods) {
         }
         return;
     }
+    if (ApplyViewKey(state, key, mods)) {
+        playing_ = false;
+        return;
+    }
     const bool boneSelected = draft_.mode == CinematicMode::Manual && selectedBone_ >= 0;
     switch (key) {
+    case GLFW_KEY_B:
+        if (ctrl) InsertStaticCamera(state);
+        break;
     case GLFW_KEY_C:
         if (ctrl) break;
         playing_ = false;
@@ -786,7 +865,7 @@ void CinematicEditor::OnKey(AppState& state, int key, int mods) {
         if (ctrl) Undo(state);
         break;
     case GLFW_KEY_SPACE:
-        if (!playing_ && frame_ >= ContentEnd() - 0.5f) frame_ = 1.0f;
+        if (!playing_ && frame_ >= ContentEnd(state) - 0.5f) frame_ = 1.0f;
         playing_ = !playing_;
         placing_ = false;
         break;
@@ -849,6 +928,7 @@ void CinematicEditor::Update(AppState& state, float dt) {
             Say(job_.result ? "La carpeta no tiene animaciones numeradas (por ejemplo 1_Leaning.fbx)" : job_.error, true);
         }
     }
+    if (Editing()) SyncSounds(state);
     if (stage_ != Stage::Editing) return;
     if (grab_ != Grab::None) {
         UpdateGrab(state);
@@ -875,7 +955,7 @@ void CinematicEditor::Update(AppState& state, float dt) {
         }
     }
     if (playing_) {
-        const float end = ContentEnd();
+        const float end = ContentEnd(state);
         const float next = frame_ + dt * draft_.fps;
         GoToFrame(state, std::min(next, end));
         if (next >= end) playing_ = false;

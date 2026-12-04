@@ -58,6 +58,7 @@ constexpr uint32_t kFormatVersionV22 = 22; // v21 + OGRE ambient/fog range/real-
 constexpr uint32_t kFormatVersionV23 = 23; // v22 + ZEGO cloth (ZOZO solver) settings + baked cloth cache
 constexpr uint32_t kFormatVersionV24 = 24; // v23 + TriggerData::audioActivation (enter / F key)
 constexpr uint32_t kFormatVersionV25 = 25; // v24 + cinematics + UVs made in OGE
+constexpr uint32_t kFormatVersionV26 = 26; // v25 + cinematic sounds + static cameras
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -500,6 +501,40 @@ bool ReadV25Block(BinaryReader& r, Scene& scene) {
             auto set = std::make_shared<CinematicClipSet>();
             if (!ReadCinematicClips(r, *set)) return false;
             c.clipSet = std::move(set);
+        }
+    }
+    return true;
+}
+
+// v26: cinematic sounds and static cameras
+void WriteV26Block(BinaryWriter& w, const Scene& scene) {
+    for (const auto& c : scene.cinematics) {
+        for (const auto& k : c.cameraKeys) w.WritePod(static_cast<uint8_t>((k.still ? 1 : 0) | (k.cut ? 2 : 0)));
+        w.WritePod(static_cast<uint32_t>(c.sounds.size()));
+        for (const auto& s : c.sounds) {
+            w.WritePod(s.objectId);
+            w.WriteString(s.objectName);
+            w.WritePod(s.startFrame);
+            w.WritePod(static_cast<uint8_t>(s.mode));
+        }
+    }
+}
+
+bool ReadV26Block(BinaryReader& r, Scene& scene) {
+    for (auto& c : scene.cinematics) {
+        uint8_t b = 0;
+        for (auto& k : c.cameraKeys) {
+            if (!r.ReadPod(b)) return false;
+            k.still = (b & 1) != 0;
+            k.cut = (b & 2) != 0;
+        }
+        uint32_t n = 0;
+        if (!r.ReadPod(n) || n > kMaxObjectsInScene) return false;
+        for (uint32_t i = 0; i < n; ++i) {
+            CinematicSound s;
+            if (!r.ReadPod(s.objectId) || !r.ReadString(s.objectName) || !r.ReadPod(s.startFrame) || !r.ReadPod(b)) return false;
+            s.mode = (b == 1) ? CinematicSoundMode::InGame : CinematicSoundMode::Once;
+            c.sounds.push_back(std::move(s));
         }
     }
     return true;
@@ -1593,6 +1628,10 @@ bool ParseV2OrV3Payload(
         // Older projects did not record which UVs were made in OGE: recognise them by their values
         for (auto& asset : parsed.meshAssets) asset.cubeProjectedUvs = MeshUvsAreCubeProjected(asset);
     }
+    if (version >= kFormatVersionV26 && !ReadV26Block(reader, parsed)) {
+        SetError(outError, "Datos v26 de Cinematicas corruptos.");
+        return false;
+    }
     return true;
 }
 
@@ -2202,12 +2241,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     }
 
     WriteV25Block(payload, scene);
+    WriteV26Block(payload, scene);
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV25;
+    header.formatVersion = kFormatVersionV26;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2266,7 +2306,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV22 &&
         header.formatVersion != kFormatVersionV23 &&
         header.formatVersion != kFormatVersionV24 &&
-        header.formatVersion != kFormatVersionV25) {
+        header.formatVersion != kFormatVersionV25 &&
+        header.formatVersion != kFormatVersionV26) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2403,7 +2444,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV25) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV26) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

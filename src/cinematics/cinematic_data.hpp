@@ -1,6 +1,6 @@
 #pragma once
 
-// Cinematics data (saved in the .oge since v25). Everything needed to play a cinematic is embedded here,
+// Cinematics data (saved in the .oge since v25; sounds and static cameras since v26). Everything needed to play a cinematic is embedded here,
 // including its Mixamo clips, so exported games never read the cinematics/ folder.
 
 #include "character/character_data.hpp"
@@ -45,6 +45,8 @@ struct CinematicCameraKey {
     float yaw = 0.0f;      // Same convention as Camera (orbit angles)
     float pitch = 0.0f;
     float distance = 5.0f; // Distance to the orbit target (keeps the editor camera comfortable)
+    bool still = false;    // Static camera: stays here until the next keyframe, then cuts to it
+    bool cut = false;      // The camera appears here instead of travelling from the previous keyframe
 };
 
 struct CinematicPoseKey {
@@ -103,6 +105,19 @@ struct CinematicMeshAnim {
     float shiftFrames = 0.0f;
 };
 
+enum class CinematicSoundMode : uint8_t {
+    Once = 0,   // Heard once, inside the cinematic
+    InGame = 1  // Keeps playing when the cinematic ends, without restarting
+};
+
+/// A sound of the scene that starts at a frame of the cinematic.
+struct CinematicSound {
+    uint32_t objectId = 0;
+    std::string objectName;
+    float startFrame = 1.0f;
+    CinematicSoundMode mode = CinematicSoundMode::Once;
+};
+
 struct Cinematic {
     int32_t number = 1;
     CinematicMode mode = CinematicMode::Manual;
@@ -114,6 +129,7 @@ struct Cinematic {
     std::vector<CinematicSpan> spans;             // Semi-Auto (computed)
     std::vector<CinematicRootKey> rootKeys;       // Semi-Auto (computed)
     std::vector<CinematicMeshAnim> meshAnims;
+    std::vector<CinematicSound> sounds;
     std::shared_ptr<const CinematicClipSet> clipSet;
     uint64_t revision = 0;                        // Not saved: changes on every edit (undo comparison)
 };

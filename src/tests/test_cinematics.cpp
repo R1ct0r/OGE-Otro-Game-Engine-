@@ -2,6 +2,7 @@
 //   * The Semi-Auto planner reads the surroundings: wall detour, stairs, gap, ledge, low ceiling, pool, unreachable place.
 //   * Transitions are smooth: no jumps in position, direction or pose between consecutive frames.
 //   * Cinematics survive save/load, open the game, and are fired by their box; control returns to the player.
+//   * Static cameras cut; animations change only during the cinematic; sounds start on their frame and may go on in the game.
 //   * F inside a sound trigger suspends the character's own F animation.
 //   * UVs made in OGE (U key) survive a .blend sync, also in projects saved before v25.
 
@@ -10,8 +11,11 @@
 #include "character/fbx_importer.hpp"
 #include "cinematics/cinematic_planner.hpp"
 #include "cinematics/cinematic_player.hpp"
+#include "audio/audio_engine.hpp"
 #include "core/paths.hpp"
 #include "editor/app_state.hpp"
+#include "editor/editor_actions.hpp"
+#include "animation/scene_evaluator.hpp"
 #include "runtime/game_runner.hpp"
 #include "scene/oge_format.hpp"
 #include "scene/pego_demo_scenes.hpp"
@@ -470,6 +474,112 @@ void TestUvSync(const std::string& projectPath) {
 
 } // namespace
 
+static void TestShotsAnimationsAndSounds() {
+    oge::Scene s;
+    s.timeline.fps = 24.0f;
+    s.timeline.frameStart = 1.0f;
+    s.timeline.frameEnd = 48.0f;
+    s.timeline.isPlaying = true;
+    const uint32_t doorId = AddBox(s, {0, 0, 1}, {0.5f, 0.5f, 0.5f});
+    oge::SceneObject& door = *s.FindById(doorId);
+    door.motion = oge::MotionType::Kinematic;
+    door.InferPegoTypeFromLegacy();
+    UpsertKeyframe(door, oge::AnimTargetProperty::Location, 2, 1.0f, 1.0f);
+    UpsertKeyframe(door, oge::AnimTargetProperty::Location, 2, 48.0f, 5.0f);
+    auto addSound = [&](const char* name, bool onTrigger) {
+        oge::SceneObject o;
+        o.id = s.NextObjectId();
+        o.name = name;
+        o.shape = oge::ShapeType::Audio;
+        o.audio.playOnTriggerOnly = onTrigger;
+        s.objects.push_back(o);
+        return o.id;
+    };
+    const uint32_t onceId = addSound("Golpe", true), gameId = addSound("Musica", false), freeId = addSound("Ambiente", false);
+
+    oge::Cinematic c;
+    c.number = 1;
+    c.lengthFrames = 48.0f;
+    c.cameraKeys.push_back({1.0f, {0, 0, 0}, 0.0f, 0.0f, 5.0f});
+    c.cameraKeys.push_back({10.0f, {10, 0, 0}, 0.0f, 0.0f, 5.0f, true, false}); // Arrives moving, then stays
+    c.cameraKeys.push_back({30.0f, {20, 0, 0}, 0.0f, 0.0f, 5.0f, true, true});
+    c.cameraKeys.push_back({40.0f, {30, 0, 0}, 0.0f, 0.0f, 5.0f});
+    c.meshAnims.push_back({doorId, door.name, 20.0f});
+    c.sounds.push_back({onceId, "Golpe", 12.0f, oge::CinematicSoundMode::Once});
+    c.sounds.push_back({gameId, "Musica", 24.0f, oge::CinematicSoundMode::InGame});
+    s.cinematics.push_back(c);
+    s.startCinematicNumber = 1;
+
+    const std::string tmp = (std::filesystem::temp_directory_path() / "oge_selftest_cinematic2.oge").string();
+    oge::Scene in;
+    std::string err;
+    const bool io = oge::SaveOgeScene(tmp, s, &err) && oge::LoadOgeScene(tmp, in, &err);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    Check(io && in.cinematics.size() == 1 && in.cinematics[0].sounds.size() == 2 && in.cinematics[0].sounds[1].mode == oge::CinematicSoundMode::InGame &&
+              in.cinematics[0].sounds[1].startFrame == 24.0f && in.cinematics[0].cameraKeys[1].still && !in.cinematics[0].cameraKeys[1].cut &&
+              in.cinematics[0].cameraKeys[2].cut, "Sonidos y camaras estaticas se guardan " + err);
+    if (!io) return;
+
+    auto camX = [&](float f) {
+        oge::CinematicCameraKey k;
+        oge::EvaluateCinematicCamera(in.cinematics[0], f, k);
+        return k.position.x;
+    };
+    Check(camX(5.0f) > 1.0f && camX(5.0f) < 9.0f && camX(10.0f) == 10.0f && camX(29.9f) == 10.0f && camX(30.0f) == 20.0f && camX(39.9f) == 20.0f &&
+              camX(40.0f) == 30.0f && camX(90.0f) == 30.0f, "Camara estatica: quieta hasta el siguiente keyframe y corte limpio");
+
+    oge::PhysicsWorld physics;
+    physics.BuildFromScene(in);
+    oge::PlayCharacterSession session;
+    session.Reset(in);
+    oge::Camera cam;
+    oge::AudioEngine audio;
+    oge::CinematicPlayer player;
+    oge::PrepareInteractTriggerAnimations(in);
+    in.timeline.isPlaying = true;
+    player.BeginSession(in, cam);
+    constexpr float kDt = 1.0f / 60.0f;
+    std::vector<float> mix(735 * 2);
+    float frame = 1.0f;
+    auto run = [&](float untilFrame) {
+        while (frame < untilFrame) {
+            player.Step(in, physics, cam, session, kDt, &audio);
+            in.timeline.currentFrame += kDt * 24.0f;
+            if (in.timeline.currentFrame > in.timeline.frameEnd) in.timeline.currentFrame = in.timeline.frameStart;
+            oge::StepInteractTriggerAnimations(in, kDt);
+            oge::EvaluateSceneAtFrame(in, in.timeline.currentFrame);
+            audio.Update(in, cam, kDt);
+            audio.RenderMixForTest(mix.data(), 735);
+            frame += kDt * 24.0f;
+        }
+    };
+    auto sounding = [&](uint32_t id) {
+        bool playing = false;
+        audio.GetVoiceCursorFrame(id, &playing);
+        return playing;
+    };
+    run(10.0f);
+    Check(!sounding(onceId) && !sounding(gameId) && sounding(freeId), "Los sonidos esperan su momento; los demas suenan normal");
+    Check(std::abs(in.FindById(doorId)->position.z - 1.0f) < 0.01f, "La animacion espera el inicio de su barra");
+    run(20.0f);
+    Check(sounding(onceId) && !sounding(gameId), "Cada sonido empieza en su fotograma");
+    run(40.0f);
+    const float doorZ = in.FindById(doorId)->position.z;
+    Check(doorZ > 1.2f && doorZ < 4.5f, "La animacion se reproduce desplazada dentro de la cinematica");
+    const double before = audio.GetVoiceCursorFrame(gameId);
+    run(52.0f);
+    const double after = audio.GetVoiceCursorFrame(gameId);
+    Check(!player.Active() && sounding(gameId) && std::abs(after - before - 0.5 * 44100.0) < 2500.0, "Sonido In Game: continua en el juego sin reiniciarse");
+    run(90.0f);
+    Check(sounding(gameId) && !sounding(onceId), "Sonido de unica reproduccion: termina con la cinematica");
+    const auto& anim = in.FindById(doorId)->triggerAnim;
+    const float expected = oge::EvaluateAnimationChannel(in.FindById(doorId)->animationChannels[0], in.timeline.currentFrame);
+    Check(anim.state == oge::TriggerAnimState::IdleUncontrolled && std::abs(in.FindById(doorId)->position.z - expected) < 0.01f,
+          "Fuera de la cinematica la animacion sigue intacta");
+    physics.Clear();
+}
+
 // Creation mode: the scene comes back untouched, the result is stored, and undo removes it.
 static void TestEditor() {
     auto state = std::make_unique<AppState>();
@@ -507,6 +617,14 @@ static void TestEditor() {
     ed.BeginManual(*state, 2);
     ed.OnKey(*state, GLFW_KEY_I, 0);
     Check(ed.Draft().cameraKeys.size() == 1 && ed.Draft().poseKeys.size() == 1, "Manual guarda camara y personaje");
+    ed.OnKey(*state, GLFW_KEY_KP_7, 0);
+    state->camera.SetOrthographic(true);
+    ed.OnKey(*state, GLFW_KEY_I, 0);
+    Check(state->camTweenActive && state->camera.IsOrthographic() && ed.Draft().cameraKeys.size() == 1 && !ed.Draft().cameraKeys[0].still,
+          "Las vistas del gizmo funcionan y no cambian la camara de la cinematica");
+    ed.OnKey(*state, GLFW_KEY_RIGHT, 0);
+    ed.OnKey(*state, GLFW_KEY_B, GLFW_MOD_CONTROL);
+    Check(ed.Draft().cameraKeys.size() == 2 && ed.Draft().cameraKeys[1].still && !state->camera.IsOrthographic(), "Ctrl+B crea una camara estatica");
     ed.SaveAndClose(*state, 2);
     state->PerformUndo(false);
     Check(state->scene.cinematics.size() == 1, "Ctrl+Z deshace la cinematica creada");
@@ -518,6 +636,7 @@ int RunCinematicsSelfTest(const std::string& projectPath) {
     TestRoutes();
     TestUvSync(projectPath);
     TestPlanAndPlay(projectPath);
+    TestShotsAnimationsAndSounds();
     TestEditor();
     oge::PhysicsWorld::ShutdownEngineGlobals();
     std::cout << "[OGE] Cinematicas: " << (gFailures == 0 ? "OK" : std::to_string(gFailures) + " fallos") << "\n";

@@ -559,27 +559,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         }
     }
 
-    if (glm::length(actions.gizmoOrbitDelta) > 1e-4f) {
-        state.camTweenActive = false;
-        state.camTweenToOrtho = false;
-        if (state.camera.IsOrthographic() && state.orthoIsAuto) {
-            state.camera.SetOrthographic(false);
-            state.orthoIsAuto = false;
-        }
-        state.camera.Orbit(actions.gizmoOrbitDelta.x, actions.gizmoOrbitDelta.y);
-    }
-    if (actions.gizmoSnapAxis >= 0) {
-        float ty = state.camera.Yaw();
-        float tp = state.camera.Pitch();
-        ComputeGizmoAxisAngles(state.camera, actions.gizmoSnapAxis, ty, tp);
-        state.camTweenStartYaw = state.camera.Yaw();
-        state.camTweenStartPitch = state.camera.Pitch();
-        state.camTweenTargetYaw = ty;
-        state.camTweenTargetPitch = tp;
-        state.camTweenTime = 0.0f;
-        state.camTweenActive = true;
-        state.camTweenToOrtho = true;
-    }
+    ApplyNavGizmo(state, actions);
 }
 
 // Playable character / NPC companion import, physics and third-person camera.

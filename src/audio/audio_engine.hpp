@@ -67,6 +67,11 @@ public:
     /// Resets per-session trigger state (`hasTriggeredOnce`) and stops pending trigger-only voices on Play start/stop.
     void ResetPlaySessionAudio(Scene& scene);
 
+    /// Starts a sound from a cinematic, `offsetSec` into it. One that already continues in the game is left untouched.
+    void StartCinematicSound(SceneObject& audioObj, bool continuesInGame, float offsetSec);
+    /// Length of a sound source (its file or the built-in tone).
+    float SoundDurationSeconds(const AudioSourceData& audio) const;
+
     /// Returns current playback frame & playing flag for diagnostics/tests.
     double GetVoiceCursorFrame(uint32_t objectId, bool* outPlaying = nullptr) const;
 

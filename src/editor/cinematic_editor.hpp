@@ -5,6 +5,7 @@
 
 #include "cinematics/cinematic_eval.hpp"
 #include "cinematics/cinematic_planner.hpp"
+#include "cinematics/cinematic_player.hpp"
 #include <atomic>
 #include <string>
 #include <thread>
@@ -48,7 +49,7 @@ private:
     enum class Stage { Closed, Menu, Loading, Editing, SavePrompt };
     enum class Grab { None, Move, Turn, BoneTurn, BoneMove };
     enum class KeyTarget { Both, Camera, Character };
-    enum class Track { None, Camera, Pose, Mesh };
+    enum class Track { None, Camera, Pose, Mesh, Sound };
     struct FolderInfo {
         int32_t number = 0;
         std::string path;
@@ -73,6 +74,10 @@ private:
     void Replan(AppState& state);
     void SelectAction(AppState& state, int index);
     void InsertKeys(AppState& state);
+    /// Ctrl+B: the camera stays where it is until the next camera keyframe.
+    void InsertStaticCamera(AppState& state);
+    void LookThrough(AppState& state, const oge::CinematicCameraKey& key);
+    void SyncSounds(AppState& state);
     void CameraToReference(AppState& state);
     void DeleteSelectedKey(AppState& state);
     void GoToFrame(AppState& state, float frame, bool moveCamera = true);
@@ -87,7 +92,9 @@ private:
     bool FloorBelow(const AppState& state, const glm::vec3& from, float maxDrop, float& outZ) const;
     void CurrentPlacement(glm::vec3*& pos, float*& yaw);
     int PickBone(AppState& state) const;
-    float ContentEnd() const;
+    float KeysEnd() const;
+    /// Where the cinematic ends: its keyframes and the animations it includes.
+    float ContentEnd(AppState& state) const;
     void Say(const std::string& text, bool error = false);
 
     void DrawMenu(AppState& state);
@@ -96,6 +103,8 @@ private:
     void DrawActionsPanel(AppState& state);
     void DrawManualPanel(AppState& state);
     void DrawMeshPanel(AppState& state);
+    void DrawSoundPanel(AppState& state);
+    float TimelineHeight() const;
     void DrawTimeline(AppState& state);
     void DrawOverlay(AppState& state);
 
@@ -135,7 +144,10 @@ private:
 
     Track selTrack_ = Track::None;
     int selKey_ = -1;
-    uint32_t selMesh_ = 0;
+    int barScroll_ = 0;          // First animation / sound row shown in the timeline
+    float meshPanelHeight_ = 60.0f;
+    oge::CinematicSoundTrack soundTrack_;
+    bool soundsRunning_ = false;
     bool draggingKey_ = false;
     float dragStartFrame_ = 0.0f;
     float dragOrigFrame_ = 0.0f;
@@ -153,6 +165,7 @@ private:
     oge::TimelineState savedTimeline_;
     oge::CinematicCameraKey savedView_;
     bool savedOrtho_ = false;
+    bool savedOrthoAuto_ = false;
     bool savedSimulation_ = true;
     bool savedMaterialEditor_ = false;
     uint32_t savedSelected_ = 0;
