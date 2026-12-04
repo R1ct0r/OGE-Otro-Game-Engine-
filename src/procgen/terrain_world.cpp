@@ -229,7 +229,10 @@ void TerrainWorld::Request(int kind, int level, int ix, int iy, float priority) 
 bool TerrainWorld::Ready(int level, int ix, int iy) {
     const float size = kTerrainChunk * static_cast<float>(1 << level);
     if (Inside(glm::vec2(static_cast<float>(ix), static_cast<float>(iy)) * size, size) != 2) return true;
-    return tileMap_.count(KeyOf(kTile, level, ix, iy)) != 0;
+    const auto it = tileMap_.find(KeyOf(kTile, level, ix, iy));
+    if (it == tileMap_.end()) return false;
+    it->second.lastUsed = frame_; // Needed, even if it is too far to be drawn
+    return true;
 }
 
 void TerrainWorld::Select(int level, int ix, int iy, const glm::vec3& eye) {
@@ -243,14 +246,18 @@ void TerrainWorld::Select(int level, int ix, int iy, const glm::vec3& eye) {
         for (int k = 0; k < 4; ++k) {
             const int cx = ix * 2 + (k & 1), cy = iy * 2 + (k >> 1);
             if (Ready(level - 1, cx, cy)) continue;
-            ready = false;
             const float half = size * 0.5f;
-            Request(kTile, level - 1, cx, cy, BoxDistance(glm::vec2(eye), glm::vec2(static_cast<float>(cx), static_cast<float>(cy)) * half, half));
+            const float away = BoxDistance(glm::vec2(eye), glm::vec2(static_cast<float>(cx), static_cast<float>(cy)) * half, half);
+            Request(kTile, level - 1, cx, cy, away);
+            if (away <= settings_.viewDistance) ready = false;
         }
-        if (ready || inside == 1) {
+        // Ground already shown in detail never goes back to its far version because one piece is missing
+        const uint64_t self = KeyOf(kTile, level, ix, iy);
+        if (ready || inside == 1 || wasSplit_.count(self)) {
+            split_.insert(self);
             for (int k = 0; k < 4; ++k) Select(level - 1, ix * 2 + (k & 1), iy * 2 + (k >> 1), eye);
             // The coarse version stays in memory: it fills in when walking back
-            const auto it = tileMap_.find(KeyOf(kTile, level, ix, iy));
+            const auto it = tileMap_.find(self);
             if (it != tileMap_.end()) it->second.lastUsed = frame_;
             return;
         }
@@ -286,6 +293,8 @@ void TerrainWorld::Update(const glm::vec3& eye, float timeSeconds, bool playing)
     cells_.clear();
     grass_.clear();
     wanted_.clear();
+    wasSplit_.swap(split_);
+    split_.clear();
     const glm::vec2 e(eye);
     const float root = kTerrainChunk * static_cast<float>(1 << kTerrainMaxLevel);
     const float view = settings_.viewDistance;

@@ -185,6 +185,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable wake_, done_;
     std::unordered_map<uint64_t, Entry<TerrainTile>> tileMap_;
+    std::unordered_set<uint64_t> split_, wasSplit_; // Tiles drawn as their four parts, now and in the previous frame
     std::unordered_map<uint64_t, Entry<TerrainCell>> cellMap_;
     std::vector<Job> queue_, wanted_;
     std::unordered_set<uint64_t> running_;

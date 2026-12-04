@@ -300,6 +300,57 @@ void GeneratorChecks(Check& check) {
     std::filesystem::remove(file, ec);
 }
 
+/// The detailed ground (the one with the painted paths) must never blink back to its far version.
+void SteadyChecks(Check& check) {
+    oge::Scene s;
+    s.terrain.enabled = true;
+    s.terrain.viewDistance = 300.0f;
+    int blinks = 0, coarser = 0;
+    for (const glm::vec2 at : {glm::vec2(0.0f), glm::vec2(20.0f, -35.0f), glm::vec2(90.0f, 70.0f)}) {
+        for (const float base : {256.0f, 512.0f, 1024.0f}) {
+            s.terrain.baseSizeMeters = base;
+            s.terrainWorld.reset();
+            oge::SyncTerrain(s);
+            oge::TerrainWorld& w = *s.terrainWorld;
+            const glm::vec3 eye(at, w.HeightAt(at) + 3.0f);
+            float time = 0.0f;
+            auto step = [&](bool playing) { w.Update(eye, time += 0.007f, playing); };
+            auto load = [&](bool playing) {
+                step(playing);
+                for (int i = 0, calm = 0; i < 4000 && calm < 5; ++i) {
+                    calm = w.Busy() ? 0 : calm + 1;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    step(playing);
+                }
+            };
+            auto level = [&](const glm::vec2& p) {
+                for (const auto& t : w.Tiles()) {
+                    if (glm::all(glm::greaterThanEqual(p, t->origin)) && glm::all(glm::lessThan(p, t->origin + t->size))) return t->level;
+                }
+                return 99;
+            };
+            auto around = [&] {
+                std::vector<int> out;
+                for (int i = 0; i < 49; ++i) out.push_back(level(glm::vec2(static_cast<float>(i % 7 - 3), static_cast<float>(i / 7 - 3)) * 34.0f + at));
+                return out;
+            };
+            load(false);
+            const auto editor = around();
+            step(true); // P
+            const auto play = around();
+            for (size_t i = 0; i < play.size(); ++i) coarser += play[i] > editor[i];
+            load(true);
+            const auto still = around();
+            for (int f = 0; f < 2200; ++f) {
+                step(true);
+                blinks += around() != still;
+            }
+        }
+    }
+    check("el suelo no parpadea al quedarse quieto", blinks == 0, std::to_string(blinks) + " cuadros");
+    check("el suelo no pierde detalle al pulsar P", coarser == 0, std::to_string(coarser) + " puntos");
+}
+
 template <typename F>
 void JudgeBodies(Check& check, const oge::Scene& scene, F&& over) {
     float low = 1e9f;
@@ -477,6 +528,7 @@ void PhysicsChecks(Check& check) {
 int RunTerrainSelfTest() {
     Check check;
     GeneratorChecks(check);
+    SteadyChecks(check);
     PhysicsChecks(check);
     std::cout << "[OGE] Terreno procedural: " << (check.all ? "OK" : "FALLO") << "\n";
     return check.all ? 0 : 1;
