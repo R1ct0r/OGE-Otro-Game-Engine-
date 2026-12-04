@@ -37,7 +37,7 @@ bool AddonManager::IsValidAddonId(const std::string& id) {
 }
 
 bool AddonManager::IsSupportedKind(const std::string& kind, const std::string& provider) {
-    return kind == "asset_library" && provider == "polyhaven";
+    return (kind == "asset_library" && provider == "polyhaven") || (kind == "material_converter" && provider == "blender_nodes");
 }
 
 bool AddonManager::ReadManifest(const fs::path& dir, InstalledAddon& out, std::string* err) const {

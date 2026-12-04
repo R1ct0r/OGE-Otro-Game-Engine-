@@ -1,0 +1,13 @@
+{
+  "oge_addon": 1,
+  "id": "blender_materials",
+  "name": "Materiales de Blender",
+  "version": "1.0.0",
+  "author": "OGE",
+  "description": "Convierte los materiales hechos con nodos en Blender (ruido, ondas, relieve, agua, metal, mezclas...) en texturas estilo PS2, animadas si el material usa drivers (#frame/X) o fotogramas clave.",
+  "kind": "material_converter",
+  "provider": "blender_nodes",
+  "frames": 24,
+  "seconds": 3.0,
+  "resolution": 512
+}

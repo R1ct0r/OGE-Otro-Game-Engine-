@@ -550,6 +550,186 @@ def bake(obj, uv_name, size):
     return add_pixels(hashlib.md5(px.tobytes()).hexdigest(), px)
 
 
+CONVERT = None  # Settings of the "Materiales de Blender" addon, when it is installed
+PROCEDURAL = {"TEX_NOISE", "TEX_VORONOI", "TEX_WAVE", "TEX_MAGIC", "TEX_MUSGRAVE", "TEX_GABOR", "TEX_BRICK", "TEX_CHECKER", "TEX_GRADIENT", "TEX_WHITE_NOISE"}
+
+
+def all_trees(tree, found):
+    if tree is not None and tree not in found:
+        found.append(tree)
+        for n in tree.nodes:
+            if n.type == "GROUP":
+                all_trees(n.node_tree, found)
+    return found
+
+
+def is_animated(mat):
+    for t in all_trees(mat.node_tree, []):
+        a = t.animation_data
+        if a and (len(a.drivers) or a.action):
+            return True
+    return False
+
+
+def surface_of(mat):
+    out = next((n for n in mat.node_tree.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None)
+    return out.inputs["Surface"] if out else None
+
+
+def look_of(mat):
+    """(shine, transparency) of a material: 0..1."""
+    metal = clear = 0.0
+    root = surface_of(mat)
+    for n in upstream(root, []) if root else []:
+        if n.type == "BSDF_PRINCIPLED":
+            smooth = 1.0 if n.inputs["Roughness"].is_linked or n.inputs["Roughness"].default_value < 0.35 else 0.0
+            t = n.inputs.get("Transmission Weight") or n.inputs.get("Transmission")
+            clear = max(clear, smooth * t.default_value if t else 0.0)
+            metal = max(metal, smooth * n.inputs["Metallic"].default_value)
+        elif n.type in {"BSDF_GLASS", "BSDF_REFRACTION"}:
+            clear = 1.0
+        elif n.type in {"BSDF_GLOSSY", "BSDF_ANISOTROPIC", "BSDF_METALLIC"} and not n.inputs["Roughness"].is_linked and n.inputs["Roughness"].default_value < 0.35:
+            metal = max(metal, 0.7)
+    return max(metal, clear), clear
+
+
+def convertible(mat):
+    if CONVERT is None or mat is None or mat.node_tree is None or surface_of(mat) is None:
+        return False
+    return is_animated(mat) or look_of(mat)[1] > 0.3 or any(n.type in PROCEDURAL for t in all_trees(mat.node_tree, []) for n in t.nodes)
+
+
+def flat_colour(tree, shader, made):
+    """Output socket with the plain colour of a shader, mixing as the Mix and Add Shader nodes do."""
+    n = shader.node
+    if n.type == "REROUTE" and n.inputs[0].is_linked:
+        return flat_colour(tree, n.inputs[0].links[0].from_socket, made)
+    if n.type in {"MIX_SHADER", "ADD_SHADER"}:
+        m = tree.nodes.new("ShaderNodeMixRGB")
+        made.append(m)
+        first = 1 if n.type == "MIX_SHADER" else 0
+        m.blend_type = "MIX" if first else "ADD"
+        m.inputs[0].default_value = n.inputs[0].default_value if first else 1.0
+        if first and n.inputs[0].is_linked:
+            tree.links.new(n.inputs[0].links[0].from_socket, m.inputs[0])
+        for k in (0, 1):
+            s = n.inputs[first + k]
+            m.inputs[1 + k].default_value = (0, 0, 0, 1)
+            if s.is_linked:
+                tree.links.new(flat_colour(tree, s.links[0].from_socket, made), m.inputs[1 + k])
+        return m.outputs[0]
+    source = n.inputs.get("Base Color") or n.inputs.get("Color")
+    if n.type == "BSDF_PRINCIPLED" and n.inputs["Emission Strength"].default_value > 0.0:
+        e = n.inputs["Emission Color"]
+        if e.is_linked or (max(e.default_value[:3]) > 0.01 and not source.is_linked and max(source.default_value[:3]) < 0.02):
+            source = e
+    if source is not None and source.is_linked:
+        return source.links[0].from_socket
+    c = tree.nodes.new("ShaderNodeRGB")
+    made.append(c)
+    c.outputs[0].default_value = tuple(source.default_value) if source is not None else (0.8, 0.8, 0.8, 1)
+    return c.outputs[0]
+
+
+def bake_look(obj, uv_name):
+    """Colour, relief and reflections of any nodes painted into one image per moment. (first image, how many)"""
+    scene = bpy.context.scene
+    size = int(CONVERT.get("resolution", 512))
+    mats = [s.material for s in obj.material_slots if s.material and s.material.node_tree and surface_of(s.material)]
+    mats = list({m.name: m for m in mats}.values())
+    count = max(1, min(32, int(CONVERT.get("frames", 24)))) if any(is_animated(m) for m in mats) else 1
+    step = float(CONVERT.get("seconds", 3.0)) * scene.render.fps / scene.render.fps_base / count
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 4
+    img = bpy.data.images.new("OGE_look", size, size, alpha=True, float_buffer=True)
+    img.colorspace_settings.name = "Non-Color"
+    for o in bpy.context.view_layer.objects:
+        o.select_set(False)
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    obj.data.uv_layers.active = obj.data.uv_layers[uv_name]
+    targets, wired, start = [], [], scene.frame_current
+    for m in mats:
+        n = m.node_tree.nodes.new("ShaderNodeTexImage")
+        n.image = img
+        m.node_tree.nodes.active = n
+        targets.append((m.node_tree, n))
+
+    def shot(kind, moment):
+        scene.frame_set(int(math.floor(moment)), subframe=moment - math.floor(moment))
+        bpy.ops.object.bake(type=kind, margin=6, use_clear=True, uv_layer=uv_name)
+        a = np.empty(size * size * 4, np.float32)
+        img.pixels.foreach_get(a)
+        return a.reshape(size, size, 4)[::-1, :, :3].copy()
+
+    def film(kind):
+        """The end melts into what came before the start: the loop has no jump."""
+        frames, tail = [], count // 4
+        for i in range(count):
+            f = shot(kind, scene.frame_start + i * step)
+            k = (i - (count - tail) + 1) / (tail + 1.0) if count > 1 else 0.0
+            if k > 0.0:
+                f = f * (1.0 - k) + shot(kind, scene.frame_start + (i - count) * step) * k
+            frames.append(f)
+        return frames
+
+    first = -1
+    try:
+        relief = film("NORMAL")
+        for m in mats:
+            t, root = m.node_tree, surface_of(m)
+            before, made = [l.from_socket for l in root.links], []
+            e = t.nodes.new("ShaderNodeEmission")
+            made.append(e)
+            wired.append((t, root, before, made))
+            if before:
+                t.links.new(flat_colour(t, before[0], made), e.inputs["Color"])
+            t.links.new(e.outputs[0], root)
+        colour = film("EMIT")
+        for (t, root, before, made), m in zip(wired, mats):
+            t.links.new(before[0], root) if before else None
+            shine, clear = look_of(m)
+            e = made[0]
+            for l in list(e.inputs["Color"].links):
+                t.links.remove(l)
+            e.inputs["Color"].default_value = (shine, clear, 0, 1)
+            t.links.new(e.outputs[0], root)
+        mask = shot("EMIT", scene.frame_start)
+        shine, clear = np.clip(mask[:, :, :1], 0, 1), np.clip(mask[:, :, 1:2], 0, 1)
+        slope = [(f[:, :, :1] * 2 - 1) * 0.6 + (f[:, :, 1:2] * 2 - 1) * 0.8 for f in relief]
+        wet = shine[:, :, 0] > 0.3
+        spread = float(np.std(slope[0][wet])) if wet.any() else 0.0
+        first = len(out_images)
+        for i in range(count):
+            c = np.clip(colour[i], 0, 1)
+            c = np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-6) ** (1 / 2.4) - 0.055)
+            matte = c * np.clip(1.0 + slope[i] * 1.2, 0.5, 1.5)
+            # Reflections painted as on PS2: dark, middle and sky tones follow the relief
+            s = np.clip(0.42 + slope[i] / (spread * 4.5), 0, 1)[:, :, 0] if spread > 1e-5 else np.full((size, size), 0.42)
+            stops = [0.0, 0.45, 0.75, 1.0]
+            water = np.stack([np.interp(s, stops, v) for v in ([0.10, 0.24, 0.42, 0.86], [0.20, 0.39, 0.58, 0.94], [0.25, 0.47, 0.68, 0.98])], -1)
+            metal = np.interp(s, stops, [0.30, 0.70, 0.95, 1.30])[:, :, None]
+            glossy = c * (water * clear + metal * (1.0 - clear))
+            px = np.full((size, size, 4), 255, np.uint8)
+            px[:, :, :3] = np.clip((matte * (1 - shine) + glossy * shine) * 255 + 0.5, 0, 255).astype(np.uint8)
+            add_pixels("look %d %d" % (first, i), px)  # One after another, always
+    except Exception as ex:
+        del out_images[first if first >= 0 else len(out_images):]
+        first = -1
+        messages.append("No se pudo convertir el material de '%s': %s" % (obj.name, ex))
+    for t, root, before, made in wired:
+        for n in made:
+            t.nodes.remove(n)
+        if before:
+            t.links.new(before[0], root)
+    for t, n in targets:
+        t.nodes.remove(n)
+    scene.frame_set(start)
+    bpy.data.images.remove(img)
+    return first, count
+
+
 def islands(me):
     """Connected piece of every vertex."""
     n = len(me.vertices)
@@ -707,7 +887,11 @@ def build_model(name, parts, budget):
     if total == 0:
         return None
     near = simplified(joined, budget[0])
-    baked = -1
+    baked, frames, converted = -1, 1, False
+    for (m, _), i in zip(mats, infos):
+        i["look"] = not i["builtin"] and (i["role"] in {"", "water"} or re.match(r"k\d", i["role"]) is not None) and convertible(m)
+        if i["look"]:
+            i["complex"] = converted = True
     if any(i["complex"] for i in infos):
         ob = bpy.data.objects.new(name, near)
         bpy.context.scene.collection.objects.link(ob)
@@ -722,7 +906,11 @@ def build_model(name, parts, budget):
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.01)
         bpy.ops.object.mode_set(mode="OBJECT")
-        baked = bake(ob, "OGE_bake", MAX_IMAGE)
+        if converted:
+            baked, frames = bake_look(ob, "OGE_bake")
+        if baked < 0:
+            converted = False
+            baked = bake(ob, "OGE_bake", MAX_IMAGE)
         near = ob.data.copy()
         bpy.data.objects.remove(ob)
     for i in infos:
@@ -730,7 +918,11 @@ def build_model(name, parts, budget):
             i["id"] = add_material(i["name"], int(next(m for (m, _), q in zip(mats, infos) if q is i)["oge_layer"]), i["role"], [1, 1, 1], 0.0, -1)
         else:
             img = baked if i["complex"] else (add_image(i["image"]) if i["image"] else -1)
-            i["id"] = add_material(i["name"], -1, i["role"], i["color"], i["emission"], img)
+            role = i["role"]
+            if converted and i["look"]:  # "anim:<frames>:<tenths of a second>:<shiny>"
+                shiny = look_of(next(m for (m, _), q in zip(mats, infos) if q is i))[0] > 0.3
+                role = "anim:%d:%d:%d" % (frames, max(1, min(255, round(float(CONVERT.get("seconds", 3.0)) * 10))), shiny)
+            i["id"] = add_material(i["name"], -1, role, i["color"], i["emission"], img)
     lods = [extract(near, infos, baked >= 0)]
     lods.append(extract(simplified(near, budget[1]), infos, baked >= 0))
     if total > budget[0] * 1.1:
@@ -891,6 +1083,10 @@ if __name__ == "__main__":
         if a[0] == "create":
             create(a[1], a[2])
         else:
+            if len(a) > 2:
+                import json
+                with open(a[2], encoding="utf-8-sig") as f:
+                    CONVERT = json.load(f)
             read(a[1])
     except Exception:
         import traceback

@@ -206,6 +206,27 @@ struct Loader {
         return l;
     }
 
+    /// Consecutive layers for an animated texture. frames ends as 1 when there is no room.
+    int LayerRun(int image, int& frames) {
+        if (image < 0 || image + frames > static_cast<int>(raw.images.size())) frames = 1;
+        if (frames <= 1) return Layer(image);
+        int& l = layerOf[static_cast<size_t>(image)];
+        if (l < 0 && kit.layers.size() + static_cast<size_t>(frames) > 127u) {
+            Say("Demasiadas texturas animadas: algunas se ven quietas");
+            frames = 1;
+            return Layer(image);
+        }
+        if (l < 0) {
+            l = static_cast<int>(kit.layers.size());
+            for (int i = 0; i < frames; ++i) kit.layers.push_back(raw.images[static_cast<size_t>(image + i)]);
+            runs.push_back(l);
+        } else if (std::find(runs.begin(), runs.end(), l) == runs.end()) {
+            frames = 1;
+        }
+        return l;
+    }
+    std::vector<int> runs; // First layers of the animated textures
+
     /// Size, origin and resting point that make sense. ref: size of the built-in version. buried: least height under the ground.
     void Settle(RawModel& m, const V3& ref, bool keepOrigin, bool anySize, float buried = 0.0f) {
         const Bounds b = BoundsOf(m.lod[0]);
@@ -345,7 +366,7 @@ struct Loader {
         for (size_t t = 0; t < l.mat.size(); ++t) {
             const RawMaterial& m = raw.materials[static_cast<size_t>(l.mat[t])];
             const V3 mid = (l.Pos(t * 3) + l.Pos(t * 3 + 1) + l.Pos(t * 3 + 2)) / 3.0f;
-            int kind = kCkCutout, layer = kOwnLayer + kOwnWhite, glow = 0;
+            int kind = kCkCutout, layer = kOwnLayer + kOwnWhite, glow = 0, frames = 0;
             bool plain = false;  // Its texture turns into a colour per vertex
             bool rooms = false;  // Windows with a light per room
             V3 tint = m.color;
@@ -368,6 +389,15 @@ struct Loader {
             } else if (family == Family::Person) {
                 kind = kCkOwnBody;
                 layer = kOwnLayer + Layer(m.image);
+            } else if (m.role.rfind("anim:", 0) == 0) { // Blender nodes turned into an animated texture
+                int tenths = 30, shiny = 0;
+                frames = 1;
+                if (std::sscanf(m.role.c_str(), "anim:%d:%d:%d", &frames, &tenths, &shiny) != 3) frames = 1;
+                frames = std::clamp(frames, 1, 32);
+                layer = kOwnLayer + LayerRun(m.image, frames);
+                kind = shiny ? kCkWater : m.emission > 0.0f ? kCkSign : kCkCutout;
+                glow = std::clamp(tenths, 1, 255);
+                tint = V3(1.0f);
             } else if (m.role == "glass") {
                 kind = kCkWall;
                 layer = kOwnLayer + kOwnGlass;
@@ -404,7 +434,7 @@ struct Loader {
                 if (plain) col *= Sample(m, q.uv);
                 if (rooms) q.uv = room;
                 for (int c = 0; c < 3; ++c) q.color[static_cast<size_t>(c)] = static_cast<uint8_t>(std::clamp(col[c] * 128.0f + 0.5f, 0.0f, 255.0f));
-                q.misc = {static_cast<uint8_t>(layer), static_cast<uint8_t>(kind), 0, static_cast<uint8_t>(glow)};
+                q.misc = {static_cast<uint8_t>(layer), static_cast<uint8_t>(kind), static_cast<uint8_t>(frames), static_cast<uint8_t>(glow)};
                 if (kind == kCkHeadlight || kind == kCkTaillight || kind == kCkSiren) q.misc[2] = Turn(mid, turned).y > 0.0f ? 1 : 0;
                 if (family == Family::Person) q.normal[3] = std::abs(q.pos.y) < 0.012f ? int8_t{0} : q.pos.y > 0.0f ? int8_t{127} : int8_t{-127};
                 out.push_back(q);

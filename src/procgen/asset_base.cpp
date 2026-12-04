@@ -2,6 +2,7 @@
 
 #include "procgen/asset_base.hpp"
 
+#include "core/paths.hpp"
 #include "import/blend_importer.hpp"
 #include "procgen/asset_kit.hpp"
 #include "procgen/city_build.hpp"
@@ -294,7 +295,11 @@ std::shared_ptr<const AssetBase> ReadBlenderBase(const std::filesystem::path& bl
     auto base = std::make_shared<AssetBase>();
     base->stamp = FileStamp(blend);
     const auto out = work.path / "base.ogek";
-    if (!RunBlenderScript("oge_base_bridge.py", blend, {L"read", out}, 1200, outError, cancel)) return nullptr;
+    std::vector<std::filesystem::path> args{L"read", out};
+    const auto converter = ProjectPath("addons/blender_materials/oge_addon.json"); // Addon: materials made with nodes
+    std::error_code ec;
+    if (std::filesystem::exists(converter, ec)) args.push_back(converter);
+    if (!RunBlenderScript("oge_base_bridge.py", blend, args, 1200, outError, cancel)) return nullptr;
     std::ifstream in(out, std::ios::binary);
     if (!in) {
         if (outError) *outError = "Blender no devolvio los assets de la base.";

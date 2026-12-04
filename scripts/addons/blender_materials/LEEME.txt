@@ -1,0 +1,2 @@
+Arrastra blender_materials.zip a la ventana de OGE y pulsa Actualizar en 'Base de Blender'.
+fps de la animacion = frames / seconds (se editan en oge_addon.json).

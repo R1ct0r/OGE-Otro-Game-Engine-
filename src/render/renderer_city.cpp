@@ -156,11 +156,15 @@ vec3 Sky(vec3 d) { return mix(uHaze, uSkyTop, smoothstep(-0.05, 0.6, d.z)); }
 void main() {
     int kind = int(vMisc.y + 0.5);
     vec2 uv = vUv;
-    if (kind == K_Water) uv += vec2(sin(uTime * 0.7 + vPos.y), cos(uTime * 0.6 + vPos.x)) * 0.02 + uTime * 0.01;
+    if (kind == K_Water && vMisc.x < 127.5) uv += vec2(sin(uTime * 0.7 + vPos.y), cos(uTime * 0.6 + vPos.x)) * 0.02 + uTime * 0.01;
     bool painted = kind < K_Paint || kind >= K_OwnBody;
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     vec4 t = painted ? texture(uCity, vec3(uv, vMisc.x)) : vec4(1.0);
     if (painted && vMisc.x > 127.5) t = textureGrad(uOwn, vec3(uv, vMisc.x - 128.0), dx, dy);
+    if (vMisc.x > 127.5 && vMisc.z > 1.5 && (kind == K_Cutout || kind == K_Sign || kind == K_Water)) { // Animated texture
+        float f = fract(uTime * 10.0 / max(vMisc.w, 1.0)) * vMisc.z, a = min(floor(f), vMisc.z - 1.0), first = vMisc.x - 128.0;
+        t = mix(textureGrad(uOwn, vec3(uv, first + a), dx, dy), textureGrad(uOwn, vec3(uv, first + mod(a + 1.0, vMisc.z)), dx, dy), clamp(f - a, 0.0, 1.0));
+    }
     if ((kind == K_Cutout || kind == K_Leaf || kind >= K_OwnBody) && t.a < 0.45) discard;
     float grain = Bayer4x4(ivec2(gl_FragCoord.xy)) + 0.53125;
     float dist = distance(uCameraPos, vPos);
