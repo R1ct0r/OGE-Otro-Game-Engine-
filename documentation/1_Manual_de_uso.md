@@ -91,9 +91,12 @@ Mientras escribes en un campo de texto los atajos no actúan, salvo `Ctrl + S`.
 | Atajo | Acción |
 |---|---|
 | Clic izquierdo | Seleccionar. Repite en el mismo punto para elegir lo que hay detrás |
-| `G` | Mover (*) |
-| `R` | Rotar (*) |
-| `S` | Escalar zonas, agua, fluidos y rayos de luz |
+| `Shift` + clic izquierdo | Añadir a la selección, o quitar el objeto activo (también en el Outliner) |
+| Arrastrar desde un punto vacío | Seleccionar con un recuadro (`Shift`: añadir, `Ctrl`: quitar) |
+| `A` / `Alt + A` | Seleccionar todo / nada |
+| `G` | Mover todo lo seleccionado |
+| `R` | Rotar todo lo seleccionado, alrededor de su centro |
+| `S` | Escalar todo lo seleccionado (las luces, sonidos y personajes no cambian de tamaño) |
 | `X`, `Y` o `Z` mientras mueves, rotas o escalas | Usar solo ese eje |
 | Clic izquierdo o `Enter` | Aceptar el cambio |
 | Clic derecho o `Esc` | Cancelar el cambio |
@@ -103,7 +106,7 @@ Mientras escribes en un campo de texto los atajos no actúan, salvo `Ctrl + S`.
 | `H` | Ver solo las líneas de los modelos, o volver a la vista normal |
 | `Ctrl + Z` | Deshacer (hasta 30 pasos) |
 
-(*) Funciona con lo que se crea en OGE: luces, zonas, sonidos, personajes, compañeros, fluidos, agua y rayos de luz. **Los modelos que vienen de Blender se mueven, escalan y borran en Blender.** Con el archivo vinculado, el cambio llega solo a OGE.
+Se mueve todo: lo creado en OGE y **los modelos que vienen de Blender**. Lo que mueves en OGE se guarda en el proyecto y se mantiene cuando Blender vuelve a sincronizar: si después mueves el mismo modelo en Blender, los dos cambios se suman. Los objetos animados siguen su animación desde el nuevo sitio, y los hijos siguen a su padre. Para borrar un modelo de Blender, bórralo en Blender.
 
 ### General
 
@@ -197,7 +200,7 @@ OGE no modela objetos: los haces en Blender y OGE los convierte en juego.
 2. En OGE, haz clic en un punto vacío, pulsa `Shift + A` y elige **Importar escena 3D**. **La escena nueva sustituye a la que tengas abierta**, así que guarda antes.
 3. La escena llega con sus modelos, modificadores, animaciones y relaciones entre objetos.
 
-Para seguir editando en Blender, pulsa **Vincular .blend** en el Outliner y elige el archivo. Cada vez que guardes en Blender, OGE actualiza la escena. El botón **Sync** lo hace al momento.
+Para seguir editando en Blender, pulsa **Vincular .blend** en el Outliner y elige el archivo. Cada vez que guardes en Blender, OGE actualiza la escena. El botón **Sync** lo hace al momento. También puedes colocar los modelos en OGE con `G`, `R` y `S`: esa colocación no se pierde al sincronizar.
 
 ## 6. El menú del espacio 3D
 

@@ -128,7 +128,9 @@ OGE busca Blender en las carpetas de instalación habituales y usa la versión m
 
 Con un `.blend` vinculado, OGE vigila la fecha del archivo. Cuando cambia, lo vuelve a convertir en segundo plano.
 
-*Código: `src/import/blend_importer.cpp`, `src/character/fbx_importer.cpp`.*
+Si mueves un modelo de Blender en OGE, OGE guarda ese movimiento aparte (desplazamiento, giro alrededor de su origen y escala) y lo vuelve a sumar después de cada sincronización. En los objetos simples queda dentro de su posición. En los animados o con padre se suma cada fotograma, al evaluar la escena (`ApplyOgeMove`).
+
+*Código: `src/import/blend_importer.cpp`, `src/character/fbx_importer.cpp`, `src/editor/editor_transform.cpp` (mover y seleccionar).*
 
 ## 6. Cómo se dibuja la imagen
 

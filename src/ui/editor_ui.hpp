@@ -56,6 +56,7 @@ struct UIActions {
     int32_t editCinematicNumber = 0;
     int32_t deleteCinematicNumber = 0;
     uint32_t selectObjectIdRequested = 0;
+    bool selectAddRequested = false;     // Shift or Ctrl + click in the Outliner: adds to the selection
 
     // Personaje / ALS Character panel actions
     bool importCharacterFbxRequested = false;
@@ -188,6 +189,8 @@ public:
 
     bool Initialize(GLFWwindow* window);
     void Shutdown();
+    /// Everything selected now (the active object first), so the Outliner can show it.
+    void SetMultiSelection(std::vector<uint32_t> ids) { multiSelection_ = std::move(ids); }
 
     void BeginFrame();
     UIActions Draw(
@@ -358,6 +361,7 @@ private:
     bool outlinerExpanded_ = true;
     float outlinerBottomY_ = 380.0f;
     bool proceduralExpanded_ = true;
+    std::vector<uint32_t> multiSelection_;
     TerrainSettings terrainDraft_; // Parameters being edited, applied by "Generar Terreno"
     TerrainSettings terrainSeen_;
     CitySettings cityDraft_, citySeen_;

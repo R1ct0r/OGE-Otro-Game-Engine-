@@ -38,6 +38,7 @@ void PrintHelp() {
         "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
         "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
         "  --verify-extras                    Extras Animados: armas, pisadas, guardado y fisicas\n"
+        "  --verify-selection                 Mover varios objetos y mallas de Blender (sincronizacion)\n"
         "  --verify-city                      Ciudad procedural: manzanas, trafico, semaforos y personaje\n"
         "  --verify-terrain                   Terreno procedural: mundo, caminos, nado y todas las fisicas juntas\n"
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
@@ -121,6 +122,7 @@ int RunAll() {
         {"Terreno procedural (mundo, nado, fisicas juntas)", {{"--verify-terrain"}}},
         {"Ciudad procedural (manzanas, trafico, fisicas)", {{"--verify-city"}}},
         {"Extras Animados (armas, pisadas, fisicas)", {{"--verify-extras"}}},
+        {"Seleccion multiple y mallas de Blender", {{"--verify-selection"}}},
         {"Bases de Blender (crear, editar, leer, guardar)", {{"--verify-bases"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
@@ -209,6 +211,9 @@ int main(int argc, char** argv) {
     if (hasArg && cmd == "--read-base") return RunReadBase(arg);
     if (cmd == "--verify-city") return RunCitySelfTest();
     if (cmd == "--verify-extras") return RunExtrasSelfTest();
+    if (cmd == "--verify-selection") return RunSelectionSelfTest();
+    if (hasArg && cmd == "--scene-shot") return RunSceneShots(arg);
+    if (hasArg && cmd == "--generate-selection-demo") return RunSelectionDemoGenerator(arg);
     if (hasArg && cmd == "--extras-shot") return RunExtrasShots(arg);
     if (hasArg && cmd == "--extras-panel-shot") return RunExtrasPanelShot(arg);
     if (hasArg && cmd == "--generate-extras-demo") return RunExtrasDemoGenerator(arg);

@@ -31,6 +31,11 @@ bool SupportsUvEdit(oge::ShapeType shape);
 
 void StartModalTransform(GLFWwindow* window, AppState& state, const oge::SceneObject& sel, Transform3DMode mode);
 
+/// Objects whose middle is inside a rectangle of the window (pixels). add: Shift, remove: Ctrl.
+int SelectObjectsInBox(AppState& state, GLFWwindow* window, const glm::vec2& a, const glm::vec2& b, bool add, bool remove);
+/// A selects everything, Alt + A nothing.
+void SelectAllObjects(AppState& state, bool select);
+
 bool SupportsMaterialFaceAssign(oge::ShapeType shape);
 
 int IntersectRayObjectFace(

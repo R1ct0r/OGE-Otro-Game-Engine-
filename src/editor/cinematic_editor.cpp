@@ -124,7 +124,7 @@ void CinematicEditor::EnterEditing(AppState& state) {
     state.uvEditMode = false;
     state.grassPaintObjectId = 0;
     state.materialEditorOpen = false;
-    state.selectedObjectId = 0;
+    state.SelectOnly(0);
     state.camTweenActive = state.camTweenToOrtho = false;
     state.camera.SetOrthographic(false);
     state.scene.timeline.isPlaying = false;
@@ -167,7 +167,7 @@ void CinematicEditor::RestoreScene(AppState& state) {
     state.scene.timeline = savedTimeline_;
     state.scene.pegoGlobal.simulationActive = savedSimulation_;
     state.materialEditorOpen = savedMaterialEditor_;
-    state.selectedObjectId = savedSelected_;
+    state.SelectOnly(savedSelected_);
     ApplyCinematicCamera(savedView_, state.camera);
     state.camera.SetOrthographic(savedOrtho_);
     state.orthoIsAuto = savedOrthoAuto_;

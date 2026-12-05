@@ -134,6 +134,65 @@ struct AppState {
     float transformOrigUvRot = 0.0f;
     double transformStartMouseX = 0.0;
     double transformStartMouseY = 0.0;
+    /// Every object that G, R or S is moving, as it was when the move began.
+    struct TransformItem {
+        uint32_t id = 0;
+        bool live = false;            // Its place comes from animation or a parent: only its OGE move changes
+        bool canScale = true;
+        glm::vec3 pos{0.0f}, scale{1.0f};
+        glm::quat rot{1.0f, 0.0f, 0.0f, 0.0f};
+        glm::vec3 localPos{0.0f}, localEuler{0.0f}, localScale{1.0f}, initialPos{0.0f};
+        glm::quat localRot{1.0f, 0.0f, 0.0f, 0.0f}, initialRot{1.0f, 0.0f, 0.0f, 0.0f};
+        bool quatChannels = false;
+        bool moved = false, baked = false;
+        glm::vec3 movePos{0.0f}, moveScale{1.0f};
+        glm::quat moveRot{1.0f, 0.0f, 0.0f, 0.0f};
+    };
+    std::vector<TransformItem> transformItems;
+    glm::vec3 transformPivot{0.0f};   // Middle of everything being moved
+
+    // Several objects selected at once (Shift + click, dragging a box, A). selectedObjectId is the active one.
+    std::vector<uint32_t> multiSelectedIds;
+    bool boxSelectPending = false;    // Left button down on empty space
+    bool boxSelecting = false;        // ... and dragged far enough to be a box
+    glm::vec2 boxSelectStart{0.0f}, boxSelectEnd{0.0f};
+
+    bool IsObjectSelected(uint32_t id) const {
+        return id != 0 && (id == selectedObjectId || std::find(multiSelectedIds.begin(), multiSelectedIds.end(), id) != multiSelectedIds.end());
+    }
+    /// The active object first, then the others; only objects that still exist.
+    std::vector<uint32_t> SelectedObjectIds() const {
+        std::vector<uint32_t> ids;
+        if (scene.FindById(selectedObjectId)) ids.push_back(selectedObjectId);
+        for (uint32_t id : multiSelectedIds) {
+            if (id != selectedObjectId && scene.FindById(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+        }
+        return ids;
+    }
+    void SelectOnly(uint32_t id) {
+        selectedObjectId = id;
+        multiSelectedIds.clear();
+    }
+    void Deselect(uint32_t id) {
+        multiSelectedIds.erase(std::remove(multiSelectedIds.begin(), multiSelectedIds.end(), id), multiSelectedIds.end());
+        if (id == selectedObjectId) {
+            selectedObjectId = multiSelectedIds.empty() ? 0 : multiSelectedIds.back();
+            if (!multiSelectedIds.empty()) multiSelectedIds.pop_back();
+        }
+    }
+    /// Shift + click: adds it, makes it the active one, or takes it out if it already was.
+    void ToggleSelected(uint32_t id) {
+        if (id == 0) return;
+        auto it = std::find(multiSelectedIds.begin(), multiSelectedIds.end(), id);
+        if (id == selectedObjectId) {
+            selectedObjectId = multiSelectedIds.empty() ? 0 : multiSelectedIds.back();
+            if (!multiSelectedIds.empty()) multiSelectedIds.pop_back();
+        } else {
+            if (it != multiSelectedIds.end()) multiSelectedIds.erase(it);
+            if (selectedObjectId != 0) multiSelectedIds.push_back(selectedObjectId);
+            selectedObjectId = id;
+        }
+    }
 
     // Click-through overlapping 3D selection cycle state
     double lastPickMouseX = -1000.0;
@@ -352,6 +411,10 @@ struct AppState {
                 glm::length(oa.position - ob.position) > 1e-4f ||
                 glm::length(oa.initialPosition - ob.initialPosition) > 1e-4f ||
                 glm::length(oa.scale - ob.scale) > 1e-4f ||
+                oa.ogeMoved != ob.ogeMoved ||
+                glm::length(oa.ogeMovePos - ob.ogeMovePos) > 1e-4f ||
+                glm::length(oa.ogeMoveScale - ob.ogeMoveScale) > 1e-4f ||
+                std::abs(glm::dot(oa.ogeMoveRot, ob.ogeMoveRot)) < 0.9999f ||
                 std::abs(glm::dot(oa.rotation, ob.rotation)) < 0.9999f ||
                 glm::length(oa.uvOffset - ob.uvOffset) > 1e-4f ||
                 glm::length(oa.uvScale - ob.uvScale) > 1e-4f ||
@@ -821,6 +884,17 @@ struct AppState {
                 for (auto& inf : cur.instanceFrames) inf.prototypeAssetId = ensureBlendAssetRemapped(inf.prototypeAssetId);
                 if (src.shape == oge::ShapeType::Light) {
                     cur.light = src.light;
+                }
+                if (cur.ogeMoved) { // What was moved in OGE stays moved, wherever Blender puts it now
+                    cur.ogeMoveBaked = !src.HasLivePlacement();
+                    if (cur.ogeMoveBaked) {
+                        const glm::quat q = glm::normalize(cur.ogeMoveRot);
+                        cur.position = cur.initialPosition = cur.localPosition = src.position + cur.ogeMovePos;
+                        cur.rotation = cur.initialRotation = cur.localRotation = glm::normalize(q * src.rotation);
+                        cur.scale = cur.localScale = src.scale * cur.ogeMoveScale;
+                        cur.localEulerXYZ = oge::QuaternionToEulerXYZ(cur.rotation);
+                        cur.hasQuaternionChannels = true;
+                    }
                 }
                 cur.grass.rebuildDirty = true;
                 cur.physicsBodyId = 0xFFFFFFFFu;
@@ -1334,7 +1408,7 @@ struct AppState {
         blendSyncJob.JoinIfNeeded();
         scene = std::move(newScene);
         activeOgeFilePath = ogeSavePath;
-        selectedObjectId = 0;
+        SelectOnly(0);
         lastActiveTriggerId = 0;
         lastPickStackIds.clear();
         lastPickCycleIndex = 0;
@@ -1446,26 +1520,14 @@ struct AppState {
             transformAxis = -1;
             return;
         }
-        if (oge::SceneObject* obj = scene.FindById(selectedObjectId)) {
-            obj->localPosition = obj->position;
-            obj->initialPosition = obj->position;
-            obj->localRotation = obj->rotation;
-            obj->initialRotation = obj->rotation;
-            obj->localScale = obj->scale;
-            obj->localEulerXYZ = oge::QuaternionToEulerXYZ(obj->rotation);
-            bool hasEulerAnim = false;
-            for (const auto& ch : obj->animationChannels) {
-                if (ch.property == oge::AnimTargetProperty::RotationEuler) {
-                    hasEulerAnim = true;
-                    break;
-                }
-            }
-            if (!hasEulerAnim) {
-                obj->hasQuaternionChannels = true;
-            }
+        // Positions, local values and OGE moves were already written while the mouse moved
+        bool refreshFluidTerrain = false;
+        for (const TransformItem& item : transformItems) {
+            oge::SceneObject* obj = scene.FindById(item.id);
+            if (!obj) continue;
             if (obj->shape == oge::ShapeType::Trigger || obj->shape == oge::ShapeType::Character ||
-                obj->shape == oge::ShapeType::Npc ||
-                obj->pegoType == oge::PegoPhysicsType::WaterVolume) {
+                obj->shape == oge::ShapeType::Npc || obj->physicsEnabled || obj->boge.enabled ||
+                obj->pegoType != oge::PegoPhysicsType::None) {
                 rebuildPhysics = true;
             }
             if (obj->shape == oge::ShapeType::Trigger && obj->trigger.lockedToObject && obj->trigger.targetObjectId != 0) {
@@ -1480,17 +1542,19 @@ struct AppState {
                     rebuildPhysics = true;
                 }
             }
-            oge::SyncLockedTriggersToObjects(scene);
             if (obj->shape == oge::ShapeType::Fluid) {
                 if (obj->fluid.role == oge::FegoFluidRole::Container) {
                     obj->fluid.resetRequested = true;
                 }
             } else if (obj->interactsWithFluid) {
-                fegoFluids.RefreshTerrainFromScene(scene);
+                refreshFluidTerrain = true;
             }
         }
+        oge::SyncLockedTriggersToObjects(scene);
+        if (refreshFluidTerrain) fegoFluids.RefreshTerrainFromScene(scene);
         transformMode = Transform3DMode::None;
         transformAxis = -1;
+        transformItems.clear();
         if (rebuildPhysics) {
             bogeBlast.Clear(&physics);
             physics.BuildFromScene(scene);
@@ -1504,19 +1568,39 @@ struct AppState {
     void CancelTransform() {
         if (transformMode == Transform3DMode::None) return;
         hasPendingTransformUndo = false;
-        if (oge::SceneObject* obj = scene.FindById(selectedObjectId)) {
-            if (uvEditMode) {
+        bool reevaluate = false;
+        if (uvEditMode) {
+            if (oge::SceneObject* obj = scene.FindById(selectedObjectId)) {
                 obj->uvOffset = transformOrigUvOffset;
                 obj->uvScale = transformOrigUvScale;
                 obj->uvRotationRad = transformOrigUvRot;
-            } else {
-                obj->position = transformOrigPos;
-                obj->rotation = transformOrigRot;
-                obj->scale = transformOrigScale;
+            }
+        } else {
+            for (const TransformItem& item : transformItems) {
+                oge::SceneObject* obj = scene.FindById(item.id);
+                if (!obj) continue;
+                obj->position = item.pos;
+                obj->rotation = item.rot;
+                obj->scale = item.scale;
+                obj->localPosition = item.localPos;
+                obj->localRotation = item.localRot;
+                obj->localEulerXYZ = item.localEuler;
+                obj->localScale = item.localScale;
+                obj->initialPosition = item.initialPos;
+                obj->initialRotation = item.initialRot;
+                obj->hasQuaternionChannels = item.quatChannels;
+                obj->ogeMoved = item.moved;
+                obj->ogeMoveBaked = item.baked;
+                obj->ogeMovePos = item.movePos;
+                obj->ogeMoveRot = item.moveRot;
+                obj->ogeMoveScale = item.moveScale;
+                reevaluate |= item.live;
             }
         }
         transformMode = Transform3DMode::None;
         transformAxis = -1;
+        transformItems.clear();
+        if (reevaluate) oge::EvaluateSceneAtFrame(scene, scene.timeline.currentFrame);
     }
 
     void EnterPlayMode() {
@@ -1549,7 +1633,7 @@ struct AppState {
 
         playMode = true;
         materialEditorOpen = false;
-        selectedObjectId = 0;
+        SelectOnly(0);
         requestContextMenu = false;
         requestNodeAddMenu = false;
         middleDragging = false;
@@ -1657,7 +1741,7 @@ struct AppState {
                 }
             }
         }
-        selectedObjectId = 0;
+        SelectOnly(0);
         if (lastActiveTriggerId == delId) {
             lastActiveTriggerId = 0;
         }

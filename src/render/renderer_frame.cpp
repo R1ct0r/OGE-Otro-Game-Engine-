@@ -99,7 +99,10 @@ void Renderer::RenderWorldContents(
         DrawSkyDome(viewProj, camPos, env, textures);
     }
 
-    const SceneObject* selectedObj = nullptr;
+    std::vector<const SceneObject*> selectedObjs; // The active one first
+    auto alsoSelected = [&](uint32_t id) {
+        return !playMode && std::find(guide.alsoSelected.begin(), guide.alsoSelected.end(), id) != guide.alsoSelected.end();
+    };
     const bool terrainVisible = scene.terrainWorld && guide.isolatedGrassPaintObjId == 0 && (playMode || guide.materialAssignObjId == 0);
     if (terrainVisible && !(ogreMode && env.active && envGlTex != 0)) {
         DrawTerrainSky(viewProj, camPos, scene, ogreMode, elapsedSeconds);
@@ -273,8 +276,11 @@ void Renderer::RenderWorldContents(
 
     // 1. Opaque scene objects & Light bulbs
     for (const auto& obj : scene.objects) {
-        const bool isSelected = (!matAssignIsolated && obj.id != 0 && obj.id == selectedObjectId);
-        if (isSelected) selectedObj = &obj;
+        const bool isSelected = (!matAssignIsolated && obj.id != 0 && (obj.id == selectedObjectId || alsoSelected(obj.id)));
+        if (isSelected) {
+            if (obj.id == selectedObjectId) selectedObjs.insert(selectedObjs.begin(), &obj);
+            else selectedObjs.push_back(&obj);
+        }
         if (matAssignIsolated && obj.id == guide.materialAssignObjId) matAssignObj = &obj;
 
         if (paintIsolated && obj.id != guide.isolatedGrassPaintObjId) {
@@ -527,7 +533,7 @@ void Renderer::RenderWorldContents(
     if (!playMode && !isolatedAny) {
         DrawZAxis(viewProj);
         for (const auto& obj : scene.objects) {
-            const bool isSel = (obj.id != 0 && obj.id == selectedObjectId);
+            const bool isSel = (obj.id != 0 && (obj.id == selectedObjectId || alsoSelected(obj.id)));
             if (obj.shape == ShapeType::Curve) {
                 DrawCurveObject(viewProj, obj, isSel);
             } else if (obj.shape == ShapeType::Light) {
@@ -555,7 +561,7 @@ void Renderer::RenderWorldContents(
         }
         glDepthMask(GL_FALSE);
         for (const SceneObject* tObj : transparentQueue) {
-            const bool isSelected = (tObj->id != 0 && tObj->id == selectedObjectId);
+            const bool isSelected = (tObj->id != 0 && (tObj->id == selectedObjectId || alsoSelected(tObj->id)));
             if (tObj->shape == ShapeType::Fluid) {
                 DrawFegoFluidObject(viewProj, camPos, ogreMode, scene, *tObj, isSelected, playMode);
                 continue;
@@ -648,11 +654,9 @@ void Renderer::RenderWorldContents(
                                    static_cast<float>(targetWidth) / static_cast<float>(std::max(targetHeight, 1)));
     }
 
-    // 3. Subtle depth-tested selection silhouette outline (skipped in wireframe since selection is highlighted in orange lines)
-    if (!playMode && !isolatedAny && !wireframe && selectedObj != nullptr &&
-        selectedObj->shape != ShapeType::Curve && selectedObj->shape != ShapeType::Empty &&
-        selectedObj->shape != ShapeType::Fluid && selectedObj->shape != ShapeType::Trigger &&
-        selectedObj->shape != ShapeType::GodRay) {
+    // 3. Subtle depth-tested selection silhouette outline (skipped in wireframe since selection is highlighted in orange lines).
+    // The active object is lighter, the others darker, as in Blender.
+    if (!playMode && !isolatedAny && !wireframe && !selectedObjs.empty()) {
         glEnable(GL_STENCIL_TEST);
         glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
         glStencilMask(0x00);
@@ -663,22 +667,31 @@ void Renderer::RenderWorldContents(
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
         const glm::vec2 vpSize(static_cast<float>(targetWidth), static_cast<float>(targetHeight));
-        if (!selectedObj->instanceFrames.empty()) {
-            if (const InstanceFrame* iframe = selectedObj->FindInstanceFrame(selectedObj->evaluatedFrame)) {
-                instancedOutlineShader_.Bind();
-                instancedOutlineShader_.SetVec2("uViewportSize", vpSize);
-                instancedOutlineShader_.SetFloat("uOutlinePixels", 1.85f);
-                instancedOutlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.64f, 0.20f, 0.62f));
-                DrawInstancedMesh(instancedOutlineShader_, viewProj, scene, *selectedObj, *iframe, 1.0f, nullptr, 0.0f);
-                instancedOutlineShader_.SetFloat("uOutlinePixels", 0.0f);
+        for (const SceneObject* selectedObj : selectedObjs) {
+            if (selectedObj->shape == ShapeType::Curve || selectedObj->shape == ShapeType::Empty ||
+                selectedObj->shape == ShapeType::Fluid || selectedObj->shape == ShapeType::Trigger ||
+                selectedObj->shape == ShapeType::GodRay) {
+                continue;
             }
-        } else {
-            outlineShader_.Bind();
-            outlineShader_.SetVec2("uViewportSize", vpSize);
-            outlineShader_.SetFloat("uOutlinePixels", 1.85f);
-            outlineShader_.SetVec4("uColor", glm::vec4(1.0f, 0.64f, 0.20f, 0.62f));
-            DrawSceneObjectGeometry(outlineShader_, viewProj, *selectedObj, 0.0f, 0);
-            outlineShader_.SetFloat("uOutlinePixels", 0.0f);
+            const glm::vec4 outline = selectedObj->id == selectedObjectId ? glm::vec4(1.0f, 0.64f, 0.20f, 0.62f)
+                                                                          : glm::vec4(0.92f, 0.42f, 0.08f, 0.55f);
+            if (!selectedObj->instanceFrames.empty()) {
+                if (const InstanceFrame* iframe = selectedObj->FindInstanceFrame(selectedObj->evaluatedFrame)) {
+                    instancedOutlineShader_.Bind();
+                    instancedOutlineShader_.SetVec2("uViewportSize", vpSize);
+                    instancedOutlineShader_.SetFloat("uOutlinePixels", 1.85f);
+                    instancedOutlineShader_.SetVec4("uColor", outline);
+                    DrawInstancedMesh(instancedOutlineShader_, viewProj, scene, *selectedObj, *iframe, 1.0f, nullptr, 0.0f);
+                    instancedOutlineShader_.SetFloat("uOutlinePixels", 0.0f);
+                }
+            } else {
+                outlineShader_.Bind();
+                outlineShader_.SetVec2("uViewportSize", vpSize);
+                outlineShader_.SetFloat("uOutlinePixels", 1.85f);
+                outlineShader_.SetVec4("uColor", outline);
+                DrawSceneObjectGeometry(outlineShader_, viewProj, *selectedObj, 0.0f, 0);
+                outlineShader_.SetFloat("uOutlinePixels", 0.0f);
+            }
         }
 
         glDepthMask(GL_TRUE);

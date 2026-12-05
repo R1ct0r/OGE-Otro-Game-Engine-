@@ -729,6 +729,13 @@ struct SceneObject {
     std::vector<uint8_t> faceMaterialSlots; // Per-triangle slot index [0..8] assigned in Q Assigner Mode
     mutable uint64_t faceSlotsRevision = 0; // Bumped when faceMaterialSlots/materialSlots updates
     bool fromBlendSource = false; // True when synced/imported from an external .blend scene
+    // Moved in OGE (G, R, S) on top of the place it gets from Blender or its animation; kept through every .blend sync.
+    // Final = translate(ogeMovePos) * rotation ogeMoveRot about its own origin * itself * scale ogeMoveScale.
+    bool ogeMoved = false;
+    bool ogeMoveBaked = false;    // Already inside its own position (simple objects); otherwise added when the scene is evaluated
+    glm::vec3 ogeMovePos{0.0f};
+    glm::quat ogeMoveRot{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 ogeMoveScale{1.0f};
     uint32_t characterAssetId = 0;
 
     uint32_t GetSlotMaterialId(size_t slotIdx) const {
@@ -778,6 +785,11 @@ struct SceneObject {
     std::vector<SkinnedRenderVertex> skinnedCharacterVertices; // Live deformed mesh for Character rendering
     std::vector<FegoFluidRenderVertex> fluidRenderVertices;    // Live simulated PS2 FEGO fluid surface triangles
     std::vector<glm::vec3> fluidSplashPoints;                  // Live FEGO splash droplets
+
+    /// Its place comes from animation, drivers, constraints or a parent: an OGE move is added on top when evaluated.
+    bool HasLivePlacement() const {
+        return !animationChannels.empty() || !drivers.empty() || !constraints.empty() || parentId != 0;
+    }
 
     void SyncMotionFromPegoType() {
         switch (pegoType) {

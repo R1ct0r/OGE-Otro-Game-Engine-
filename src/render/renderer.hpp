@@ -43,6 +43,9 @@ struct TransformGuideOverlay {
     uint32_t materialAssignObjId = 0;
     int materialAssignHoverFace = -1;
     std::vector<uint8_t> materialAssignSelectedFaces;
+
+    // Selected together with the active object (Shift + click, box, A)
+    std::vector<uint32_t> alsoSelected;
 };
 
 struct FrustumPlanes {

@@ -13,6 +13,8 @@ float EvaluateAnimationChannel(const AnimationChannel& channel, float frame);
 
 /// Evaluates all keyframes, #frame/x drivers, parent hierarchies, and native constraints at `frame`.
 void EvaluateSceneAtFrame(Scene& scene, float frame);
+/// Adds what the object was moved in OGE (G, R, S) to a world matrix.
+glm::mat4 ApplyOgeMove(const SceneObject& obj, const glm::mat4& world);
 
 /// Converts a quaternion to intrinsic XYZ Euler angles matching OGE's localEulerXYZ convention.
 glm::vec3 QuaternionToEulerXYZ(const glm::quat& q);

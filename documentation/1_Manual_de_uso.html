@@ -168,16 +168,28 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <td>Seleccionar. Repite en el mismo punto para elegir lo que hay detrás</td>
 </tr>
 <tr>
+<td><code>Shift</code> + clic izquierdo</td>
+<td>Añadir a la selección, o quitar el objeto activo (también en el Outliner)</td>
+</tr>
+<tr>
+<td>Arrastrar desde un punto vacío</td>
+<td>Seleccionar con un recuadro (<code>Shift</code>: añadir, <code>Ctrl</code>: quitar)</td>
+</tr>
+<tr>
+<td><code>A</code> / <code>Alt + A</code></td>
+<td>Seleccionar todo / nada</td>
+</tr>
+<tr>
 <td><code>G</code></td>
-<td>Mover (*)</td>
+<td>Mover todo lo seleccionado</td>
 </tr>
 <tr>
 <td><code>R</code></td>
-<td>Rotar (*)</td>
+<td>Rotar todo lo seleccionado, alrededor de su centro</td>
 </tr>
 <tr>
 <td><code>S</code></td>
-<td>Escalar zonas, agua, fluidos y rayos de luz</td>
+<td>Escalar todo lo seleccionado (las luces, sonidos y personajes no cambian de tamaño)</td>
 </tr>
 <tr>
 <td><code>X</code>, <code>Y</code> o <code>Z</code> mientras mueves, rotas o escalas</td>
@@ -213,7 +225,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 </tr>
 </tbody>
 </table>
-<p>(*) Funciona con lo que se crea en OGE: luces, zonas, sonidos, personajes, compañeros, fluidos, agua y rayos de luz. <strong>Los modelos que vienen de Blender se mueven, escalan y borran en Blender.</strong> Con el archivo vinculado, el cambio llega solo a OGE.</p>
+<p>Se mueve todo: lo creado en OGE y <strong>los modelos que vienen de Blender</strong>. Lo que mueves en OGE se guarda en el proyecto y se mantiene cuando Blender vuelve a sincronizar: si después mueves el mismo modelo en Blender, los dos cambios se suman. Los objetos animados siguen su animación desde el nuevo sitio, y los hijos siguen a su padre. Para borrar un modelo de Blender, bórralo en Blender.</p>
 <h3 id="general">General</h3>
 <table>
 <thead>
@@ -487,7 +499,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li>En OGE, haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Importar escena 3D</strong>. <strong>La escena nueva sustituye a la que tengas abierta</strong>, así que guarda antes.</li>
 <li>La escena llega con sus modelos, modificadores, animaciones y relaciones entre objetos.</li>
 </ol>
-<p>Para seguir editando en Blender, pulsa <strong>Vincular .blend</strong> en el Outliner y elige el archivo. Cada vez que guardes en Blender, OGE actualiza la escena. El botón <strong>Sync</strong> lo hace al momento.</p>
+<p>Para seguir editando en Blender, pulsa <strong>Vincular .blend</strong> en el Outliner y elige el archivo. Cada vez que guardes en Blender, OGE actualiza la escena. El botón <strong>Sync</strong> lo hace al momento. También puedes colocar los modelos en OGE con <code>G</code>, <code>R</code> y <code>S</code>: esa colocación no se pierde al sincronizar.</p>
 <h2 id="6-el-menú-del-espacio-3d">6. El menú del espacio 3D</h2>
 <p>Se abre con <code>Shift + A</code> o clic derecho, y cambia según lo que tengas seleccionado.</p>
 <p><strong>Sin nada seleccionado:</strong></p>

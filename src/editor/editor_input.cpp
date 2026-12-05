@@ -286,6 +286,18 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
         return;
     }
 
+    // A: select everything, Alt + A: nothing (as in Blender)
+    if (key == GLFW_KEY_A && (mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL)) == 0) {
+        if (!state->playMode && !state->ui.IsMouseOverNodeEditor() && !state->ui.WantCaptureKeyboard() &&
+            state->transformMode == Transform3DMode::None && !state->uvEditMode && state->grassPaintObjectId == 0) {
+            SelectAllObjects(*state, (mods & GLFW_MOD_ALT) == 0);
+            const size_t n = state->SelectedObjectIds().size();
+            state->statusMessage = n > 0 ? std::to_string(n) + " objetos seleccionados (G: Mover | R: Rotar | S: Escalar)" : "Nada seleccionado";
+            state->statusIsError = false;
+        }
+        return;
+    }
+
     if (key == GLFW_KEY_A && (mods & GLFW_MOD_SHIFT) != 0 && (mods & GLFW_MOD_CONTROL) == 0) {
         if (state->materialEditorOpen && state->ui.IsMouseOverNodeEditor()) {
             state->requestNodeAddMenu = true;
@@ -328,7 +340,11 @@ void KeyCallback(GLFWwindow* window, int key, int /*scancode*/, int action, int 
     if (key == GLFW_KEY_S && (mods & GLFW_MOD_CONTROL) == 0 && (mods & GLFW_MOD_SHIFT) == 0) {
         if (!state->ui.IsMouseOverNodeEditor()) {
             if (const oge::SceneObject* sel = state->scene.FindById(state->selectedObjectId)) {
-                if (state->uvEditMode ? SupportsUvEdit(sel->shape) : SupportsScaleTransform(*sel)) {
+                bool anyScales = false; // Several selected: enough that one of them can grow
+                for (uint32_t id : state->SelectedObjectIds()) {
+                    if (const oge::SceneObject* o = state->scene.FindById(id)) anyScales |= SupportsScaleTransform(*o);
+                }
+                if (state->uvEditMode ? SupportsUvEdit(sel->shape) : anyScales) {
                     StartModalTransform(window, *state, *sel, Transform3DMode::Scale);
                 }
             }
@@ -613,6 +629,23 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*
         return;
     }
 
+    // Box selection: dragging from empty space (Shift adds, Ctrl takes out)
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE && state->boxSelectPending) {
+        const bool shiftHeld = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+        const bool ctrlHeld = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_CONTROL) == GLFW_PRESS;
+        if (state->boxSelecting) {
+            SelectObjectsInBox(*state, window, state->boxSelectStart, state->boxSelectEnd, shiftHeld, ctrlHeld);
+            const size_t n = state->SelectedObjectIds().size();
+            state->statusMessage = n > 1 ? std::to_string(n) + " objetos seleccionados (G: Mover | R: Rotar | S: Escalar)" : (n == 1 ? "1 objeto seleccionado" : "Nada seleccionado");
+            state->statusIsError = false;
+        } else if (!shiftHeld && !ctrlHeld) {
+            state->SelectOnly(0); // A click on nothing deselects, as before
+        }
+        state->boxSelectPending = false;
+        state->boxSelecting = false;
+        return;
+    }
+
     if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
         if (state->ui.WantCaptureMouse()) {
             return;
@@ -664,7 +697,7 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*
                     audObj->audio.linkedTriggerId = bestTrig->id;
                     bestTrig->trigger.action = oge::TriggerActionType::TriggerAudio;
                     bestTrig->trigger.targetAudioObjectId = audObj->id;
-                    state->selectedObjectId = audObj->id;
+                    state->SelectOnly(audObj->id);
                     state->statusMessage = audObj->name + " vinculado a " + bestTrig->name;
                     state->statusIsError = false;
                 }
@@ -716,7 +749,15 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int /*mods*
         state->lastPickMouseY = mouseY;
         state->lastPickStackIds = std::move(stackIds);
 
-        state->selectedObjectId = pickedId;
+        const bool shiftPick = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+        if (pickedId == 0) { // Empty space: a click deselects, a drag draws a box
+            state->boxSelectPending = true;
+            state->boxSelecting = false;
+            state->boxSelectStart = state->boxSelectEnd = glm::vec2(static_cast<float>(mouseX), static_cast<float>(mouseY));
+            return;
+        }
+        if (shiftPick) state->ToggleSelected(pickedId);
+        else state->SelectOnly(pickedId);
         if (const oge::SceneObject* picked = state->scene.FindById(pickedId)) {
             if (picked->shape == oge::ShapeType::Trigger) {
                 state->lastActiveTriggerId = picked->id;
@@ -746,6 +787,11 @@ void CursorPosCallback(GLFWwindow* window, double xpos, double ypos) {
     if (state->transformMode != Transform3DMode::None) {
         ApplyModal3DTransform(window, *state, xpos, ypos);
         return;
+    }
+
+    if (state->boxSelectPending) {
+        state->boxSelectEnd = glm::vec2(static_cast<float>(xpos), static_cast<float>(ypos));
+        if (glm::length(state->boxSelectEnd - state->boxSelectStart) >= 5.0f) state->boxSelecting = true;
     }
 
     if (!state->middleDragging) return;

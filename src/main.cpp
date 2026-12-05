@@ -339,7 +339,7 @@ int main(int argc, char** argv) {
         if (!state.playMode && state.transformMode != Transform3DMode::None) {
             if (const oge::SceneObject* sel = state.scene.FindById(state.selectedObjectId)) {
                 guide.active = true;
-                guide.origin = sel->position;
+                guide.origin = state.transformItems.size() > 1 ? state.transformPivot : sel->position;
                 guide.axisIndex = state.transformAxis;
             }
         }
@@ -357,6 +357,7 @@ int main(int argc, char** argv) {
             guide.materialAssignSelectedFaces = state.materialAssignSelectedFaces;
         }
         guide.wireframeMode = !state.playMode && state.wireframeMode;
+        if (!state.playMode) guide.alsoSelected = state.multiSelectedIds;
 
         state.renderer.RenderScene(
             state.camera,
@@ -422,11 +423,13 @@ int main(int argc, char** argv) {
         for (uint8_t f : state.materialAssignSelectedFaces) {
             if (f != 0) ++matAssignSelFaceCount;
         }
-        const bool showBox = !state.playMode && state.materialAssignObjectId != 0 && state.matAssignBoxSelecting;
-        const glm::vec2 boxMin(std::min(state.matAssignBoxStart.x, state.matAssignBoxEnd.x),
-                               std::min(state.matAssignBoxStart.y, state.matAssignBoxEnd.y));
-        const glm::vec2 boxMax(std::max(state.matAssignBoxStart.x, state.matAssignBoxEnd.x),
-                               std::max(state.matAssignBoxStart.y, state.matAssignBoxEnd.y));
+        const bool objectBox = !state.playMode && state.boxSelecting; // Box selection of objects
+        const bool showBox = objectBox || (!state.playMode && state.materialAssignObjectId != 0 && state.matAssignBoxSelecting);
+        const glm::vec2 boxA = objectBox ? state.boxSelectStart : state.matAssignBoxStart;
+        const glm::vec2 boxB = objectBox ? state.boxSelectEnd : state.matAssignBoxEnd;
+        const glm::vec2 boxMin = glm::min(boxA, boxB);
+        const glm::vec2 boxMax = glm::max(boxA, boxB);
+        state.ui.SetMultiSelection(state.playMode ? std::vector<uint32_t>{} : state.SelectedObjectIds());
         oge::SceneObject* selectedObj = state.scene.FindById(state.selectedObjectId);
         const bool cinematicWasOpen = state.cinematicEditor.Open();
         const bool cinematicEditing = state.cinematicEditor.Editing();

@@ -234,7 +234,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 </table>
 <p>OGE busca Blender en las carpetas de instalación habituales y usa la versión más alta que encuentre.</p>
 <p>Con un <code>.blend</code> vinculado, OGE vigila la fecha del archivo. Cuando cambia, lo vuelve a convertir en segundo plano.</p>
-<p><em>Código: <code>src/import/blend_importer.cpp</code>, <code>src/character/fbx_importer.cpp</code>.</em></p>
+<p>Si mueves un modelo de Blender en OGE, OGE guarda ese movimiento aparte (desplazamiento, giro alrededor de su origen y escala) y lo vuelve a sumar después de cada sincronización. En los objetos simples queda dentro de su posición. En los animados o con padre se suma cada fotograma, al evaluar la escena (<code>ApplyOgeMove</code>).</p>
+<p><em>Código: <code>src/import/blend_importer.cpp</code>, <code>src/character/fbx_importer.cpp</code>, <code>src/editor/editor_transform.cpp</code> (mover y seleccionar).</em></p>
 <h2 id="6-cómo-se-dibuja-la-imagen">6. Cómo se dibuja la imagen</h2>
 <p><strong>Vista Normal:</strong> dibuja la escena directamente, con una iluminación sencilla.</p>
 <p><strong>Vista OGRE:</strong> imita el camino de la imagen en una PlayStation 2, en varios pasos:</p>

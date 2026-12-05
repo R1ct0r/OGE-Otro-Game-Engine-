@@ -311,7 +311,8 @@ void EditorUI::DrawOutlinerPanel(
                 drawnIds.reserve(scene.objects.size());
 
                 auto drawRow = [&](const SceneObject& o, int depth) {
-                    const bool isSel = (selectedObject != nullptr && selectedObject->id == o.id);
+                    const bool isSel = (selectedObject != nullptr && selectedObject->id == o.id) ||
+                                       std::find(multiSelection_.begin(), multiSelection_.end(), o.id) != multiSelection_.end();
                     const char* tag = "[O]";
                     ImVec4 col(0.85f, 0.85f, 0.85f, 1.0f);
                     shapeTag(o, tag, col);
@@ -330,7 +331,9 @@ void EditorUI::DrawOutlinerPanel(
                     if (o.boge.enabled) label += " [B]";
                     if (ImGui::Selectable(label.c_str(), isSel)) {
                         actions.selectObjectIdRequested = o.id;
+                        actions.selectAddRequested = ImGui::GetIO().KeyShift || ImGui::GetIO().KeyCtrl;
                     }
+                    if (ImGui::IsItemHovered() && multiSelection_.size() > 1 && isSel) ImGui::SetTooltip("Shift + clic: quitar de la selección");
                     if (isSel) {
                         ImGui::PopStyleColor(2);
                     }
@@ -1042,7 +1045,7 @@ UIActions EditorUI::Draw(
     // Always-visible tabbed PEGO, Audio, Entorno, Personaje, FEGO, BOGE & OGRE panel
     DrawPegoAndAudioPanel(scene, selectedObject, materials, textures, renderMode, ogreBloomIntensity, ogreBlurIntensity, sidePanelTopY, actions);
 
-    if (matAssignBoxActive && materialAssignObjectId != 0) {
+    if (matAssignBoxActive) { // Faces in the Material Assigner, or objects
         const ImVec2 b0(viewport->WorkPos.x + matAssignBoxMin.x, viewport->WorkPos.y + matAssignBoxMin.y);
         const ImVec2 b1(viewport->WorkPos.x + matAssignBoxMax.x, viewport->WorkPos.y + matAssignBoxMax.y);
         ImDrawList* fg = ImGui::GetForegroundDrawList();

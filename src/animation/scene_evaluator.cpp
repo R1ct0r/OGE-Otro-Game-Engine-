@@ -357,6 +357,13 @@ float EvaluateAnimationChannel(const AnimationChannel& channel, float frame) {
     return EvalCubicBezier1D(k0.value, k0.handleRight.y, k1.handleLeft.y, k1.value, t);
 }
 
+glm::mat4 ApplyOgeMove(const SceneObject& obj, const glm::mat4& world) {
+    if (!obj.ogeMoved) return world;
+    const glm::vec3 origin(world[3]);
+    return glm::translate(glm::mat4(1.0f), origin + obj.ogeMovePos) * glm::mat4_cast(glm::normalize(obj.ogeMoveRot)) *
+           glm::translate(glm::mat4(1.0f), -origin) * world * glm::scale(glm::mat4(1.0f), obj.ogeMoveScale);
+}
+
 void EvaluateSceneAtFrame(Scene& scene, float frame) {
     if (scene.objects.empty()) return;
 
@@ -461,10 +468,12 @@ void EvaluateSceneAtFrame(Scene& scene, float frame) {
             if (it != idToIndex.end() && it->second != idx) {
                 const glm::mat4& parentWorld = self(self, it->second, depth + 1);
                 worldMats[idx] = parentWorld * obj.parentInverse * localBases[idx];
+                if (obj.ogeMoved && !obj.ogeMoveBaked) worldMats[idx] = ApplyOgeMove(obj, worldMats[idx]);
                 return worldMats[idx];
             }
         }
         worldMats[idx] = localBases[idx];
+        if (obj.ogeMoved && !obj.ogeMoveBaked) worldMats[idx] = ApplyOgeMove(obj, worldMats[idx]);
         return worldMats[idx];
     };
 

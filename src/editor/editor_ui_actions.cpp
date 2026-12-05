@@ -117,7 +117,7 @@ void HandleGeneralActions(GLFWwindow* window, AppState& state, const oge::UIActi
         lightObj.initialPosition = lightObj.localPosition;
         lightObj.position = lightObj.localPosition;
         state.scene.objects.push_back(lightObj);
-        state.selectedObjectId = lightObj.id;
+        state.SelectOnly(lightObj.id);
     }
 }
 
@@ -140,7 +140,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
                 state.CancelTransform();
                 state.uvEditMode = false;
                 state.grassPaintObjectId = gObj->id;
-                state.selectedObjectId = gObj->id;
+                state.SelectOnly(gObj->id);
                 state.statusMessage = "Pintar Zonas de Pasto activo (Click Izq pinta | Enter finaliza)";
                 state.statusIsError = false;
             }
@@ -185,7 +185,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         fObj.initialPosition = pos;
         fObj.position = pos;
         state.scene.objects.push_back(fObj);
-        state.selectedObjectId = fObj.id;
+        state.SelectOnly(fObj.id);
         state.fegoFluids.BuildFromScene(state.scene, &state.physics);
         state.statusMessage = fObj.name + " agregado (G: Mover | R: Rotar | S: Escalar | Supr: Eliminar)";
         state.statusIsError = false;
@@ -299,7 +299,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
             zObj->materialId = state.AllocateUniqueMaterialId();
             zObj->SyncSlotZeroToMaterialId();
             state.renderer.UploadSceneAssets(state.scene);
-            state.selectedObjectId = newId;
+            state.SelectOnly(newId);
             state.statusMessage = zObj->name + " creada (G: Mover | R: Rotar | S: Escalar). Ajusta su material y pulsa 'Hornear con ZOZO'";
             state.statusIsError = false;
         }
@@ -391,7 +391,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         }
         if (linkedEff) {
             linkedEff->fluid.followCharacter = !linkedEff->fluid.followCharacter;
-            state.selectedObjectId = linkedEff->id;
+            state.SelectOnly(linkedEff->id);
             state.statusMessage = linkedEff->fluid.followCharacter
                 ? (linkedEff->name + " vinculado al personaje para mover fluidos/flowmaps")
                 : (linkedEff->name + " desvinculado del personaje");
@@ -417,7 +417,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
             eff.initialPosition = spawnPos;
             eff.position = spawnPos;
             state.scene.objects.push_back(eff);
-            state.selectedObjectId = eff.id;
+            state.SelectOnly(eff.id);
             state.statusMessage = eff.name + " creado y vinculado al personaje";
         }
         state.statusIsError = false;
@@ -439,7 +439,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         trigObj.initialPosition = pos;
         trigObj.position = pos;
         state.scene.objects.push_back(trigObj);
-        state.selectedObjectId = trigObj.id;
+        state.SelectOnly(trigObj.id);
         state.lastActiveTriggerId = trigObj.id;
         state.RebuildPhysicsAndBoge();
         state.statusMessage = trigObj.name + " creado (G: Mover | R: Rotar | S: Escalar)";
@@ -492,7 +492,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         wObj.physicsEnabled = true;
         oge::ApplyPegoPreset(wObj, oge::PegoPreset::CalmWater);
         state.scene.objects.push_back(wObj);
-        state.selectedObjectId = wObj.id;
+        state.SelectOnly(wObj.id);
         state.RebuildPhysicsAndBoge();
         state.statusMessage = wObj.name + " agregado (agua con flotacion PEGO - G: Mover | R: Rotar | S: Escalar)";
         state.statusIsError = false;
@@ -513,7 +513,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         grObj.initialPosition = grObj.localPosition;
         grObj.position = grObj.localPosition;
         state.scene.objects.push_back(grObj);
-        state.selectedObjectId = grObj.id;
+        state.SelectOnly(grObj.id);
         state.statusMessage = grObj.name + " creado (G: Mover | R: Rotar | S: Escalar | Supr: Eliminar)";
         state.statusIsError = false;
     }
@@ -522,7 +522,7 @@ void HandleWorldObjectActions(GLFWwindow* window, AppState& state, const oge::UI
         state.PushCurrentUndoSnapshot("Asignar Trigger de Pared");
         uint32_t newTrigId = 0;
         if (AssignWallTriggerToMeshInScene(state.scene, state.AllocateUniqueMaterialId(), actions.targetWallTriggerObjId, newTrigId)) {
-            state.selectedObjectId = newTrigId;
+            state.SelectOnly(newTrigId);
             state.lastActiveTriggerId = newTrigId;
             state.renderer.UploadSceneAssets(state.scene);
             state.RebuildPhysicsAndBoge();
@@ -749,7 +749,7 @@ void HandleAudioAndPhysicsActions(GLFWwindow* window, AppState& state, const oge
         audObj.initialPosition = audObj.localPosition;
         audObj.position = audObj.localPosition;
         state.scene.objects.push_back(audObj);
-        state.selectedObjectId = audObj.id;
+        state.SelectOnly(audObj.id);
         state.statusMessage = audObj.name + " agregado (G para mover en el espacio 3D)";
         state.statusIsError = false;
     }
@@ -797,7 +797,8 @@ void HandleAudioAndPhysicsActions(GLFWwindow* window, AppState& state, const oge
     }
 
     if (actions.selectObjectIdRequested != 0) {
-        state.selectedObjectId = actions.selectObjectIdRequested;
+        if (actions.selectAddRequested) state.ToggleSelected(actions.selectObjectIdRequested);
+        else state.SelectOnly(actions.selectObjectIdRequested);
         if (const oge::SceneObject* sel = state.scene.FindById(state.selectedObjectId)) {
             if (sel->shape == oge::ShapeType::Trigger) {
                 state.lastActiveTriggerId = sel->id;

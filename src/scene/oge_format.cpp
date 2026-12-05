@@ -17,6 +17,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <array>
@@ -65,6 +66,7 @@ constexpr uint32_t kFormatVersionV28 = 28; // v27 + procedural terrain
 constexpr uint32_t kFormatVersionV29 = 29; // v28 + procedural city
 constexpr uint32_t kFormatVersionV30 = 30; // v29 + assets from "Bases de Blender"
 constexpr uint32_t kFormatVersionV31 = 31; // v30 + animated extras
+constexpr uint32_t kFormatVersionV32 = 32; // v31 + objects moved in OGE over their Blender place
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -599,6 +601,42 @@ bool ReadV31Block(BinaryReader& r, Scene& scene) {
             !ReadParameters(r, [&](auto&& f) { VisitExtraSettings(e.s, f); })) return false;
         ClampExtraSettings(e.s);
         scene.animExtras.push_back(std::move(e));
+    }
+    return true;
+}
+
+void WriteV32Block(BinaryWriter& w, const Scene& scene) {
+    uint32_t n = 0;
+    for (const auto& o : scene.objects) n += o.ogeMoved ? 1u : 0u;
+    w.WritePod(n);
+    for (const auto& o : scene.objects) {
+        if (!o.ogeMoved) continue;
+        w.WritePod(o.id);
+        w.WritePod(o.ogeMovePos);
+        w.WritePod(o.ogeMoveRot);
+        w.WritePod(o.ogeMoveScale);
+        w.WritePod(static_cast<uint8_t>(o.ogeMoveBaked ? 1 : 0));
+    }
+}
+
+bool ReadV32Block(BinaryReader& r, Scene& scene) {
+    uint32_t n = 0;
+    if (!r.ReadPod(n) || n > kMaxObjectsInScene) return false;
+    for (uint32_t i = 0; i < n; ++i) {
+        uint32_t id = 0;
+        glm::vec3 p(0.0f), s(1.0f);
+        glm::quat q(1.0f, 0.0f, 0.0f, 0.0f);
+        uint8_t baked = 0;
+        if (!r.ReadPod(id) || !r.ReadPod(p) || !r.ReadPod(q) || !r.ReadPod(s) || !r.ReadPod(baked)) return false;
+        if (SceneObject* o = scene.FindById(id)) {
+            const bool sane = std::isfinite(p.x + p.y + p.z + q.w + q.x + q.y + q.z + s.x + s.y + s.z) && glm::length(q) > 0.5f;
+            if (!sane) continue;
+            o->ogeMoved = true;
+            o->ogeMoveBaked = baked != 0;
+            o->ogeMovePos = p;
+            o->ogeMoveRot = glm::normalize(q);
+            o->ogeMoveScale = glm::clamp(s, glm::vec3(0.001f), glm::vec3(1000.0f));
+        }
     }
     return true;
 }
@@ -1755,6 +1793,10 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v31 de Extras Animados corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV32 && !ReadV32Block(reader, parsed)) {
+        SetError(outError, "Datos v32 de objetos movidos en OGE corruptos.");
+        return false;
+    }
     return true;
 }
 
@@ -2379,12 +2421,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
         if (base) payload.WriteBytes(base->bytes.data(), base->bytes.size());
     }
     WriteV31Block(payload, scene);
+    WriteV32Block(payload, scene);
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV31;
+    header.formatVersion = kFormatVersionV32;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2449,7 +2492,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV28 &&
         header.formatVersion != kFormatVersionV29 &&
         header.formatVersion != kFormatVersionV30 &&
-        header.formatVersion != kFormatVersionV31) {
+        header.formatVersion != kFormatVersionV31 &&
+        header.formatVersion != kFormatVersionV32) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2586,7 +2630,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV31) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV32) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

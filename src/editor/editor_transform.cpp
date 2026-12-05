@@ -138,9 +138,14 @@ void ApplyModal3DTransform(GLFWwindow* window, AppState& state, double mouseX, d
         return;
     }
 
+    // Objects: one movement for the whole selection, around the middle of it
+    const glm::vec3 pivot = state.transformPivot;
+    glm::vec3 move(0.0f);
+    glm::quat turn(1.0f, 0.0f, 0.0f, 0.0f);
+    glm::vec3 grow(1.0f);
     if (state.transformMode == Transform3DMode::Grab) {
         const glm::vec3 camPos = state.camera.Position();
-        const float dist = std::max(glm::length(state.transformOrigPos - camPos), 1.0f);
+        const float dist = std::max(glm::length(pivot - camPos), 1.0f);
         const float speed = dist * 0.0022f;
 
         // Camera basis that also works looking straight down (top view)
@@ -148,7 +153,7 @@ void ApplyModal3DTransform(GLFWwindow* window, AppState& state, double mouseX, d
         const glm::vec3 up = state.camera.Up();
 
         if (state.transformAxis < 0) {
-            obj->position = state.transformOrigPos + right * (dx * speed) + up * (-dy * speed);
+            move = right * (dx * speed) + up * (-dy * speed);
         } else {
             glm::vec3 axisDir(0.0f);
             axisDir[state.transformAxis] = 1.0f;
@@ -158,8 +163,8 @@ void ApplyModal3DTransform(GLFWwindow* window, AppState& state, double mouseX, d
             glfwGetWindowSize(window, &winW, &winH);
             const float aspect = static_cast<float>(state.materialEditorOpen ? winW / 2 : winW) / std::max(static_cast<float>(winH), 1.0f);
             const glm::mat4 vp = state.camera.ProjectionMatrix(aspect) * state.camera.ViewMatrix();
-            const glm::vec4 c0 = vp * glm::vec4(state.transformOrigPos, 1.0f);
-            const glm::vec4 c1 = vp * glm::vec4(state.transformOrigPos + axisDir, 1.0f);
+            const glm::vec4 c0 = vp * glm::vec4(pivot, 1.0f);
+            const glm::vec4 c1 = vp * glm::vec4(pivot + axisDir, 1.0f);
             glm::vec2 screenAxis(1.0f, 0.0f);
             if (std::abs(c0.w) > 1e-4f && std::abs(c1.w) > 1e-4f) {
                 const glm::vec2 p0 = glm::vec2(c0) / c0.w;
@@ -168,43 +173,75 @@ void ApplyModal3DTransform(GLFWwindow* window, AppState& state, double mouseX, d
                 if (glm::length(diff) > 1e-4f) screenAxis = glm::normalize(diff);
             }
             const float projDelta = glm::dot(glm::vec2(dx, dy), screenAxis);
-            obj->position = state.transformOrigPos + axisDir * (projDelta * speed);
+            move = axisDir * (projDelta * speed);
         }
     } else if (state.transformMode == Transform3DMode::Rotate) {
         const float angle = (dx - dy) * 0.012f;
-        glm::vec3 axis = glm::normalize(state.transformOrigPos - state.camera.Position());
+        glm::vec3 axis = glm::normalize(pivot - state.camera.Position());
         if (state.transformAxis >= 0 && state.transformAxis <= 2) {
             axis = glm::vec3(0.0f);
             axis[state.transformAxis] = 1.0f;
         }
-        obj->rotation = glm::normalize(glm::angleAxis(angle, axis) * state.transformOrigRot);
+        turn = glm::angleAxis(angle, axis);
     } else if (state.transformMode == Transform3DMode::Scale) {
         const float factor = std::clamp(1.0f + (dx - dy) * 0.0065f, 0.1f, 20.0f);
-        obj->scale = state.transformOrigScale;
-        if (state.transformAxis >= 0 && state.transformAxis <= 2) {
-            obj->scale[state.transformAxis] = std::clamp(state.transformOrigScale[state.transformAxis] * factor, 0.1f, 20.0f);
-        } else {
-            obj->scale = glm::clamp(state.transformOrigScale * factor, glm::vec3(0.1f), glm::vec3(20.0f));
+        if (state.transformAxis >= 0 && state.transformAxis <= 2) grow[state.transformAxis] = factor;
+        else grow = glm::vec3(factor);
+    }
+
+    bool reevaluate = false;
+    for (const AppState::TransformItem& item : state.transformItems) {
+        oge::SceneObject* o = state.scene.FindById(item.id);
+        if (!o) continue;
+        const glm::vec3 pos = pivot + turn * (grow * (item.pos - pivot)) + move;
+        const glm::quat rot = glm::normalize(turn * item.rot);
+        glm::vec3 scale = item.scale;
+        if (item.canScale) {
+            const bool classic = o->shape == oge::ShapeType::Trigger || o->shape == oge::ShapeType::GodRay || o->shape == oge::ShapeType::Fluid ||
+                                 o->pegoType == oge::PegoPhysicsType::WaterVolume; // Kept as they always were
+            scale = classic ? glm::clamp(item.scale * grow, glm::vec3(0.1f), glm::vec3(20.0f))
+                            : glm::clamp(item.scale * grow, glm::vec3(0.001f), glm::vec3(1000.0f));
+        }
+        const glm::vec3 scaleChange = scale / glm::max(item.scale, glm::vec3(1e-6f));
+        if (item.live) { // Animation or a parent decides its place: only the move made in OGE changes
+            o->ogeMoved = true;
+            o->ogeMoveBaked = false;
+            o->ogeMovePos = item.movePos + (pos - item.pos);
+            o->ogeMoveRot = glm::normalize(turn * item.moveRot);
+            o->ogeMoveScale = item.moveScale * scaleChange;
+            reevaluate = true;
+            continue;
+        }
+        o->position = o->initialPosition = o->localPosition = pos;
+        o->rotation = o->initialRotation = o->localRotation = rot;
+        o->scale = o->localScale = scale;
+        o->localEulerXYZ = oge::QuaternionToEulerXYZ(rot);
+        bool hasEulerAnim = false;
+        for (const auto& ch : o->animationChannels) {
+            if (ch.property == oge::AnimTargetProperty::RotationEuler) hasEulerAnim = true;
+        }
+        o->hasQuaternionChannels = item.quatChannels || !hasEulerAnim;
+        if (o->fromBlendSource) { // Remembered, so that the next sync from Blender keeps it
+            o->ogeMoved = true;
+            o->ogeMoveBaked = true;
+            o->ogeMovePos = item.movePos + (pos - item.pos);
+            o->ogeMoveRot = glm::normalize(turn * item.moveRot);
+            o->ogeMoveScale = item.moveScale * scaleChange;
         }
     }
+    if (reevaluate) oge::EvaluateSceneAtFrame(state.scene, state.scene.timeline.currentFrame);
 }
 
 bool SupportsFreeViewportTransform(const oge::SceneObject& obj) {
-    return obj.shape == oge::ShapeType::Light ||
-           obj.shape == oge::ShapeType::Trigger ||
-           obj.shape == oge::ShapeType::Audio ||
-           obj.shape == oge::ShapeType::Character ||
-           obj.shape == oge::ShapeType::Npc ||
-           obj.shape == oge::ShapeType::GodRay ||
-           obj.shape == oge::ShapeType::Fluid ||
-           obj.pegoType == oge::PegoPhysicsType::WaterVolume;
+    (void)obj; // Every object can be moved and turned, also the meshes that come from Blender
+    return true;
 }
 
 bool SupportsScaleTransform(const oge::SceneObject& obj) {
-    return obj.shape == oge::ShapeType::Trigger ||
-           obj.shape == oge::ShapeType::GodRay ||
-           obj.shape == oge::ShapeType::Fluid ||
-           obj.pegoType == oge::PegoPhysicsType::WaterVolume;
+    return obj.shape != oge::ShapeType::Light &&
+           obj.shape != oge::ShapeType::Audio &&
+           obj.shape != oge::ShapeType::Character &&
+           obj.shape != oge::ShapeType::Npc;
 }
 
 bool SnapUnlockedTriggerToObjectCenter(AppState& state, uint32_t targetObjId) {
@@ -359,8 +396,21 @@ bool SupportsUvEdit(oge::ShapeType shape) {
 
 void StartModalTransform(GLFWwindow* window, AppState& state, const oge::SceneObject& sel, Transform3DMode mode) {
     const char* modeLbl = (mode == Transform3DMode::Grab) ? "Mover" : ((mode == Transform3DMode::Rotate) ? "Rotar" : "Escalar");
+    std::vector<uint32_t> ids = state.uvEditMode ? std::vector<uint32_t>{sel.id} : state.SelectedObjectIds();
+    if (ids.empty()) ids.push_back(sel.id);
+    // A child moves with its parent: moving both would move it twice
+    std::vector<uint32_t> roots;
+    for (uint32_t id : ids) {
+        bool parentMoves = false;
+        const oge::SceneObject* o = state.scene.FindById(id);
+        for (int depth = 0; o && o->parentId != 0 && depth < 32; ++depth) {
+            if (std::find(ids.begin(), ids.end(), o->parentId) != ids.end()) parentMoves = true;
+            o = state.scene.FindById(o->parentId);
+        }
+        if (!parentMoves) roots.push_back(id);
+    }
     state.pendingTransformUndo = state.CaptureUndoEntry(
-        std::string(state.uvEditMode ? "Ajustar UV (" : "Transformar (") + modeLbl + ")",
+        std::string(state.uvEditMode ? "Ajustar UV (" : "Transformar (") + modeLbl + (roots.size() > 1 ? ", varios)" : ")"),
         false
     );
     state.hasPendingTransformUndo = true;
@@ -372,7 +422,88 @@ void StartModalTransform(GLFWwindow* window, AppState& state, const oge::SceneOb
     state.transformOrigUvOffset = sel.uvOffset;
     state.transformOrigUvScale = sel.uvScale;
     state.transformOrigUvRot = sel.uvRotationRad;
+    state.transformItems.clear();
+    glm::vec3 sum(0.0f);
+    for (uint32_t id : roots) {
+        const oge::SceneObject* o = state.scene.FindById(id);
+        if (!o) continue;
+        AppState::TransformItem item;
+        item.id = id;
+        item.live = o->HasLivePlacement();
+        item.canScale = SupportsScaleTransform(*o);
+        item.pos = o->position;
+        item.rot = o->rotation;
+        item.scale = o->scale;
+        item.localPos = o->localPosition;
+        item.localRot = o->localRotation;
+        item.localEuler = o->localEulerXYZ;
+        item.localScale = o->localScale;
+        item.initialPos = o->initialPosition;
+        item.initialRot = o->initialRotation;
+        item.quatChannels = o->hasQuaternionChannels;
+        item.moved = o->ogeMoved;
+        item.baked = o->ogeMoveBaked;
+        item.movePos = o->ogeMoved ? o->ogeMovePos : glm::vec3(0.0f);
+        item.moveRot = o->ogeMoved ? o->ogeMoveRot : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        item.moveScale = o->ogeMoved ? o->ogeMoveScale : glm::vec3(1.0f);
+        if (item.live && o->ogeMoved && o->ogeMoveBaked) { // Got animation after a simple move: start over from what it shows
+            item.movePos = glm::vec3(0.0f);
+            item.moveRot = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            item.moveScale = glm::vec3(1.0f);
+        }
+        sum += o->position;
+        state.transformItems.push_back(item);
+    }
+    state.transformPivot = state.transformItems.empty() ? sel.position : sum / static_cast<float>(state.transformItems.size());
     glfwGetCursorPos(window, &state.transformStartMouseX, &state.transformStartMouseY);
+}
+
+int SelectObjectsInBox(AppState& state, GLFWwindow* window, const glm::vec2& a, const glm::vec2& b, bool add, bool remove) {
+    int winW = 0, winH = 0;
+    glfwGetWindowSize(window, &winW, &winH);
+    const int vpStartX = state.materialEditorOpen ? (winW / 2) : 0;
+    const float vpW = static_cast<float>(std::max(winW - vpStartX, 1));
+    const float vpH = static_cast<float>(std::max(winH, 1));
+    const glm::mat4 vp = state.camera.ProjectionMatrix(vpW / vpH) * state.camera.ViewMatrix();
+    const glm::vec2 lo = glm::min(a, b), hi = glm::max(a, b);
+    if (!add && !remove) state.SelectOnly(0);
+    int count = 0;
+    std::vector<oge::MeshVertex> tris;
+    for (const auto& obj : state.scene.objects) {
+        // Middle of what it looks like, not its origin (Blender meshes often keep it far away)
+        glm::vec3 center = obj.position;
+        oge::BuildObjectLocalTriangles(state.scene, obj, tris);
+        if (!tris.empty()) {
+            glm::vec3 mn(std::numeric_limits<float>::max()), mx(-std::numeric_limits<float>::max());
+            for (const auto& v : tris) {
+                mn = glm::min(mn, v.position);
+                mx = glm::max(mx, v.position);
+            }
+            center = obj.position + glm::normalize(obj.rotation) * (obj.scale * (0.5f * (mn + mx)));
+        }
+        const glm::vec4 c = vp * glm::vec4(center, 1.0f);
+        if (c.w <= 1e-4f) continue; // Behind the camera
+        const glm::vec2 ndc = glm::vec2(c) / c.w;
+        const glm::vec2 px(static_cast<float>(vpStartX) + (ndc.x * 0.5f + 0.5f) * vpW, (0.5f - ndc.y * 0.5f) * vpH);
+        if (px.x < lo.x || px.x > hi.x || px.y < lo.y || px.y > hi.y) continue;
+        if (remove) {
+            state.Deselect(obj.id);
+        } else if (!state.IsObjectSelected(obj.id)) {
+            if (state.selectedObjectId == 0) state.selectedObjectId = obj.id;
+            else state.multiSelectedIds.push_back(obj.id);
+        }
+        ++count;
+    }
+    return count;
+}
+
+void SelectAllObjects(AppState& state, bool select) {
+    state.SelectOnly(0);
+    if (!select) return;
+    for (const auto& obj : state.scene.objects) {
+        if (state.selectedObjectId == 0) state.selectedObjectId = obj.id;
+        else state.multiSelectedIds.push_back(obj.id);
+    }
 }
 
 bool SupportsMaterialFaceAssign(oge::ShapeType shape) {

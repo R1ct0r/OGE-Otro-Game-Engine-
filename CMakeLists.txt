@@ -374,6 +374,8 @@ add_executable(OGE_Tests
     src/tests/test_terrain.cpp
     src/tests/test_city.cpp
     src/tests/test_extras.cpp
+    src/tests/test_selection.cpp
+    src/tests/test_shots.cpp
     src/tests/test_bases.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
