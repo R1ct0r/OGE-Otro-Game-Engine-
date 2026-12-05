@@ -250,6 +250,7 @@ struct AppState {
         oge::CitySettings city;
         std::vector<oge::AnimExtra> animExtras;
         oge::OgreRenderSettings ogreSettings;
+        oge::NogeSettings noge;
         bool fegoSimulationActive = true;
         oge::ThirdPersonCameraConfig thirdPersonCamera;
         oge::OgreMaterialLibrary materials;
@@ -312,6 +313,7 @@ struct AppState {
         e.city = scene.city;
         e.animExtras = scene.animExtras;
         e.ogreSettings = scene.ogreSettings;
+        e.noge = scene.noge;
         e.fegoSimulationActive = scene.fegoSimulationActive;
         e.thirdPersonCamera = scene.thirdPersonCamera;
         e.materials = materials;
@@ -389,6 +391,7 @@ struct AppState {
             glm::length(a.rain.windXY - b.rain.windXY) > 1e-3f ||
             std::abs(a.rain.fogInfluence - b.rain.fogInfluence) > 1e-3f ||
             a.ogreSettings.preset != b.ogreSettings.preset ||
+            !(a.noge == b.noge) ||
             a.ogreSettings.gsResolution != b.ogreSettings.gsResolution ||
             a.ogreSettings.textureFilter != b.ogreSettings.textureFilter ||
             a.ogreSettings.clutPaletteQuantize != b.ogreSettings.clutPaletteQuantize ||
@@ -636,6 +639,7 @@ struct AppState {
         scene.city = e.city;
         scene.animExtras = e.animExtras;
         scene.ogreSettings = e.ogreSettings;
+        scene.noge = e.noge;
         scene.fegoSimulationActive = e.fegoSimulationActive;
         scene.thirdPersonCamera = e.thirdPersonCamera;
         for (auto& obj : scene.objects) {

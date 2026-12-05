@@ -430,6 +430,8 @@ int main(int argc, char** argv) {
         const glm::vec2 boxMin = glm::min(boxA, boxB);
         const glm::vec2 boxMax = glm::max(boxA, boxB);
         state.ui.SetMultiSelection(state.playMode ? std::vector<uint32_t>{} : state.SelectedObjectIds());
+        state.ui.nogeScale = state.renderer.LastNogeScale();
+        state.ui.nogeGpuMs = state.renderer.LastNogeGpuMs();
         oge::SceneObject* selectedObj = state.scene.FindById(state.selectedObjectId);
         const bool cinematicWasOpen = state.cinematicEditor.Open();
         const bool cinematicEditing = state.cinematicEditor.Editing();

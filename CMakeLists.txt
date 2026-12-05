@@ -222,6 +222,8 @@ add_library(OGE_Core STATIC
     src/render/renderer_terrain.cpp
     src/render/renderer_city.cpp
     src/render/renderer_extras.cpp
+    src/render/renderer_noge.cpp
+    src/render/noge_shaders.hpp
     src/extras/extra_settings.cpp
     src/extras/extra_shapes.cpp
     src/extras/extras_world.cpp
@@ -325,6 +327,7 @@ add_library(OGE_EditorLib STATIC
     src/ui/inspector/tab_boge.cpp
     src/ui/inspector/tab_zego.cpp
     src/ui/inspector/tab_ogre.cpp
+    src/ui/inspector/tab_noge.cpp
     src/ui/inspector/tab_npcs.cpp
     src/ui/inspector/tab_cinematics.cpp
     src/editor/app_state.hpp
@@ -378,6 +381,7 @@ add_executable(OGE_Tests
     src/tests/test_city.cpp
     src/tests/test_extras.cpp
     src/tests/test_selection.cpp
+    src/tests/test_noge.cpp
     src/tests/test_shots.cpp
     src/tests/test_bases.cpp
     src/tests/test_extras_base.cpp

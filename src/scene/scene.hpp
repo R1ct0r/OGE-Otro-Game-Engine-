@@ -6,6 +6,7 @@
 #include "extras/extra_settings.hpp"
 #include "procgen/city_settings.hpp"
 #include "procgen/terrain_settings.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
@@ -1201,6 +1202,109 @@ inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset pr
     }
 }
 
+// NOGE: the third render engine. Modern and clean, after what Digital Foundry and the press described of the
+// engine of "The Legend of Zelda: Ocarina of Time" (Switch 2, 2026): physically based materials, lit
+// atmosphere, rich ambient shadowing, a low fog that reacts to who walks through it, soft bloom, doll-like
+// characters in very detailed places, SMAA + FSR 1 style upscaling with dynamic resolution for a steady 60 fps.
+enum class NogePreset : int32_t { Custom = 0, Forest, Dungeon, Dusk, Night, Count };
+
+struct NogeSettings {
+    int32_t preset = static_cast<int32_t>(NogePreset::Forest);
+    // Image
+    int32_t autoResolution = 1;       // 1: lowers the resolution when a frame takes too long (60 fps)
+    float renderScale = 1.0f;         // Resolution of the 3D image (0.5..1); the top in automatic
+    float minScale = 0.67f;           // Lowest automatic resolution
+    float sharpen = 0.35f;            // RCAS after the upscale
+    int32_t antialias = 1;
+    // Light
+    float exposure = 1.0f;
+    float sunStrength = 1.0f;         // Sun and directional lights
+    float skyLight = 1.0f;            // Light of the sky (ambient)
+    float specular = 1.0f;
+    float ambientOcclusion = 0.75f;
+    float aoRadius = 0.55f;           // Metres
+    float shadowSoftness = 0.6f;
+    int32_t shadowResolution = 2048;
+    float shadowDistance = 60.0f;
+    // Atmosphere
+    float atmosphere = 1.0f;          // How much the air tints what is far
+    float hazeDistance = 220.0f;      // Metres
+    float lowFog = 0.3f;              // Low fog that moves away from what crosses it
+    float lowFogHeight = 1.1f;        // Metres above the ground
+    float lowFogReact = 1.0f;
+    glm::vec3 lowFogColor{0.86f, 0.89f, 0.94f};
+    // Look
+    float bloom = 0.35f;
+    float bloomThreshold = 0.72f;
+    float saturation = 1.08f;
+    float contrast = 1.06f;
+    float warmth = 0.12f;
+    float vignette = 0.22f;
+    float dollShading = 0.6f;         // Characters: soft light that wraps them and a gentle rim, like painted dolls
+    bool operator==(const NogeSettings&) const = default;
+};
+
+/// Every parameter, in file order (new ones go at the end).
+template <typename S, typename F>
+void VisitNogeSettings(S& s, F&& f) {
+    f(s.preset); f(s.autoResolution); f(s.renderScale); f(s.minScale); f(s.sharpen); f(s.antialias);
+    f(s.exposure); f(s.sunStrength); f(s.skyLight); f(s.specular); f(s.ambientOcclusion); f(s.aoRadius);
+    f(s.shadowSoftness); f(s.shadowResolution); f(s.shadowDistance);
+    f(s.atmosphere); f(s.hazeDistance); f(s.lowFog); f(s.lowFogHeight); f(s.lowFogReact);
+    for (int i = 0; i < 3; ++i) f(s.lowFogColor[i]);
+    f(s.bloom); f(s.bloomThreshold); f(s.saturation); f(s.contrast); f(s.warmth); f(s.vignette); f(s.dollShading);
+}
+
+inline void ClampNogeSettings(NogeSettings& s) {
+    s.preset = std::clamp(s.preset, 0, static_cast<int32_t>(NogePreset::Count) - 1);
+    s.autoResolution = s.autoResolution ? 1 : 0;
+    s.antialias = s.antialias ? 1 : 0;
+    s.renderScale = std::clamp(s.renderScale, 0.5f, 1.0f);
+    s.minScale = std::clamp(s.minScale, 0.5f, s.renderScale);
+    s.sharpen = std::clamp(s.sharpen, 0.0f, 1.0f);
+    s.exposure = std::clamp(s.exposure, 0.2f, 4.0f);
+    s.sunStrength = std::clamp(s.sunStrength, 0.0f, 4.0f);
+    s.skyLight = std::clamp(s.skyLight, 0.0f, 3.0f);
+    s.specular = std::clamp(s.specular, 0.0f, 3.0f);
+    s.ambientOcclusion = std::clamp(s.ambientOcclusion, 0.0f, 1.5f);
+    s.aoRadius = std::clamp(s.aoRadius, 0.1f, 3.0f);
+    s.shadowSoftness = std::clamp(s.shadowSoftness, 0.0f, 1.0f);
+    s.shadowResolution = s.shadowResolution >= 4096 ? 4096 : s.shadowResolution >= 2048 ? 2048 : 1024;
+    s.shadowDistance = std::clamp(s.shadowDistance, 10.0f, 300.0f);
+    s.atmosphere = std::clamp(s.atmosphere, 0.0f, 3.0f);
+    s.hazeDistance = std::clamp(s.hazeDistance, 20.0f, 3000.0f);
+    s.lowFog = std::clamp(s.lowFog, 0.0f, 1.0f);
+    s.lowFogHeight = std::clamp(s.lowFogHeight, 0.2f, 6.0f);
+    s.lowFogReact = std::clamp(s.lowFogReact, 0.0f, 2.0f);
+    s.lowFogColor = glm::clamp(s.lowFogColor, glm::vec3(0.0f), glm::vec3(1.0f));
+    s.bloom = std::clamp(s.bloom, 0.0f, 2.0f);
+    s.bloomThreshold = std::clamp(s.bloomThreshold, 0.2f, 1.0f);
+    s.saturation = std::clamp(s.saturation, 0.0f, 2.0f);
+    s.contrast = std::clamp(s.contrast, 0.5f, 1.6f);
+    s.warmth = std::clamp(s.warmth, -1.0f, 1.0f);
+    s.vignette = std::clamp(s.vignette, 0.0f, 1.0f);
+    s.dollShading = std::clamp(s.dollShading, 0.0f, 1.0f);
+}
+
+/// Looks of NOGE. Image quality (resolution, sharpness, shadows) is kept.
+inline void ApplyNogePreset(NogeSettings& s, NogePreset preset) {
+    s.preset = static_cast<int32_t>(preset);
+    auto look = [&](float exposure, float sun, float sky, float ao, float atmosphere, float haze, float fog, glm::vec3 fogColor, float bloom, float threshold,
+                    float saturation, float contrast, float warmth, float vignette) {
+        s.exposure = exposure; s.sunStrength = sun; s.skyLight = sky; s.ambientOcclusion = ao; s.atmosphere = atmosphere; s.hazeDistance = haze;
+        s.lowFog = fog; s.lowFogColor = fogColor; s.bloom = bloom; s.bloomThreshold = threshold; s.saturation = saturation; s.contrast = contrast;
+        s.warmth = warmth; s.vignette = vignette;
+    };
+    switch (preset) {
+    case NogePreset::Forest: look(1.0f, 1.0f, 1.0f, 0.75f, 1.0f, 220.0f, 0.3f, {0.86f, 0.89f, 0.94f}, 0.35f, 0.72f, 1.08f, 1.06f, 0.12f, 0.22f); break;
+    case NogePreset::Dungeon: look(1.15f, 0.7f, 0.45f, 1.0f, 0.6f, 90.0f, 0.55f, {0.55f, 0.60f, 0.70f}, 0.6f, 0.6f, 0.95f, 1.12f, -0.05f, 0.45f); break;
+    case NogePreset::Dusk: look(1.05f, 1.15f, 0.85f, 0.8f, 1.4f, 160.0f, 0.4f, {0.98f, 0.80f, 0.66f}, 0.5f, 0.66f, 1.12f, 1.05f, 0.45f, 0.3f); break;
+    case NogePreset::Night: look(1.25f, 0.35f, 0.5f, 0.85f, 0.8f, 120.0f, 0.45f, {0.42f, 0.50f, 0.68f}, 0.7f, 0.55f, 0.9f, 1.04f, -0.35f, 0.4f); break;
+    default: break;
+    }
+}
+
+
 class TerrainWorld;
 class ExtrasWorld;
 struct AssetBase;
@@ -1222,6 +1326,7 @@ struct Scene {
     ZegoGlobalSettings zegoGlobal;
     Ps2RainSettings rain;
     OgreRenderSettings ogreSettings;
+    NogeSettings noge;                       // Settings of the NOGE render engine
     TerrainSettings terrain;                    // Procedural terrain (Generadores Procedurales)
     CitySettings city;                          // Procedural city
     std::shared_ptr<const AssetBase> landBase;  // Assets from "Bases de Blender" (null: built-in style)

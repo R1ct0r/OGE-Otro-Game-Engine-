@@ -40,7 +40,8 @@ struct UIActions {
     bool addTriggerRequested = false;
     bool exportGameRequested = false;
     bool timelineChanged = false;
-    bool toggleRenderModeRequested = false;
+    bool toggleRenderModeRequested = false;   // Next engine: NOGRE -> OGRE -> NOGE -> NOGRE
+    int renderModeRequest = -1;               // A given engine (RenderMode as int)
     bool openMaterialEditorRequested = false;
     bool closeMaterialEditorRequested = false;
 
@@ -234,6 +235,9 @@ public:
     bool IsPointOverInspectorPanel(float mouseX, float mouseY) const;
     void ScrollInspectorTabs(float wheelYOffset);
     int ActiveInspectorTabIndex() const { return activeInspectorTabIdx_; }
+    // Shown in the NOGE tab (the renderer fills them every frame)
+    float nogeScale = 1.0f;
+    float nogeGpuMs = 0.0f;
     bool IsEditingEnvironmentGraph() const { return editingEnvironment_; }
     bool WantCaptureMouse() const;
     bool WantCaptureKeyboard() const;
@@ -301,6 +305,7 @@ private:
     void DrawInspectorTabBoge(InspectorTabContext& ctx);
     void DrawInspectorTabZego(InspectorTabContext& ctx);
     void DrawInspectorTabOgre(InspectorTabContext& ctx);
+    void DrawInspectorTabNoge(InspectorTabContext& ctx);
     void DrawInspectorTabNpcs(InspectorTabContext& ctx);
     void DrawInspectorTabCinematics(InspectorTabContext& ctx);
     // Fade/slide-in of the inspector tab contents when switching tabs (pair with ImGui::PopStyleVar()).

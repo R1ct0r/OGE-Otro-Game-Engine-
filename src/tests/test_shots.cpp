@@ -13,6 +13,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -81,6 +82,30 @@ int RunSceneShots(const std::string& listPath) {
             renderer.UploadSceneAssets(scene);
             loaded = path;
         }
+        char* tweakBuf = nullptr;
+        size_t tweakLen = 0;
+        const char* tweak = (_dupenv_s(&tweakBuf, &tweakLen, "OGE_NOGE") == 0) ? tweakBuf : nullptr;
+        if (tweak) { // "lowFog=0,bloom=0": tries NOGE settings without touching the file
+            std::istringstream items(tweak);
+            std::string item;
+            while (std::getline(items, item, ',')) {
+                const auto eq = item.find('=');
+                if (eq == std::string::npos) continue;
+                const std::string key = item.substr(0, eq);
+                const float v = std::strtof(item.c_str() + eq + 1, nullptr);
+                oge::NogeSettings& n = scene.noge;
+                if (key == "lowFog") n.lowFog = v;
+                else if (key == "atmosphere") n.atmosphere = v;
+                else if (key == "bloom") n.bloom = v;
+                else if (key == "ao") n.ambientOcclusion = v;
+                else if (key == "sky") n.skyLight = v;
+                else if (key == "sun") n.sunStrength = v;
+                else if (key == "spec") n.specular = v;
+                else if (key == "exposure") n.exposure = v;
+                else if (key == "auto") n.autoResolution = v > 0.5f ? 1 : 0;
+            }
+        }
+        std::free(tweakBuf);
         scene.timeline.currentFrame = frame;
         oge::EvaluateSceneAtFrame(scene, frame);
         const std::vector<uint32_t> ids = ParseIds(sel);
@@ -89,7 +114,7 @@ int RunSceneShots(const std::string& listPath) {
         oge::Camera cam;
         cam.FrameScene(target, dist, yaw, pitch);
         const oge::ViewportRect vp{0, 0, w, h};
-        const oge::RenderMode rm = mode == 1 ? oge::RenderMode::OGRE : oge::RenderMode::Normal;
+        const oge::RenderMode rm = mode == 1 ? oge::RenderMode::OGRE : mode == 2 ? oge::RenderMode::NOGE : oge::RenderMode::Normal;
         float t = 0.0f;
         const auto draw = [&]() {
             renderer.RenderScene(cam, w, h, vp, scene, materials, textures, ids.empty() ? 0u : ids[0], rm, t, 0.3f, 0.0f, guide, false);

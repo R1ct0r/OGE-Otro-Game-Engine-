@@ -38,8 +38,9 @@ bool Renderer::Initialize() {
         }
         return out;
     };
-    if (!ogreLitShader_.CompileFromSource(withOgreLighting(kOgreLitVertexShader), kOgreLitFragmentShader)) return false;
-    if (!ogreInstancedLitShader_.CompileFromSource(withOgreLighting(kOgreInstancedLitVertexShader), kOgreLitFragmentShader)) return false;
+    // The fragment shader uses it too: NOGE lights every pixel
+    if (!ogreLitShader_.CompileFromSource(withOgreLighting(kOgreLitVertexShader), withOgreLighting(kOgreLitFragmentShader))) return false;
+    if (!ogreInstancedLitShader_.CompileFromSource(withOgreLighting(kOgreInstancedLitVertexShader), withOgreLighting(kOgreLitFragmentShader))) return false;
     if (!ogreFurShader_.CompileFromSource(withOgreLighting(kOgreFurVertexShader), kOgreFurFragmentShader)) return false;
     if (!ogreGodRayShader_.CompileFromSource(kOgreGodRayVertexShader, kOgreGodRayFragmentShader)) return false;
     if (!ogreSkyShader_.CompileFromSource(kOgreSkyVertexShader, kOgreSkyFragmentShader)) return false;
@@ -389,6 +390,7 @@ void Renderer::Shutdown() {
     DestroyOgreFramebuffer();
     DestroyShadowMap();
     DestroyGodRayDepth();
+    DestroyNoge();
     if (rainDepthFbo_) { glDeleteFramebuffers(1, &rainDepthFbo_); rainDepthFbo_ = 0; }
     if (rainDepthTex_) { glDeleteTextures(1, &rainDepthTex_); rainDepthTex_ = 0; }
     rainOcclusionReady_ = false;
@@ -676,8 +678,8 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
     }
     shader.SetInt("uLightCount", count);
     shader.SetVec3("uHourTint", scene.terrainWorld ? scene.terrainWorld->Atmosphere().dayTint : glm::vec3(1.0f));
-    shader.SetVec3("uAmbientSky", scene.ogreSettings.ambientSkyColor * sky);
-    shader.SetVec3("uAmbientGround", scene.ogreSettings.ambientGroundColor * sky);
+    shader.SetVec3("uAmbientSky", OgOf(scene).ambientSkyColor * sky);
+    shader.SetVec3("uAmbientGround", OgOf(scene).ambientGroundColor * sky);
     shader.SetInt("uShadowLightIndex", shadowReady_ ? shadowLightIndex_ : -1);
 }
 

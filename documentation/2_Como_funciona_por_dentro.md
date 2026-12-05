@@ -134,7 +134,7 @@ Si mueves un modelo de Blender en OGE, OGE guarda ese movimiento aparte (desplaz
 
 ## 6. Cómo se dibuja la imagen
 
-**Vista Normal:** dibuja la escena directamente, con una iluminación sencilla.
+**NOGRE (vista de trabajo):** dibuja la escena directamente, con una iluminación sencilla.
 
 **Vista OGRE:** imita el camino de la imagen en una PlayStation 2, en varios pasos:
 
@@ -143,6 +143,20 @@ Si mueves un modelo de Blender en OGE, OGE guarda ese movimiento aparte (desplaz
 3. Extrae las zonas brillantes y las difumina (bloom).
 4. Añade desenfoque y mezcla un poco de la imagen anterior (motion blur).
 5. Amplía el resultado a tu pantalla y añade los efectos de televisor.
+
+**NOGE (motor moderno):** dibuja la escena con los mismos materiales y luces que OGRE, pero sin los efectos PS2 (vértices temblorosos, dither, colores de 16 bits) y con luz calculada en cada píxel:
+
+1. Calcula las sombras de la luz principal, con la calidad de la pestaña NOGE.
+2. Dibuja la escena en una imagen propia, al tamaño que decida la resolución automática. Cada píxel recibe luz física (el modelo GGX de los motores actuales), luz del cielo, reflejos y sombras suaves de 12 muestras.
+3. Calcula la oclusión ambiental a media resolución a partir de la profundidad, y la suaviza sin cruzar bordes.
+4. Añade el cielo, el aire en la lejanía y la niebla baja. La niebla es un pequeño fluido de 64 × 64 celdas alrededor del personaje: lo que se mueve la empuja y la vacía, y vuelve poco a poco.
+5. Bloom en cinco tamaños, color (contraste, saturación, calidez, viñeta) y suavizado de bordes.
+6. Amplía la imagen a tu pantalla con un filtro nítido sin halos y la afila, como hace FSR 1.
+7. Mide lo que tardó la tarjeta gráfica (sin esperarla) y ajusta el tamaño de la siguiente imagen para mantener 60 fps.
+
+Mientras NOGE dibuja, el resto del motor (terreno, ciudad, extras, sombras) lee unos ajustes OGRE adaptados en vez de los de la escena, así todo se adapta sin cambiar su código. Los ajustes de NOGE se guardan en el archivo .oge (bloque v34).
+
+*Código NOGE: `src/render/renderer_noge.cpp`, `src/render/noge_shaders.hpp`, la parte `uNoge` de `kOgreLitFragmentShader`.*
 
 **Materiales:** cada material es un grafo de nodos. OGE lo resume en unos pocos valores (color, rugosidad, brillo...) que la tarjeta gráfica entiende.
 
@@ -286,7 +300,7 @@ El resultado queda en `build/bin/Release/`. `Ejecutar_OGE.bat` lo abre.
 build\bin\Release\OGE_Tests.exe --all
 ```
 
-También puedes probar una sola parte, por ejemplo `--verify-terrain`, `--verify-city`, `--verify-bases`, `--verify-audio` o `--verify-cinematics`. La lista completa está en `src/tests/tests_main.cpp`.
+También puedes probar una sola parte, por ejemplo `--verify-terrain`, `--verify-city`, `--verify-bases`, `--verify-audio`, `--verify-noge` o `--verify-cinematics`. Con `--scene-shot` puedes comparar el mismo proyecto en NOGRE, OGRE y NOGE (modos 0, 1 y 2) y ver cuánto tarda cada uno. La lista completa está en `src/tests/tests_main.cpp`.
 
 Algunas pruebas usan modelos, Blender o el motor ZOZO. Si falta alguno, esas pruebas pueden fallar u omitirse.
 

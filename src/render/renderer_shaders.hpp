@@ -487,6 +487,15 @@ uniform float uShadowSoftness;
 uniform float uShadowBias;
 uniform vec4 uShadowLightVec; // xyz = direction to light (w=0) or light position (w=1)
 
+// NOGE: per-pixel physically based light (the OGRE vertex light is not used)
+uniform int uNoge;
+uniform float uNogeDoll;   // Characters: soft wrap light, warm terminator and a gentle rim
+uniform float uNogeSpec;
+uniform float uNogeSky;
+uniform float uNogeSun;
+
+#pragma oge_lighting
+
 out vec4 FragColor;
 
 float Bayer4x4(ivec2 p) {
@@ -594,6 +603,78 @@ float ValueNoise(vec2 p) {
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
+// NOGE soft shadows: 12 fixed Poisson taps, each a hardware 2x2 comparison, so the edge is smooth and stable.
+float NogeShadow(vec3 N) {
+    if (uShadowEnabled != 1 || vShadowCoord.w <= 1e-5) return 1.0;
+    vec3 p = vShadowCoord.xyz / vShadowCoord.w * 0.5 + 0.5;
+    if (p.z >= 1.0 || p.x <= 0.0 || p.y <= 0.0 || p.x >= 1.0 || p.y >= 1.0) return 1.0;
+    vec3 toLight = (uShadowLightVec.w > 0.5) ? normalize(uShadowLightVec.xyz - vWorldPos) : normalize(uShadowLightVec.xyz);
+    float ndl = clamp(dot(N, toLight), 0.0, 1.0);
+    float bias = uShadowBias * (1.0 + 2.5 * (1.0 - ndl));
+    vec2 radius = uShadowTexel * (1.0 + uShadowSoftness * 3.5);
+    const vec2 kDisk[12] = vec2[12](vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
+                                    vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893),
+                                    vec2(0.507, 0.064), vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+    float lit = 0.0;
+    for (int i = 0; i < 12; ++i) lit += texture(uShadowMap, vec3(p.xy + kDisk[i] * radius, p.z - bias));
+    vec2 e = smoothstep(vec2(0.0), vec2(0.06), min(p.xy, 1.0 - p.xy)); // Fades out at the border of the map
+    return mix(1.0, lit / 12.0, e.x * e.y);
+}
+
+vec3 NogeShade(vec3 N, vec3 V, vec3 albedo, float rough, float metal, float shadowVis) {
+    rough = clamp(rough, 0.04, 1.0);
+    float a = rough * rough, a2 = a * a;
+    float NdV = max(dot(N, V), 1e-3);
+    vec3 F0 = mix(vec3(0.04), albedo, metal);
+    vec3 diffAlbedo = albedo * (1.0 - metal);
+    float wrap = 0.5 * uNogeDoll;
+    vec3 col = vec3(0.0);
+    int count = uLightCount;
+    for (int i = 0; i < 9; ++i) {
+        vec3 L;
+        vec3 radiance;
+        float shadow = 1.0;
+        if (count == 0) { // Scenes without lights: the same key and fill as OGRE
+            if (i > 1) break;
+            L = i == 0 ? kOgreDefaultKeyDir : normalize(vec3(-0.65, 0.55, 0.25));
+            radiance = (i == 0 ? vec3(0.88, 0.84, 0.75) : vec3(0.24, 0.29, 0.42)) * uHourTint;
+        } else {
+            if (i >= count || i >= 8) break;
+            float atten = OgreLightAttenuation(i, vWorldPos, L);
+            if (atten <= 1e-5) continue;
+            if (int(uLightParams[i].x + 0.5) == 1) atten *= uNogeSun;
+            radiance = uLightColor[i] * atten;
+            if (i == uShadowLightIndex) shadow = mix(1.0, shadowVis, clamp(uShadowStrength, 0.0, 1.0));
+        }
+        float ndlRaw = dot(N, L);
+        float NdL = max(ndlRaw, 0.0);
+        float diffuse = max((ndlRaw + wrap) / (1.0 + wrap), 0.0);
+        vec3 H = normalize(L + V);
+        float NdH = max(dot(N, H), 0.0);
+        float VdH = max(dot(V, H), 0.0);
+        float d = NdH * NdH * (a2 - 1.0) + 1.0;
+        float D = a2 / (3.14159265 * d * d);
+        float vis = 0.5 / max(NdL * sqrt(NdV * NdV * (1.0 - a2) + a2) + NdV * sqrt(NdL * NdL * (1.0 - a2) + a2), 1e-4);
+        vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdH, 5.0);
+        vec3 spec = min(D * vis * 3.14159265, 24.0) * F * NdL * uNogeSpec;
+        vec3 kd = (1.0 - F) * diffAlbedo;
+        vec3 warm = albedo * vec3(1.0, 0.55, 0.42) * max(diffuse - NdL, 0.0) * 0.45 * uNogeDoll; // Light under the skin
+        col += (kd * diffuse + warm + spec) * radiance * shadow;
+    }
+    // Light of the sky and the ground, and their reflection
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 sky = mix(uAmbientGround, uAmbientSky, hemi) * uNogeSky;
+    vec3 Fa = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - NdV, 5.0);
+    vec3 R = reflect(-V, N);
+    // Reflection: the HDRI of the scene, or the sky and the ground around it
+    vec3 env = uHasEnvTex == 1 ? SampleEnvMap(R) : mix(uAmbientGround * 1.6 + vec3(0.05), uAmbientSky * 2.4 + vec3(0.12), smoothstep(-0.25, 0.35, R.z)) * uHourTint;
+    env = mix(env, sky * 1.6 + vec3(0.04), rough * 0.7); // A rough surface sees a blurred world
+    col += diffAlbedo * sky * (1.0 - Fa * 0.5) + env * Fa * (1.0 - rough * 0.6) * uNogeSpec;
+    // Gentle rim that separates the figure from the background
+    col += mix(uAmbientSky, vec3(1.0), 0.5) * pow(1.0 - NdV, 3.0) * 0.35 * uNogeDoll * uNogeSky;
+    return col;
+}
+
 void main() {
     if (uWireframe == 1) {
         FragColor = vec4(uWireframeColor, 1.0);
@@ -658,7 +739,10 @@ void main() {
         }
 
         vec3 contrastLight = pow(max(vertexLight, vec3(0.01)), vec3(uShadowContrast));
-        if (uUseBakedLight == 1) {
+        if (uNoge == 1 && uUseBakedLight == 0) {
+            float wet = uRainWetness > 0.0 ? uRainWetness * RainExposure() : 0.0;
+            outColor = NogeShade(effN, V, albedo, mix(rough, 0.12, wet), uMetallic, NogeShadow(effN)) * (1.0 - uRainFog * 0.22);
+        } else if (uUseBakedLight == 1) {
             outColor = albedo * contrastLight;
         } else {
             vec3 H = normalize(keyDir + V);
@@ -674,7 +758,7 @@ void main() {
         }
 
         // Gran Turismo 4 / Wet Clear-Coat dual-lobe sharp varnish + env sheen
-        if (uClearCoat > 0.01) {
+        if (uClearCoat > 0.01 && uNoge == 0) {
             vec3 H = normalize(keyDir + V);
             vec3 R = reflect(-V, effN);
             float fresnelCoat = pow(1.0 - max(dot(effN, V), 0.0), 4.0);
@@ -684,7 +768,7 @@ void main() {
         }
 
         // God of War II / Tekken 5 Emotion Engine Fresnel rim highlight
-        if (uRimBoost > 0.01) {
+        if (uRimBoost > 0.01 && uNoge == 0) {
             float rim = pow(1.0 - max(dot(effN, V), 0.0), 2.6) * uRimBoost;
             outColor += mix(vec3(0.75, 0.84, 1.0), uBaseColor + vec3(0.28), 0.45) * (rim * 0.55);
         }
@@ -713,6 +797,7 @@ void main() {
         vec3 Hm = normalize(keyDir + V);
         float metalSpec = pow(max(dot(mN, Hm), 0.0), mix(96.0, 10.0, metalRough)) * uGsSpecular * keyStrength;
         outColor = metalColor * vertexLight * (1.0 - uMetallic * 0.65) + specEnv + tint * (fresnel * 0.35 + aniso) + tint * keyTint * metalSpec;
+        if (uNoge == 1) outColor = NogeShade(mN, V, metalColor, metalRough, max(uMetallic, 0.6), NogeShadow(mN)) + tint * aniso;
     } else if (uSurfaceType == 3) {
         // Glass: PS2 GS translucent Fresnel + env reflection
         vec3 R = reflect(-V, N);

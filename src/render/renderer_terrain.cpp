@@ -652,7 +652,7 @@ bool Renderer::EnsureTerrainRenderer(const Scene& scene) {
 
 void Renderer::BindTerrainShader(const Shader& sh, const Scene& scene, const glm::mat4& viewProj, const glm::vec3& camPos, bool ogreMode, float time) {
     const TerrainAtmosphere& a = scene.terrainWorld->Atmosphere();
-    const OgreRenderSettings& og = scene.ogreSettings;
+    const OgreRenderSettings& og = OgOf(scene);
     sh.Bind();
     sh.SetMat4("uViewProj", viewProj);
     sh.SetVec3("uCameraPos", camPos);

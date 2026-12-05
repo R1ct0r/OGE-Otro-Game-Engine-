@@ -13,10 +13,19 @@
 
 namespace oge {
 
+/// NOGRE (shown as "NOGRE", the plain editor view), OGRE (PS2) and NOGE (modern). The switch goes through them in this order.
 enum class RenderMode : uint8_t {
     Normal = 0,
-    OGRE = 1
+    OGRE = 1,
+    NOGE = 2
 };
+
+inline RenderMode NextRenderMode(RenderMode m) {
+    return m == RenderMode::Normal ? RenderMode::OGRE : m == RenderMode::OGRE ? RenderMode::NOGE : RenderMode::Normal;
+}
+inline const char* RenderModeName(RenderMode m) {
+    return m == RenderMode::OGRE ? "OGRE" : m == RenderMode::NOGE ? "NOGE" : "NOGRE";
+}
 
 struct ViewportRect {
     int x = 0;
@@ -92,6 +101,9 @@ public:
     static void ComputeObjectWorldBounds(const Scene& scene, const SceneObject& obj, glm::vec3& outCenter, float& outRadius);
 
     int LastFrameCulledCount() const { return lastCulledCount_; }
+    /// NOGE: resolution of the last 3D image (1 = window size) and GPU time of a recent frame (0: unknown).
+    float LastNogeScale() const { return lastNogeScale_; }
+    float LastNogeGpuMs() const { return lastNogeGpuMs_; }
     int LastFrameDrawnCount() const { return lastDrawnCount_; }
 
 private:
@@ -164,6 +176,13 @@ private:
     );
 
     void UploadLightsToShader(const Shader& shader, const Scene& scene);
+
+    // NOGE (renderer_noge.cpp)
+    void RenderNoge(const Camera& camera, const ViewportRect& viewport, const Scene& scene, const OgreMaterialLibrary& materials, const TextureManager& textures,
+                    uint32_t selectedObjectId, float elapsedSeconds, const TransformGuideOverlay& guide, bool playMode);
+    void DestroyNoge();
+    /// The OGRE settings in use: the scene's, or while NOGE draws, the same without the limits of the PS2.
+    const OgreRenderSettings& OgOf(const Scene& scene) const { return nogeActive_ ? nogeOg_ : scene.ogreSettings; }
 
     // Procedural terrain (renderer_terrain.cpp)
     void DrawExtras(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, const OgreRenderSettings& og, bool ogreMode, bool glow, float time);
@@ -360,6 +379,11 @@ private:
     std::shared_ptr<struct TerrainRenderData> terrain_;
     std::shared_ptr<struct CityRenderData> city_;
     std::shared_ptr<struct ExtrasRenderData> extras_;
+    std::shared_ptr<struct NogeRenderData> noge_;
+    bool nogeActive_ = false;      // NOGE is drawing the scene
+    OgreRenderSettings nogeOg_;
+    float lastNogeScale_ = 1.0f;
+    float lastNogeGpuMs_ = 0.0f;
     Ps2RainSettings rainNow_; // Rain of the scene, or the one the terrain weather brings
 
     int lastCulledCount_ = 0;

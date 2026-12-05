@@ -101,12 +101,13 @@ void HandleGeneralActions(GLFWwindow* window, AppState& state, const oge::UIActi
 
     if (actions.toggleRenderModeRequested) {
         // Note: switching back to Normal does NOT close the OGRE Node Editor anymore (only "X" closes it)
-        state.renderMode = (state.renderMode == oge::RenderMode::Normal)
-            ? oge::RenderMode::OGRE
-            : oge::RenderMode::Normal;
+        state.renderMode = oge::NextRenderMode(state.renderMode);
+    }
+    if (actions.renderModeRequest >= 0 && actions.renderModeRequest <= static_cast<int>(oge::RenderMode::NOGE)) {
+        state.renderMode = static_cast<oge::RenderMode>(actions.renderModeRequest);
     }
 
-    if (actions.openMaterialEditorRequested && state.renderMode == oge::RenderMode::OGRE) {
+    if (actions.openMaterialEditorRequested && state.renderMode != oge::RenderMode::Normal) {
         state.materialEditorOpen = true;
     }
     if (actions.closeMaterialEditorRequested) {

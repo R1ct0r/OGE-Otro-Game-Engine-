@@ -126,6 +126,17 @@ using PFNGLRENDERBUFFERSTORAGEPROC = void(APIENTRY*)(GLenum, GLenum, GLsizei, GL
 using PFNGLACTIVETEXTUREPROC = void(APIENTRY*)(GLenum);
 using PFNGLGENERATEMIPMAPPROC = void(APIENTRY*)(GLenum);
 using PFNGLDRAWELEMENTSINSTANCEDPROC = void(APIENTRY*)(GLenum, GLsizei, GLenum, const void*, GLsizei);
+using PFNGLGENQUERIESPROC = void(APIENTRY*)(GLsizei, GLuint*);
+using PFNGLDELETEQUERIESPROC = void(APIENTRY*)(GLsizei, const GLuint*);
+using PFNGLBEGINQUERYPROC = void(APIENTRY*)(GLenum, GLuint);
+using PFNGLENDQUERYPROC = void(APIENTRY*)(GLenum);
+using PFNGLGETQUERYOBJECTIVPROC = void(APIENTRY*)(GLuint, GLenum, GLint*);
+using PFNGLGETQUERYOBJECTUI64VPROC = void(APIENTRY*)(GLuint, GLenum, uint64_t*);
+#ifndef GL_TIME_ELAPSED
+#define GL_TIME_ELAPSED 0x88BF
+#define GL_QUERY_RESULT 0x8866
+#define GL_QUERY_RESULT_AVAILABLE 0x8867
+#endif
 using PFNGLTEXIMAGE3DPROC = void(APIENTRY*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
 
 namespace oge {
@@ -188,4 +199,11 @@ extern PFNGLRENDERBUFFERSTORAGEPROC glRenderbufferStorage;
 extern PFNGLACTIVETEXTUREPROC glActiveTexture;
 extern PFNGLGENERATEMIPMAPPROC glGenerateMipmap;
 extern PFNGLTEXIMAGE3DPROC glTexImage3D;
+// Timer queries (optional: null if the driver lacks them)
+extern PFNGLGENQUERIESPROC glGenQueries;
+extern PFNGLDELETEQUERIESPROC glDeleteQueries;
+extern PFNGLBEGINQUERYPROC glBeginQuery;
+extern PFNGLENDQUERYPROC glEndQuery;
+extern PFNGLGETQUERYOBJECTIVPROC glGetQueryObjectiv;
+extern PFNGLGETQUERYOBJECTUI64VPROC glGetQueryObjectui64v;
 extern PFNGLDRAWELEMENTSINSTANCEDPROC glDrawElementsInstanced;

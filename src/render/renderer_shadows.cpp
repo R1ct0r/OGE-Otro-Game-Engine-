@@ -106,7 +106,7 @@ void Renderer::DestroyShadowMap() {
 void Renderer::RenderOgreShadowMap(const Camera& camera, const Scene& scene, const OgreMaterialLibrary& materials) {
     shadowReady_ = false;
     shadowLightIndex_ = -1;
-    const OgreRenderSettings& og = scene.ogreSettings;
+    const OgreRenderSettings& og = OgOf(scene);
     if (!og.realtimeShadows) return;
 
     const SceneObject* lightObj = nullptr;
@@ -209,7 +209,7 @@ void Renderer::BindShadowUniforms(const Shader& shader, const Scene& scene) cons
     glBindTexture(GL_TEXTURE_2D, shadowTex_);
     glActiveTexture(GL_TEXTURE0);
     if (!active) return;
-    const OgreRenderSettings& og = scene.ogreSettings;
+    const OgreRenderSettings& og = OgOf(scene);
     const float texel = 1.0f / static_cast<float>(std::max(shadowRes_, 1));
     shader.SetVec2("uShadowTexel", glm::vec2(texel));
     shader.SetFloat("uShadowStrength", std::clamp(og.shadowStrength, 0.0f, 1.0f));

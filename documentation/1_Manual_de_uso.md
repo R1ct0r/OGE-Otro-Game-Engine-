@@ -19,7 +19,7 @@ Todo lo que ves en pantalla, todos los atajos y para qué sirve cada función. S
 13. [FEGO: fluidos](#13-fego-fluidos)
 14. [BOGE: destrucción](#14-boge-destrucción)
 15. [ZEGO: telas](#15-zego-telas)
-16. [OGRE: aspecto y luces](#16-ogre-aspecto-y-luces)
+16. [Motores de render: NOGRE, OGRE y NOGE](#16-motores-de-render-nogre-ogre-y-noge)
 17. [Materiales](#17-materiales)
 18. [Generador de terreno](#18-generador-de-terreno)
 19. [Generador de ciudad](#19-generador-de-ciudad)
@@ -45,7 +45,7 @@ OGE mide en metros: 1 unidad es 1 metro. La altura es el eje Z, igual que en Ble
 
 1. Abre `OGE.exe`.
 2. En el panel **Generadores Procedurales** (abajo a la izquierda), pulsa **Generar Terreno**.
-3. Arriba a la derecha, cambia el interruptor de **Normal** a **OGRE** para ver el aspecto final.
+3. Arriba a la derecha, pulsa el interruptor para pasar de **NOGRE** a **OGRE** (aspecto PS2) o, con otro clic, a **NOGE** (aspecto moderno).
 4. Haz clic en un punto vacío, pulsa `Shift + A` y elige **Añadir Luz**. En el panel de la luz, cambia el tipo a **Sol (Sun)**.
 5. Pulsa `P` para entrar en el juego. Muévete con `W A S D`, sube con `E` y baja con `Q`. `Esc` vuelve al editor.
 6. Para jugar con un personaje, consigue uno y sus animaciones en [Mixamo](https://www.mixamo.com) (formato FBX) y sigue el apartado [Personaje](#10-personaje).
@@ -62,7 +62,7 @@ OGE mide en metros: 1 unidad es 1 metro. La altura es el eje Z, igual que en Ble
 | **Outliner** | Lista de todos los objetos. Haz clic en uno para seleccionarlo, o escribe en **Filtrar** para buscarlo. **Vincular .blend** conecta la escena con un archivo de Blender. |
 | **Generadores Procedurales** | Crea terrenos y ciudades completos. |
 | **Ejes X, Y, Z** | Haz clic en un eje para ver la escena desde ese lado, o arrastra para girar la vista. |
-| **Interruptor Normal / OGRE** | Normal es la vista de trabajo. OGRE es el aspecto final, con luces, sombras y efectos. |
+| **Interruptor NOGRE / OGRE / NOGE** | Cada clic pasa al siguiente motor de render. NOGRE es la vista de trabajo. OGRE es el aspecto PS2, con luces, sombras y efectos. NOGE es el aspecto moderno. |
 | **Panel de pestañas (derecha)** | PEGO, Audio, Personaje, Entorno, FEGO, BOGE, ZEGO, OGRE, NPCs y Cinemáticas. No caben todas a la vez: pon el ratón encima y usa `Alt + rueda` para recorrerlas. |
 | **Línea de tiempo (abajo)** | Reproduce las animaciones de la escena. Los rombos son fotogramas clave. |
 
@@ -217,7 +217,7 @@ Se abre con `Shift + A` o clic derecho, y cambia según lo que tengas selecciona
 | Añadir Trigger (Zona) | Crea una zona que reacciona cuando algo entra |
 | Añadir Trigger de Interacción (F) | Crea una zona que se activa con la tecla `F` |
 | Añadir Volumen de Agua | Crea agua en la que los objetos flotan |
-| Editar Material | Abre el editor de materiales (solo en vista OGRE) |
+| Editar Material | Abre el editor de materiales (en OGRE y en NOGE) |
 | Exportar Juego | Crea el `.exe` de tu juego |
 
 **Con un objeto seleccionado:** Crear Pasto, Asignar Trigger de Pared, Interactúa con Fluidos y Editar Material. Cada opción aparece o se activa cuando el objeto la admite.
@@ -356,7 +356,19 @@ Cortinas, banderas, manteles y ropa.
 
 Funciona mucho más rápido con una tarjeta gráfica NVIDIA.
 
-## 16. OGRE: aspecto y luces
+## 16. Motores de render: NOGRE, OGRE y NOGE
+
+Como en Blender (Workbench, EEVEE y Cycles), OGE tiene tres motores de render. El interruptor de arriba a la derecha pasa de uno al siguiente con cada clic: **NOGRE → OGRE → NOGE → NOGRE**.
+
+| Motor | Para qué |
+|---|---|
+| **NOGRE** | La vista de trabajo, sencilla y rápida. Es la que se abre al empezar. |
+| **OGRE** | El aspecto de PlayStation 2. |
+| **NOGE** | El aspecto moderno, inspirado en el remake de *Zelda: Ocarina of Time* para Switch 2. |
+
+La pestaña del panel derecho que está en el sitio de OGRE cambia sola: muestra los parámetros de OGRE en NOGRE y OGRE, y los de NOGE cuando NOGE está activo. El motor elegido se guarda con el proyecto y con el juego exportado.
+
+### OGRE
 
 ![Una escena con luces y sombras en vista OGRE](imagenes/ogre.png)
 
@@ -374,9 +386,39 @@ OGRE da el aspecto final, inspirado en los juegos de PlayStation 2. Elige un per
 
 **Hornear Toda la Escena** calcula luces y sombras por adelantado. Se ve mejor y el juego va más rápido.
 
+### NOGE
+
+NOGE usa los mismos materiales, luces y objetos que OGRE, sin los límites de la PS2 y con luz moderna: cada píxel se ilumina según su material (rugosidad, metal), las sombras tienen bordes suaves, los rincones se oscurecen solos (oclusión ambiental), lo lejano se funde con el aire y hay una niebla baja que se aparta cuando un personaje o un objeto la cruza. Los personajes y NPCs reciben una luz suave que los envuelve, como figuras pintadas.
+
+Para ir siempre fluido, NOGE mide lo que tarda cada imagen. Si tarda demasiado, dibuja el 3D algo más pequeño y lo amplía con nitidez a tu pantalla. La pestaña NOGE muestra el tamaño en uso y el tiempo de la tarjeta gráfica.
+
+Elige un aspecto (**Bosque**, **Mazmorra**, **Atardecer**, **Noche**) y retoca:
+
+| Sección | Qué ajusta |
+|---|---|
+| Imagen y rendimiento | Resolución automática, resolución mínima y máxima, nitidez y suavizado de bordes |
+| Luz y sombras | Exposición, sol, luz del cielo, brillos, oclusión ambiental, sombras y el sombreado de muñeco de los personajes |
+| Atmósfera | Aire en la lejanía, niebla baja (cantidad, altura, cuánto reacciona y color) |
+| Color | Bloom, saturación, contraste, calidez y viñeta |
+
+**Qué cambia al pasar de OGRE a NOGE** (como los nodos que se adaptan entre EEVEE y Cycles):
+
+| Elemento | En NOGE |
+|---|---|
+| Materiales Base y Metal | Luz física por píxel, con la rugosidad y el metal del nodo |
+| Vidrio, Agua, Emisivo, Volumen, Pelaje | Igual que en OGRE |
+| Luz horneada | Se usa la horneada, igual que en OGRE |
+| Luces | Las mismas; la fuerza del sol se ajusta en la pestaña NOGE |
+| Sombras | La misma luz principal, con bordes suaves y la calidad de la pestaña NOGE |
+| Niebla de OGRE | Se sustituye por el aire y la niebla baja de NOGE (en el terreno se mantiene la suya) |
+| Bloom, motion blur, efecto CRT, dither, colores de 16 bits, vértices temblorosos | No se usan |
+| Terreno, ciudad, pasto, lluvia, fluidos, telas, Extras Animados, GodRays | Funcionan igual, con la luz y el color de NOGE |
+
+Los generadores de terreno y ciudad no cambian lo que generan: NOGE solo cambia cómo se ven.
+
 ## 17. Materiales
 
-En vista OGRE, selecciona un objeto y usa clic derecho, **Editar Material**. La pantalla se divide: a la izquierda, los nodos del material; a la derecha, tu escena.
+En vista OGRE o NOGE, selecciona un objeto y usa clic derecho, **Editar Material**. La pantalla se divide: a la izquierda, los nodos del material; a la derecha, tu escena.
 
 | Nodo | Para |
 |---|---|
@@ -526,7 +568,7 @@ Al ser un programa nuevo y sin firma digital, Windows puede mostrar un aviso la 
 | No puedo mover o borrar un modelo | Los modelos de Blender se cambian en Blender. Pulsa **Vincular .blend** en el Outliner para que OGE se actualice al guardar. |
 | No puedo borrar una luz | `Supr` no borra luces. Deshaz con `Ctrl + Z` si la acabas de crear, o baja su intensidad al mínimo. |
 | El menú no muestra «Abrir Proyecto» o «Exportar Juego» | Tienes un objeto seleccionado. Haz clic en un punto vacío y abre el menú otra vez. |
-| No aparece «Editar Material» | Cambia el interruptor de arriba a **OGRE**. |
+| No aparece «Editar Material» | Cambia el interruptor de arriba a **OGRE** o **NOGE**. |
 | Los atajos no responden | Estás escribiendo en un campo: pulsa `Enter` o haz clic en la escena. Con una cinemática abierta o pintando pasto también cambian las teclas. |
 | El juego va lento | Baja **Vista**, **Vista árboles** y **Vista pasto** en los generadores, y la resolución de las sombras en OGRE. |
 | Un objeto atraviesa el suelo | Ponle al suelo física **Rígido Estático** y sube la **Precisión** en PEGO. |

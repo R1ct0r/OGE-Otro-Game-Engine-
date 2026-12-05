@@ -237,7 +237,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <p>Si mueves un modelo de Blender en OGE, OGE guarda ese movimiento aparte (desplazamiento, giro alrededor de su origen y escala) y lo vuelve a sumar después de cada sincronización. En los objetos simples queda dentro de su posición. En los animados o con padre se suma cada fotograma, al evaluar la escena (<code>ApplyOgeMove</code>).</p>
 <p><em>Código: <code>src/import/blend_importer.cpp</code>, <code>src/character/fbx_importer.cpp</code>, <code>src/editor/editor_transform.cpp</code> (mover y seleccionar).</em></p>
 <h2 id="6-cómo-se-dibuja-la-imagen">6. Cómo se dibuja la imagen</h2>
-<p><strong>Vista Normal:</strong> dibuja la escena directamente, con una iluminación sencilla.</p>
+<p><strong>NOGRE (vista de trabajo):</strong> dibuja la escena directamente, con una iluminación sencilla.</p>
 <p><strong>Vista OGRE:</strong> imita el camino de la imagen en una PlayStation 2, en varios pasos:</p>
 <ol>
 <li>Calcula las sombras desde el punto de vista de la luz principal.</li>
@@ -246,6 +246,18 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li>Añade desenfoque y mezcla un poco de la imagen anterior (motion blur).</li>
 <li>Amplía el resultado a tu pantalla y añade los efectos de televisor.</li>
 </ol>
+<p><strong>NOGE (motor moderno):</strong> dibuja la escena con los mismos materiales y luces que OGRE, pero sin los efectos PS2 (vértices temblorosos, dither, colores de 16 bits) y con luz calculada en cada píxel:</p>
+<ol>
+<li>Calcula las sombras de la luz principal, con la calidad de la pestaña NOGE.</li>
+<li>Dibuja la escena en una imagen propia, al tamaño que decida la resolución automática. Cada píxel recibe luz física (el modelo GGX de los motores actuales), luz del cielo, reflejos y sombras suaves de 12 muestras.</li>
+<li>Calcula la oclusión ambiental a media resolución a partir de la profundidad, y la suaviza sin cruzar bordes.</li>
+<li>Añade el cielo, el aire en la lejanía y la niebla baja. La niebla es un pequeño fluido de 64 × 64 celdas alrededor del personaje: lo que se mueve la empuja y la vacía, y vuelve poco a poco.</li>
+<li>Bloom en cinco tamaños, color (contraste, saturación, calidez, viñeta) y suavizado de bordes.</li>
+<li>Amplía la imagen a tu pantalla con un filtro nítido sin halos y la afila, como hace FSR 1.</li>
+<li>Mide lo que tardó la tarjeta gráfica (sin esperarla) y ajusta el tamaño de la siguiente imagen para mantener 60 fps.</li>
+</ol>
+<p>Mientras NOGE dibuja, el resto del motor (terreno, ciudad, extras, sombras) lee unos ajustes OGRE adaptados en vez de los de la escena, así todo se adapta sin cambiar su código. Los ajustes de NOGE se guardan en el archivo .oge (bloque v34).</p>
+<p><em>Código NOGE: <code>src/render/renderer_noge.cpp</code>, <code>src/render/noge_shaders.hpp</code>, la parte <code>uNoge</code> de <code>kOgreLitFragmentShader</code>.</em></p>
 <p><strong>Materiales:</strong> cada material es un grafo de nodos. OGE lo resume en unos pocos valores (color, rugosidad, brillo...) que la tarjeta gráfica entiende.</p>
 <p><strong>Luz horneada:</strong> para cada vértice, OGE lanza rayos que comprueban qué luz le llega y guarda el resultado. Si hay animación, lo guarda para cada fotograma.</p>
 <p><strong>Rayos de luz (GodRays):</strong> se recorre el interior de la caja a pequeños pasos, sumando luz donde no hay sombra.</p>
@@ -354,7 +366,7 @@ cmake --build build --config Release
 <p><code>OGE_Tests.exe</code> comprueba que todo sigue funcionando:</p>
 <pre><code>build\bin\Release\OGE_Tests.exe --all
 </code></pre>
-<p>También puedes probar una sola parte, por ejemplo <code>--verify-terrain</code>, <code>--verify-city</code>, <code>--verify-bases</code>, <code>--verify-audio</code> o <code>--verify-cinematics</code>. La lista completa está en <code>src/tests/tests_main.cpp</code>.</p>
+<p>También puedes probar una sola parte, por ejemplo <code>--verify-terrain</code>, <code>--verify-city</code>, <code>--verify-bases</code>, <code>--verify-audio</code>, <code>--verify-noge</code> o <code>--verify-cinematics</code>. Con <code>--scene-shot</code> puedes comparar el mismo proyecto en NOGRE, OGRE y NOGE (modos 0, 1 y 2) y ver cuánto tarda cada uno. La lista completa está en <code>src/tests/tests_main.cpp</code>.</p>
 <p>Algunas pruebas usan modelos, Blender o el motor ZOZO. Si falta alguno, esas pruebas pueden fallar u omitirse.</p>
 <h2 id="17-publicar-una-versión-nueva">17. Publicar una versión nueva</h2>
 <p>GitHub compila OGE y publica el <code>.zip</code> cuando recibe una etiqueta que empieza por <code>v</code>:</p>

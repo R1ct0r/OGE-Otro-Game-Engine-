@@ -405,9 +405,9 @@ bool DeserializeGameBundle(const uint8_t* data, size_t size, GameBundle& outBund
         if (outError) *outError = "Metadatos del paquete OGE invalidos.";
         return false;
     }
-    parsed.renderMode = (renderModeRaw == static_cast<uint8_t>(RenderMode::OGRE))
-        ? RenderMode::OGRE
-        : RenderMode::Normal;
+    parsed.renderMode = renderModeRaw == static_cast<uint8_t>(RenderMode::OGRE)   ? RenderMode::OGRE
+                        : renderModeRaw == static_cast<uint8_t>(RenderMode::NOGE) ? RenderMode::NOGE
+                                                                                  : RenderMode::Normal;
 
     if (!DeserializeSceneFromBytes(sceneBytes.data(), sceneBytes.size(), parsed.gameTitle, parsed.scene, outError)) {
         return false;

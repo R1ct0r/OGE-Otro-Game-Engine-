@@ -60,13 +60,15 @@ void Renderer::RenderWorldContents(
     if (ogreMode) {
         // PS2 games cleared the frame to the fog colour so distant geometry melts into the horizon.
         // Blend the old dark backdrop toward the (exposed + tone-mapped) fog colour by the fog density.
-        const OgreRenderSettings& fogOg = scene.ogreSettings;
+        const OgreRenderSettings& fogOg = OgOf(scene);
         auto aces = [](float x) { return std::clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.0f, 1.0f); };
         const glm::vec3 fogLin = fogOg.fogColor * 0.85f * fogOg.exposure * fogOg.colorGradeTint;
         const glm::vec3 fogOut(aces(fogLin.r), aces(fogLin.g), aces(fogLin.b));
         const float fogMix = std::clamp(fogOg.fogDensity, 0.0f, 1.0f) * 0.85f;
         const glm::vec3 bg = glm::mix(glm::vec3(0.065f, 0.070f, 0.095f), fogOut, fogMix);
-        glClearColor(bg.r, bg.g, bg.b, 1.0f);
+        // NOGE paints its own sky where nothing was drawn; black lets the editor grid lie on top of it
+        if (nogeActive_ && !scene.terrainWorld) glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        else glClearColor(bg.r, bg.g, bg.b, 1.0f);
     } else {
         glClearColor(0.114f, 0.122f, 0.141f, 1.0f);
     }
@@ -109,7 +111,7 @@ void Renderer::RenderWorldContents(
     }
 
     // Helper to bind OGRE surface parameters & textures
-    OgreRenderSettings og = scene.ogreSettings;
+    OgreRenderSettings og = OgOf(scene);
     if (terrainVisible) { // Objects melt into the same haze as the terrain
         const TerrainAtmosphere& air = scene.terrainWorld->Atmosphere();
         og.fogStartMeters = air.hazeStart;
@@ -154,6 +156,14 @@ void Renderer::RenderWorldContents(
 
         UploadLightsToShader(sh, scene);
         BindShadowUniforms(sh, scene);
+        sh.SetInt("uNoge", nogeActive_ ? 1 : 0);
+        if (nogeActive_) {
+            const NogeSettings& ns = scene.noge;
+            sh.SetFloat("uNogeDoll", obj.shape == ShapeType::Character || obj.shape == ShapeType::Npc ? ns.dollShading : 0.0f);
+            sh.SetFloat("uNogeSpec", ns.specular);
+            sh.SetFloat("uNogeSky", ns.skyLight);
+            sh.SetFloat("uNogeSun", ns.sunStrength);
+        }
 
         if (!surf.hasCustomSurface) {
             const glm::vec3 color = (obj.id == selectedObjectId) ? glm::min(obj.color + glm::vec3(0.07f), glm::vec3(1.0f)) : obj.color;
@@ -762,6 +772,10 @@ void Renderer::RenderScene(
     glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
+    if (mode == RenderMode::NOGE) {
+        RenderNoge(camera, viewport, scene, materials, textures, selectedObjectId, elapsedSeconds, guide, playMode);
+        return;
+    }
     if (mode == RenderMode::Normal) {
         glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
         RenderWorldContents(camera, viewport.width, viewport.height, scene, materials, textures, selectedObjectId, false, elapsedSeconds, guide, playMode);
@@ -890,7 +904,7 @@ void Renderer::RenderScene(
 }
 
 void Renderer::DrawGrid(const glm::mat4& viewProj, const glm::vec3& cameraPos) {
-    glDepthMask(GL_TRUE);
+    glDepthMask(nogeActive_ ? GL_FALSE : GL_TRUE); // NOGE: the grid must not hide the sky or count as ground for its air and fog
     gridShader_.Bind();
     gridShader_.SetMat4("uInvViewProj", glm::inverse(viewProj));
     gridShader_.SetMat4("uViewProj", viewProj);

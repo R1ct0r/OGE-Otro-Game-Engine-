@@ -46,10 +46,10 @@ void EditorUI::DrawInspectorTabOgre(InspectorTabContext& ctx) {
     if (renderMode != RenderMode::OGRE) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.42f, 0.72f, 1.0f));
         if (ImGui::Button("Activar Motor OGRE (PS2)", ImVec2(-1.0f, 24.0f))) {
-            actions.toggleRenderModeRequested = true;
+            actions.renderModeRequest = static_cast<int>(RenderMode::OGRE);
         }
         ImGui::PopStyleColor();
-        hint("Cambia la vista de 'Normal' a 'OGRE' para visualizar todos los ajustes PS2 en tiempo real.");
+        hint("Cambia la vista a 'OGRE' para visualizar todos los ajustes PS2 en tiempo real.");
     } else {
         hint("Motor activo: Pipeline Graphics Synthesizer + Emotion Engine.");
     }

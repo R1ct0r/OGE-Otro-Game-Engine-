@@ -41,7 +41,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li><a href="#13-fego-fluidos">FEGO: fluidos</a></li>
 <li><a href="#14-boge-destrucción">BOGE: destrucción</a></li>
 <li><a href="#15-zego-telas">ZEGO: telas</a></li>
-<li><a href="#16-ogre-aspecto-y-luces">OGRE: aspecto y luces</a></li>
+<li><a href="#16-motores-de-render-nogre-ogre-y-noge">Motores de render: NOGRE, OGRE y NOGE</a></li>
 <li><a href="#17-materiales">Materiales</a></li>
 <li><a href="#18-generador-de-terreno">Generador de terreno</a></li>
 <li><a href="#19-generador-de-ciudad">Generador de ciudad</a></li>
@@ -64,7 +64,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <ol>
 <li>Abre <code>OGE.exe</code>.</li>
 <li>En el panel <strong>Generadores Procedurales</strong> (abajo a la izquierda), pulsa <strong>Generar Terreno</strong>.</li>
-<li>Arriba a la derecha, cambia el interruptor de <strong>Normal</strong> a <strong>OGRE</strong> para ver el aspecto final.</li>
+<li>Arriba a la derecha, pulsa el interruptor para pasar de <strong>NOGRE</strong> a <strong>OGRE</strong> (aspecto PS2) o, con otro clic, a <strong>NOGE</strong> (aspecto moderno).</li>
 <li>Haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Añadir Luz</strong>. En el panel de la luz, cambia el tipo a <strong>Sol (Sun)</strong>.</li>
 <li>Pulsa <code>P</code> para entrar en el juego. Muévete con <code>W A S D</code>, sube con <code>E</code> y baja con <code>Q</code>. <code>Esc</code> vuelve al editor.</li>
 <li>Para jugar con un personaje, consigue uno y sus animaciones en <a href="https://www.mixamo.com">Mixamo</a> (formato FBX) y sigue el apartado <a href="#10-personaje">Personaje</a>.</li>
@@ -98,8 +98,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <td>Haz clic en un eje para ver la escena desde ese lado, o arrastra para girar la vista.</td>
 </tr>
 <tr>
-<td><strong>Interruptor Normal / OGRE</strong></td>
-<td>Normal es la vista de trabajo. OGRE es el aspecto final, con luces, sombras y efectos.</td>
+<td><strong>Interruptor NOGRE / OGRE / NOGE</strong></td>
+<td>Cada clic pasa al siguiente motor de render. NOGRE es la vista de trabajo. OGRE es el aspecto PS2, con luces, sombras y efectos. NOGE es el aspecto moderno.</td>
 </tr>
 <tr>
 <td><strong>Panel de pestañas (derecha)</strong></td>
@@ -541,7 +541,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 </tr>
 <tr>
 <td>Editar Material</td>
-<td>Abre el editor de materiales (solo en vista OGRE)</td>
+<td>Abre el editor de materiales (en OGRE y en NOGE)</td>
 </tr>
 <tr>
 <td>Exportar Juego</td>
@@ -762,7 +762,32 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li>En la pestaña ZEGO debe aparecer <strong>Motor ZOZO: listo</strong>.</li>
 </ol>
 <p>Funciona mucho más rápido con una tarjeta gráfica NVIDIA.</p>
-<h2 id="16-ogre-aspecto-y-luces">16. OGRE: aspecto y luces</h2>
+<h2 id="16-motores-de-render-nogre-ogre-y-noge">16. Motores de render: NOGRE, OGRE y NOGE</h2>
+<p>Como en Blender (Workbench, EEVEE y Cycles), OGE tiene tres motores de render. El interruptor de arriba a la derecha pasa de uno al siguiente con cada clic: <strong>NOGRE → OGRE → NOGE → NOGRE</strong>.</p>
+<table>
+<thead>
+<tr>
+<th>Motor</th>
+<th>Para qué</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>NOGRE</strong></td>
+<td>La vista de trabajo, sencilla y rápida. Es la que se abre al empezar.</td>
+</tr>
+<tr>
+<td><strong>OGRE</strong></td>
+<td>El aspecto de PlayStation 2.</td>
+</tr>
+<tr>
+<td><strong>NOGE</strong></td>
+<td>El aspecto moderno, inspirado en el remake de <em>Zelda: Ocarina of Time</em> para Switch 2.</td>
+</tr>
+</tbody>
+</table>
+<p>La pestaña del panel derecho que está en el sitio de OGRE cambia sola: muestra los parámetros de OGRE en NOGRE y OGRE, y los de NOGE cuando NOGE está activo. El motor elegido se guarda con el proyecto y con el juego exportado.</p>
+<h3 id="ogre">OGRE</h3>
 <p><img alt="Una escena con luces y sombras en vista OGRE" src="imagenes/ogre.png" /></p>
 <p>OGRE da el aspecto final, inspirado en los juegos de PlayStation 2. Elige un perfil (Shadow of the Colossus, God of War II, Gran Turismo 4, Metal Gear Solid 3...) y retoca lo que quieras:</p>
 <table>
@@ -797,8 +822,82 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 </table>
 <p><strong>Luces:</strong> créalas con el menú. Al seleccionar una aparece su panel, con tipo, color, intensidad, alcance y sombras. La primera luz Sol o Foco con <strong>Proyectar sombras</strong> genera las sombras en tiempo real.</p>
 <p><strong>Hornear Toda la Escena</strong> calcula luces y sombras por adelantado. Se ve mejor y el juego va más rápido.</p>
+<h3 id="noge">NOGE</h3>
+<p>NOGE usa los mismos materiales, luces y objetos que OGRE, sin los límites de la PS2 y con luz moderna: cada píxel se ilumina según su material (rugosidad, metal), las sombras tienen bordes suaves, los rincones se oscurecen solos (oclusión ambiental), lo lejano se funde con el aire y hay una niebla baja que se aparta cuando un personaje o un objeto la cruza. Los personajes y NPCs reciben una luz suave que los envuelve, como figuras pintadas.</p>
+<p>Para ir siempre fluido, NOGE mide lo que tarda cada imagen. Si tarda demasiado, dibuja el 3D algo más pequeño y lo amplía con nitidez a tu pantalla. La pestaña NOGE muestra el tamaño en uso y el tiempo de la tarjeta gráfica.</p>
+<p>Elige un aspecto (<strong>Bosque</strong>, <strong>Mazmorra</strong>, <strong>Atardecer</strong>, <strong>Noche</strong>) y retoca:</p>
+<table>
+<thead>
+<tr>
+<th>Sección</th>
+<th>Qué ajusta</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Imagen y rendimiento</td>
+<td>Resolución automática, resolución mínima y máxima, nitidez y suavizado de bordes</td>
+</tr>
+<tr>
+<td>Luz y sombras</td>
+<td>Exposición, sol, luz del cielo, brillos, oclusión ambiental, sombras y el sombreado de muñeco de los personajes</td>
+</tr>
+<tr>
+<td>Atmósfera</td>
+<td>Aire en la lejanía, niebla baja (cantidad, altura, cuánto reacciona y color)</td>
+</tr>
+<tr>
+<td>Color</td>
+<td>Bloom, saturación, contraste, calidez y viñeta</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Qué cambia al pasar de OGRE a NOGE</strong> (como los nodos que se adaptan entre EEVEE y Cycles):</p>
+<table>
+<thead>
+<tr>
+<th>Elemento</th>
+<th>En NOGE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Materiales Base y Metal</td>
+<td>Luz física por píxel, con la rugosidad y el metal del nodo</td>
+</tr>
+<tr>
+<td>Vidrio, Agua, Emisivo, Volumen, Pelaje</td>
+<td>Igual que en OGRE</td>
+</tr>
+<tr>
+<td>Luz horneada</td>
+<td>Se usa la horneada, igual que en OGRE</td>
+</tr>
+<tr>
+<td>Luces</td>
+<td>Las mismas; la fuerza del sol se ajusta en la pestaña NOGE</td>
+</tr>
+<tr>
+<td>Sombras</td>
+<td>La misma luz principal, con bordes suaves y la calidad de la pestaña NOGE</td>
+</tr>
+<tr>
+<td>Niebla de OGRE</td>
+<td>Se sustituye por el aire y la niebla baja de NOGE (en el terreno se mantiene la suya)</td>
+</tr>
+<tr>
+<td>Bloom, motion blur, efecto CRT, dither, colores de 16 bits, vértices temblorosos</td>
+<td>No se usan</td>
+</tr>
+<tr>
+<td>Terreno, ciudad, pasto, lluvia, fluidos, telas, Extras Animados, GodRays</td>
+<td>Funcionan igual, con la luz y el color de NOGE</td>
+</tr>
+</tbody>
+</table>
+<p>Los generadores de terreno y ciudad no cambian lo que generan: NOGE solo cambia cómo se ven.</p>
 <h2 id="17-materiales">17. Materiales</h2>
-<p>En vista OGRE, selecciona un objeto y usa clic derecho, <strong>Editar Material</strong>. La pantalla se divide: a la izquierda, los nodos del material; a la derecha, tu escena.</p>
+<p>En vista OGRE o NOGE, selecciona un objeto y usa clic derecho, <strong>Editar Material</strong>. La pantalla se divide: a la izquierda, los nodos del material; a la derecha, tu escena.</p>
 <table>
 <thead>
 <tr>
@@ -958,7 +1057,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 </tr>
 <tr>
 <td>No aparece «Editar Material»</td>
-<td>Cambia el interruptor de arriba a <strong>OGRE</strong>.</td>
+<td>Cambia el interruptor de arriba a <strong>OGRE</strong> o <strong>NOGE</strong>.</td>
 </tr>
 <tr>
 <td>Los atajos no responden</td>

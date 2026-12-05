@@ -13,6 +13,7 @@
 
 #include "extras/extra_base.hpp"
 #include "procgen/asset_kit.hpp"
+#include <algorithm>
 #include <cstdlib>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -162,12 +163,19 @@ int RunExtrasPanelShot(const std::string& listPath) { // First line: image. Othe
     ui.extrasBaseStatus.models = 2;
     ui.extrasBaseStatus.file = "Mi juego - Base Extras.blend";
     ui.extrasBaseStatus.missing = {"Hacha"};
+    oge::RenderMode panelMode = oge::RenderMode::OGRE; // OGE_PANEL_MODE=0/1/2 draws the panel of another engine
+    char* modeBuf = nullptr;
+    size_t modeLen = 0;
+    if (_dupenv_s(&modeBuf, &modeLen, "OGE_PANEL_MODE") == 0 && modeBuf) {
+        panelMode = static_cast<oge::RenderMode>(std::clamp(std::atoi(modeBuf), 0, 2));
+        std::free(modeBuf);
+    }
     auto frame = [&]() {
         float bloom = 0.3f, blur = 0.0f;
         glClearColor(0.25f, 0.27f, 0.3f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ui.BeginFrame();
-        ui.Draw(scene, scene.FindCharacterObject(), materials, textures, false, false, 0.0, "", false, oge::RenderMode::OGRE, false, false, bloom, blur, 1.0f / 60.0f, false);
+        ui.Draw(scene, scene.FindCharacterObject(), materials, textures, false, false, 0.0, "", false, panelMode, false, false, bloom, blur, 1.0f / 60.0f, false);
         ui.EndFrame();
     };
     for (int i = 0; i < 5; ++i) frame();

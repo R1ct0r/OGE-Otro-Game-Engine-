@@ -42,6 +42,8 @@ int RunCitySelfTest();
 int RunExtrasSelfTest();
 int RunSelectionSelfTest();
 int RunSelectionDemoGenerator(const std::string& path);
+int RunNogeSelfTest();
+int RunNogeDemoGenerator(const std::string& path);
 int RunSceneShots(const std::string& listPath);
 int RunExtrasShots(const std::string& listPath);
 int RunExtrasPanelShot(const std::string& listPath);

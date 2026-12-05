@@ -39,6 +39,8 @@ void PrintHelp() {
         "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
         "  --verify-extras                    Extras Animados: armas, pisadas, guardado y fisicas\n"
         "  --verify-selection                 Mover varios objetos y mallas de Blender (sincronizacion)\n"
+        "  --verify-noge                      NOGE, el tercer motor de render (imagenes y guardado)\n"
+        "  --generate-noge-demo <out.oge>     Demo de NOGE (Luces y Sombras con el aspecto de bosque)\n"
         "  --verify-city                      Ciudad procedural: manzanas, trafico, semaforos y personaje\n"
         "  --verify-terrain                   Terreno procedural: mundo, caminos, nado y todas las fisicas juntas\n"
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
@@ -125,6 +127,7 @@ int RunAll() {
         {"Seleccion multiple y mallas de Blender", {{"--verify-selection"}}},
         {"Bases de Blender (crear, editar, leer, guardar)", {{"--verify-bases"}}},
         {"Base de Blender de los Extras Animados", {{"--verify-extras-base"}}},
+        {"NOGE (tercer motor de render)", {{"--verify-noge"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -216,6 +219,8 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-city") return RunCitySelfTest();
     if (cmd == "--verify-extras") return RunExtrasSelfTest();
     if (cmd == "--verify-selection") return RunSelectionSelfTest();
+    if (cmd == "--verify-noge") return RunNogeSelfTest();
+    if (hasArg && cmd == "--generate-noge-demo") return RunNogeDemoGenerator(arg);
     if (hasArg && cmd == "--scene-shot") return RunSceneShots(arg);
     if (hasArg && cmd == "--generate-selection-demo") return RunSelectionDemoGenerator(arg);
     if (hasArg && cmd == "--extras-shot") return RunExtrasShots(arg);

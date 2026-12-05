@@ -85,7 +85,7 @@ void EditorUI::BeginFrame() {
 
 void EditorUI::DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions) {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const bool isOgre = (renderMode == RenderMode::OGRE);
+    const float target = static_cast<float>(static_cast<int>(renderMode)) * 0.5f; // 0 NOGRE, 0.5 OGRE, 1 NOGE
 
     ImGui::SetNextWindowPos(
         ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 14.0f, viewport->WorkPos.y + 14.0f),
@@ -104,41 +104,53 @@ void EditorUI::DrawRenderModeSwitch(RenderMode renderMode, UIActions& actions) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 6.0f));
     if (ImGui::Begin("##OGE_RenderSwitch", nullptr, kOverlayFlags)) {
         ui::DrawWindowShadow();
-        const float onT = ui::Animate(ImGui::GetID("##OGRE_ToggleAnim"), isOgre ? 1.0f : 0.0f, 16.0f);
+        // Each click moves to the next engine: NOGRE -> OGRE -> NOGE -> NOGRE
+        const float posT = ui::Animate(ImGui::GetID("##OGRE_ToggleAnim"), target, 16.0f);
         const ImVec4 textOn = ImGui::GetStyleColorVec4(ImGuiCol_Text);
         const ImVec4 textOff = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
         auto lerpVec = [](const ImVec4& a, const ImVec4& b, float t) {
             return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
         };
-        ImGui::TextColored(lerpVec(textOn, textOff, onT), "Normal");
+        auto closeTo = [&](float at) { return std::clamp(1.0f - std::abs(posT - at) * 2.0f, 0.0f, 1.0f); };
+        ImGui::TextColored(lerpVec(textOff, textOn, closeTo(0.0f)), "NOGRE");
         ImGui::SameLine(0.0f, 8.0f);
 
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        constexpr float kSwitchW = 38.0f;
+        constexpr float kSwitchW = 52.0f;
         constexpr float kSwitchH = 19.0f;
         if (ImGui::InvisibleButton("##OGRE_Toggle", ImVec2(kSwitchW, kSwitchH))) {
             actions.toggleRenderModeRequested = true;
         }
         const bool hovered = ImGui::IsItemHovered();
         const float hoverT = ui::Animate(ImGui::GetID("##OGRE_ToggleHover"), hovered ? 1.0f : 0.0f, 20.0f);
-        if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (hovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            ImGui::SetTooltip("Motor de render: %s (clic para pasar al siguiente)", RenderModeName(renderMode));
+        }
 
         ImDrawList* draw = ImGui::GetWindowDrawList();
         const ImU32 offCol = ui::LerpColor(IM_COL32(58, 62, 74, 255), IM_COL32(78, 84, 98, 255), hoverT);
-        const ImU32 onCol = ui::LerpColor(IM_COL32(64, 114, 224, 255), IM_COL32(82, 134, 245, 255), hoverT);
-        const ImU32 trackCol = ui::LerpColor(offCol, onCol, onT);
+        const ImU32 ogreCol = ui::LerpColor(IM_COL32(64, 114, 224, 255), IM_COL32(82, 134, 245, 255), hoverT);
+        const ImU32 nogeCol = ui::LerpColor(IM_COL32(36, 150, 112, 255), IM_COL32(48, 172, 130, 255), hoverT);
+        const ImU32 trackCol = posT < 0.5f ? ui::LerpColor(offCol, ogreCol, posT * 2.0f) : ui::LerpColor(ogreCol, nogeCol, (posT - 0.5f) * 2.0f);
         draw->AddRectFilled(p, ImVec2(p.x + kSwitchW, p.y + kSwitchH), trackCol, kSwitchH * 0.5f);
         draw->AddRect(p, ImVec2(p.x + kSwitchW, p.y + kSwitchH), IM_COL32(255, 255, 255, 35), kSwitchH * 0.5f);
 
         const float knobR = (kSwitchH - 5.0f) * 0.5f;
         const float knobOffX = p.x + knobR + 3.0f;
         const float knobOnX = p.x + kSwitchW - knobR - 3.0f;
-        const float knobX = knobOffX + (knobOnX - knobOffX) * onT;
+        for (int i = 0; i < 3; ++i) { // The three stops
+            const float x = knobOffX + (knobOnX - knobOffX) * static_cast<float>(i) * 0.5f;
+            draw->AddCircleFilled(ImVec2(x, p.y + kSwitchH * 0.5f), 1.6f, IM_COL32(255, 255, 255, 70));
+        }
+        const float knobX = knobOffX + (knobOnX - knobOffX) * posT;
         draw->AddCircleFilled(ImVec2(knobX, p.y + kSwitchH * 0.5f + 1.0f), knobR, IM_COL32(0, 0, 0, 60));
         draw->AddCircleFilled(ImVec2(knobX, p.y + kSwitchH * 0.5f), knobR, IM_COL32(242, 245, 250, 255));
 
         ImGui::SameLine(0.0f, 8.0f);
-        ImGui::TextColored(lerpVec(textOff, ImVec4(0.45f, 0.72f, 1.0f, 1.0f), onT), "OGRE");
+        ImGui::TextColored(lerpVec(textOff, ImVec4(0.45f, 0.72f, 1.0f, 1.0f), closeTo(0.5f)), "OGRE");
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::TextColored(lerpVec(textOff, ImVec4(0.42f, 0.90f, 0.70f, 1.0f), closeTo(1.0f)), "NOGE");
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -647,9 +659,12 @@ void EditorUI::DrawPegoAndAudioPanel(
                 ImGui::PopStyleVar();
             }
 
-            if (ImGui::BeginTabItem("OGRE", nullptr, tabFlagsFor(7))) {
+            // The engine tab: OGRE's settings, or NOGE's while NOGE is active (same place, same id)
+            const bool nogeTab = renderMode == RenderMode::NOGE;
+            if (ImGui::BeginTabItem(nogeTab ? "NOGE###EngineTab" : "OGRE###EngineTab", nullptr, tabFlagsFor(7))) {
                 PushInspectorTabFade(7);
-                DrawInspectorTabOgre(tabCtx);
+                if (nogeTab) DrawInspectorTabNoge(tabCtx);
+                else DrawInspectorTabOgre(tabCtx);
                 ImGui::PopStyleVar();
             }
 
@@ -1099,7 +1114,7 @@ UIActions EditorUI::Draw(
         ImGui::OpenPopup("OGE_ContextMenu");
     }
 
-    const bool isOgre = (renderMode == RenderMode::OGRE);
+    const bool isOgre = (renderMode != RenderMode::Normal); // OGRE and NOGE share the materials
     bool hasFluidBox = false;
     for (const auto& scObj : scene.objects) {
         if (scObj.shape == ShapeType::Fluid && scObj.fluid.role == FegoFluidRole::Container) {

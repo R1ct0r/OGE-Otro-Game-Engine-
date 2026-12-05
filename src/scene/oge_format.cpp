@@ -68,6 +68,7 @@ constexpr uint32_t kFormatVersionV30 = 30; // v29 + assets from "Bases de Blende
 constexpr uint32_t kFormatVersionV31 = 31; // v30 + animated extras
 constexpr uint32_t kFormatVersionV32 = 32; // v31 + objects moved in OGE over their Blender place
 constexpr uint32_t kFormatVersionV33 = 33; // v32 + Blender base of Extras Animados
+constexpr uint32_t kFormatVersionV34 = 34; // v33 + NOGE render engine settings
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -603,6 +604,16 @@ bool ReadV31Block(BinaryReader& r, Scene& scene) {
         ClampExtraSettings(e.s);
         scene.animExtras.push_back(std::move(e));
     }
+    return true;
+}
+
+void WriteV34Block(BinaryWriter& w, const Scene& scene) {
+    WriteParameters(w, [&](auto&& f) { VisitNogeSettings(scene.noge, f); });
+}
+
+bool ReadV34Block(BinaryReader& r, Scene& scene) {
+    if (!ReadParameters(r, [&](auto&& f) { VisitNogeSettings(scene.noge, f); })) return false;
+    ClampNogeSettings(scene.noge);
     return true;
 }
 
@@ -1831,6 +1842,10 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v33 de la base de Extras Animados corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV34 && !ReadV34Block(reader, parsed)) {
+        SetError(outError, "Datos v34 de NOGE corruptos.");
+        return false;
+    }
     return true;
 }
 
@@ -2457,12 +2472,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     WriteV31Block(payload, scene);
     WriteV32Block(payload, scene);
     WriteV33Block(payload, scene);
+    WriteV34Block(payload, scene);
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV33;
+    header.formatVersion = kFormatVersionV34;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2529,7 +2545,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV30 &&
         header.formatVersion != kFormatVersionV31 &&
         header.formatVersion != kFormatVersionV32 &&
-        header.formatVersion != kFormatVersionV33) {
+        header.formatVersion != kFormatVersionV33 &&
+        header.formatVersion != kFormatVersionV34) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2666,7 +2683,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV33) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV34) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
