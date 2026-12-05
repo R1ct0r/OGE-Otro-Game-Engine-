@@ -16,13 +16,15 @@ namespace oge {
 
 class PolyHavenLibrary;
 
-enum class BlenderBaseAction { None, Open, Refresh, Restore };
+enum class BlenderBaseAction { None, Open, Refresh, Restore, AddNew, UseOther };
 
 /// "Base de Blender" of a generator, as the panel shows it.
 struct BlenderBaseStatus {
     bool saved = false, exists = false, busy = false, creating = false, own = false;
     int models = 0, textures = 0;
     std::string file, error;
+    std::vector<std::string> missing; // Extras Animados: given to animations but not in the .blend yet
+    bool any = true;                  // Extras Animados: some animation has a weapon or an adornment
     std::vector<std::string> notes;
 };
 
@@ -31,6 +33,7 @@ struct UIActions {
     uint32_t extraPreviewClip = 0;
     BlenderBaseAction blenderBaseRequest = BlenderBaseAction::None;
     bool blenderBaseCity = false;
+    bool blenderBaseExtras = false;   // The request is for the base of Extras Animados
     bool openProjectRequested = false;
     bool importSceneRequested = false;
     bool addLightRequested = false;
@@ -186,6 +189,7 @@ class EditorUI {
 public:
     ZegoPanelStatus zegoStatus;
     std::array<BlenderBaseStatus, 2> baseStatus; // Land, city
+    BlenderBaseStatus extrasBaseStatus;
 
     bool Initialize(GLFWwindow* window);
     void Shutdown();
@@ -259,6 +263,7 @@ private:
     /// Generadores Procedurales, right below the Outliner.
     void DrawProceduralPanel(Scene& scene, const SceneObject* selected, float leftX, float topY, UIActions& actions);
     void DrawExtrasTab(Scene& scene, const SceneObject* selected, UIActions& actions);
+    void DrawExtrasBase(UIActions& actions);
     uint32_t extrasObject_ = 0, extrasClip_ = 0;
     int extrasTheme_ = 0;
     bool extrasPreview_ = true;

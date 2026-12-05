@@ -124,6 +124,7 @@ int RunAll() {
         {"Extras Animados (armas, pisadas, fisicas)", {{"--verify-extras"}}},
         {"Seleccion multiple y mallas de Blender", {{"--verify-selection"}}},
         {"Bases de Blender (crear, editar, leer, guardar)", {{"--verify-bases"}}},
+        {"Base de Blender de los Extras Animados", {{"--verify-extras-base"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
         {"Escena de destruccion BOGE (generada)", {{"--generate-boge-demo", tempBoge}, {"--verify-demo", tempBoge}}},
@@ -205,6 +206,9 @@ int main(int argc, char** argv) {
     if (cmd == "--verify-pego-audio") return RunPegoAndAudioSelfTest();
     if (cmd == "--verify-terrain") return RunTerrainSelfTest();
     if (cmd == "--verify-bases") return RunBasesSelfTest();
+    if (cmd == "--verify-extras-base") return RunExtrasBaseSelfTest();
+    if (hasArg && cmd == "--make-extras-base") return RunMakeExtrasBase(arg);
+    if (hasArg && cmd == "--generate-extras-base-demo") return RunExtrasBaseDemoGenerator(arg);
     if (hasArg && cmd == "--generate-bases-demo") return GenerateBasesDemo(arg);
     if (cmd == "--style-hash") return RunStyleHash();
     if (hasArg && cmd == "--make-base") return RunMakeBase(arg);

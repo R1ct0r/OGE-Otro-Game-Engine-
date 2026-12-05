@@ -67,6 +67,7 @@ constexpr uint32_t kFormatVersionV29 = 29; // v28 + procedural city
 constexpr uint32_t kFormatVersionV30 = 30; // v29 + assets from "Bases de Blender"
 constexpr uint32_t kFormatVersionV31 = 31; // v30 + animated extras
 constexpr uint32_t kFormatVersionV32 = 32; // v31 + objects moved in OGE over their Blender place
+constexpr uint32_t kFormatVersionV33 = 33; // v32 + Blender base of Extras Animados
 constexpr uint32_t kMaxObjectsInScene = 8192;
 constexpr uint32_t kMaxAssetsInScene = 65536;
 constexpr uint32_t kMaxStringBytes = 4096;
@@ -602,6 +603,35 @@ bool ReadV31Block(BinaryReader& r, Scene& scene) {
         ClampExtraSettings(e.s);
         scene.animExtras.push_back(std::move(e));
     }
+    return true;
+}
+
+void WriteV33Block(BinaryWriter& w, const Scene& scene) {
+    const auto& b = scene.extrasBase;
+    w.WritePod(static_cast<uint8_t>(b ? 1 : 0));
+    if (!b) return;
+    w.WritePod(b->stamp);
+    w.WritePod(static_cast<uint32_t>(b->bytes.size()));
+    w.WriteBytes(b->bytes.data(), b->bytes.size());
+    w.WritePod(static_cast<uint32_t>(b->keys.size()));
+    for (const auto& k : b->keys) w.WriteString(k);
+}
+
+bool ReadV33Block(BinaryReader& r, Scene& scene) {
+    uint8_t has = 0;
+    if (!r.ReadPod(has)) return false;
+    if (!has) return true;
+    auto base = std::make_shared<AssetBase>();
+    uint32_t n = 0, keys = 0;
+    if (!r.ReadPod(base->stamp) || !r.ReadPod(n) || n > r.Left()) return false;
+    base->bytes.resize(n);
+    if (!r.ReadBytes(base->bytes.data(), n) || !r.ReadPod(keys) || keys > 4096) return false;
+    for (uint32_t i = 0; i < keys; ++i) {
+        std::string k;
+        if (!r.ReadString(k)) return false;
+        base->keys.push_back(std::move(k));
+    }
+    scene.extrasBase = base;
     return true;
 }
 
@@ -1797,6 +1827,10 @@ bool ParseV2OrV3Payload(
         SetError(outError, "Datos v32 de objetos movidos en OGE corruptos.");
         return false;
     }
+    if (version >= kFormatVersionV33 && !ReadV33Block(reader, parsed)) {
+        SetError(outError, "Datos v33 de la base de Extras Animados corruptos.");
+        return false;
+    }
     return true;
 }
 
@@ -2422,12 +2456,13 @@ bool SerializeSceneToBytes(const Scene& scene, std::vector<uint8_t>& outBytes, s
     }
     WriteV31Block(payload, scene);
     WriteV32Block(payload, scene);
+    WriteV33Block(payload, scene);
 
     const auto& bytes = payload.Data();
     OgeFileHeader header{};
     std::memcpy(header.magic, kOgeMagic.data(), kOgeMagic.size());
     std::memcpy(header.signature, kOgeSignature.data(), kOgeSignature.size());
-    header.formatVersion = kFormatVersionV32;
+    header.formatVersion = kFormatVersionV33;
     header.unitSystem = metric::kMetricUnitSystemId;
     header.metersPerUnit = metric::kMetersPerUnit;
     header.gravityZ = scene.pegoGlobal.gravityZ;
@@ -2493,7 +2528,8 @@ bool DeserializeSceneFromBytes(
         header.formatVersion != kFormatVersionV29 &&
         header.formatVersion != kFormatVersionV30 &&
         header.formatVersion != kFormatVersionV31 &&
-        header.formatVersion != kFormatVersionV32) {
+        header.formatVersion != kFormatVersionV32 &&
+        header.formatVersion != kFormatVersionV33) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }
@@ -2630,7 +2666,7 @@ bool ReadOgeEnvelopeFile(
         return false;
     }
 
-    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV32) {
+    if (header.formatVersion < kFormatVersionV1 || header.formatVersion > kFormatVersionV33) {
         SetError(outError, "Version de archivo .oge no soportada por esta version de OGE.");
         return false;
     }

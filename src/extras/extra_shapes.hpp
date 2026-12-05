@@ -16,6 +16,9 @@ struct ExtraShapeVertex {
     float edge = 0.0f;                // 1 on the cutting edge
     ExtraPart part = ExtraPart::Main;
     uint16_t piece = 0;               // Pieces fly apart when the weapon is put together
+    bool hasOwn = false;              // Model from the Blender base with a material of the user: its own colour
+    glm::vec3 own{1.0f};
+    float ownGlow = 0.0f;
 };
 
 /// Triangles in the frame of the hand: Z leaves the fist towards the thumb, X points where the fingers point.

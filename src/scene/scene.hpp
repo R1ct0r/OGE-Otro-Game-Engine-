@@ -1226,6 +1226,7 @@ struct Scene {
     CitySettings city;                          // Procedural city
     std::shared_ptr<const AssetBase> landBase;  // Assets from "Bases de Blender" (null: built-in style)
     std::shared_ptr<const AssetBase> cityBase;
+    std::shared_ptr<const AssetBase> extrasBase; // Own weapons and adornments of Extras Animados (null: generated ones)
     std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain and city, kept in step by SyncTerrain()
     std::vector<AnimExtra> animExtras;          // Weapons and magic of each animation (Extras Animados)
     std::shared_ptr<ExtrasWorld> extrasWorld;   // The ones that are on screen now

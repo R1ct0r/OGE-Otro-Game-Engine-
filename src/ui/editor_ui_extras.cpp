@@ -145,6 +145,61 @@ void Parameters(ExtraSettings& s) {
 
 } // namespace
 
+void EditorUI::DrawExtrasBase(UIActions& actions) {
+    const BlenderBaseStatus& s = extrasBaseStatus;
+    if (!s.any && !s.own && !s.exists) return;
+    ImGui::Spacing();
+    if (!ImGui::CollapsingHeader("Base de Blender##Extras", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    ImGui::PushTextWrapPos(0.0f);
+    if (!s.saved) {
+        ImGui::TextDisabled("Guarda el proyecto (Ctrl+S) y aquí aparecerá un archivo de Blender con las armas y adornos de tus animaciones, para que los cambies por los tuyos.");
+        ImGui::PopTextWrapPos();
+        return;
+    }
+    if (s.busy) ImGui::TextDisabled("%s", s.creating ? "Preparando el archivo de Blender..." : "Leyendo tus cambios...");
+    else if (s.own) ImGui::TextColored(ImVec4(0.66f, 0.92f, 0.62f, 1.0f), "Tus modelos: %d", s.models);
+    else ImGui::TextDisabled("Modelos generados por OGE");
+    if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", s.error.c_str());
+    if (s.own && !s.exists && !s.busy) ImGui::TextDisabled("Falta su archivo de Blender. Tus modelos siguen guardados en el proyecto.");
+    if (!s.missing.empty() && !s.busy) {
+        std::string list;
+        for (const auto& m : s.missing) list += (list.empty() ? "" : ", ") + m;
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.45f, 1.0f), "Aún no están en el archivo: %s", list.c_str());
+    }
+    ImGui::PopTextWrapPos();
+    auto ask = [&](BlenderBaseAction a) {
+        actions.blenderBaseRequest = a;
+        actions.blenderBaseExtras = true;
+    };
+    ImGui::BeginDisabled(s.busy);
+    if (s.exists || s.any) {
+        if (ImGui::Button("Abrir en Blender##Extras", ImVec2(-1.0f, 0.0f))) ask(BlenderBaseAction::Open);
+        Help((s.file + "\nSolo las armas y adornos que diste a alguna animación.\nCambia los modelos o pon los tuyos en cada colección.\nAl guardar en Blender, OGE se actualiza solo.").c_str());
+    }
+    if (!s.missing.empty() && s.exists) {
+        if (ImGui::Button("Añadir los nuevos al archivo", ImVec2(-1.0f, 0.0f))) ask(BlenderBaseAction::AddNew);
+        Help("Añade al archivo de Blender las armas y adornos que diste después.\nCierra antes el archivo en Blender. La versión anterior queda como .blend1.");
+    }
+    if (s.exists) {
+        if (ImGui::SmallButton("Actualizar##Extras")) ask(BlenderBaseAction::Refresh);
+        Help("Vuelve a leer el archivo de Blender ahora");
+        ImGui::SameLine();
+    }
+    if (ImGui::SmallButton("Usar la de otro proyecto")) ask(BlenderBaseAction::UseOther);
+    Help("Elige la Base Extras (.blend) de otro proyecto y úsala en este.\nLa base actual se conserva en la misma carpeta.");
+    if (s.own) {
+        if (ImGui::SmallButton("Modelos generados##Extras")) ask(BlenderBaseAction::Restore);
+        Help("Vuelve a las armas y adornos que genera OGE, con un archivo nuevo.\nEl tuyo se conserva en la misma carpeta (Ctrl+Z para deshacer).");
+    }
+    ImGui::EndDisabled();
+    if (!s.notes.empty() && ImGui::TreeNode("##ExtrasNotes", "Avisos (%d)", static_cast<int>(s.notes.size()))) {
+        ImGui::PushTextWrapPos(0.0f);
+        for (const auto& n : s.notes) ImGui::TextDisabled("%s", n.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::TreePop();
+    }
+}
+
 void EditorUI::DrawExtrasTab(Scene& scene, const SceneObject* selected, UIActions& actions) {
     auto isCharacter = [](const SceneObject& o) { return o.shape == ShapeType::Character || o.shape == ShapeType::Npc; };
     const SceneObject* who = selected && isCharacter(*selected) ? selected : scene.FindById(extrasObject_);

@@ -2,6 +2,7 @@
 
   blender -b --factory-startup --python oge_base_bridge.py -- create <manifest.json> <out.blend>
   blender -b --factory-startup <base.blend> --python oge_base_bridge.py -- read <out.bin>
+  blender -b --factory-startup <base.blend> --python oge_base_bridge.py -- merge <new.blend> <out.blend>
 
 Only what the user changed or added is written by "read": untouched assets keep their built-in version.
 In the .blend the front of everything is -Y.
@@ -137,7 +138,7 @@ def create(manifest_path, out_blend):
     scene.name = man["title"]
     scene.unit_settings.system = "METRIC"
     txt = bpy.data.texts.new("LEEME")
-    txt.write(README)
+    txt.write(man.get("readme", README))
     world = bpy.data.worlds.new("OGE")
     scene.world = world
     try:
@@ -930,8 +931,60 @@ def build_model(name, parts, budget):
     return name, lods
 
 
+def merge(new_blend, out_blend):
+    """Adds to the open base the slots of new_blend it does not have yet, to the right of everything."""
+    have = {c["oge_slot"] for c in bpy.data.collections if "oge_slot" in c}
+    with bpy.data.libraries.load(new_blend) as (src, dst):
+        dst.collections = list(src.collections)
+    scene = bpy.context.scene
+    right = max((o.matrix_world.translation.x + max(o.dimensions) for o in scene.objects), default=0.0) + 2.0
+    labels = next((c for c in bpy.data.collections if c.name.startswith("Nombres") and c not in dst.collections), None)
+    added = 0
+    for c in dst.collections:
+        if c is None or "oge_slot" not in c or c["oge_slot"] in have:
+            continue
+        group_name = next((g.name for g in dst.collections if g is not None and c.name in g.children), "Nuevos")
+        group = next((g for g in scene.collection.children if g.name.split(".")[0] == group_name.split(".")[0]), None)
+        if group is None:
+            group = bpy.data.collections.new(group_name.split(".")[0])
+            scene.collection.children.link(group)
+        group.children.link(c)
+        width = 0.0
+        for o in c.all_objects:
+            lo = min((v[0] for v in o.bound_box), default=0.0)
+            o.location.x = right - lo
+            o.location.y = 0.0
+            width = max(width, max(o.dimensions[0], 0.5))
+        if labels is not None:
+            cu = bpy.data.curves.new(c.name, "FONT")
+            cu.body = c.name
+            cu.size = 0.25
+            ob = bpy.data.objects.new(c.name, cu)
+            ob.location = (right, -0.8, 0.01)
+            ob.hide_select = True
+            labels.objects.link(ob)
+        right += width + 1.0
+        added += 1
+    # Materials that came twice: the copy of the base is used
+    for m in list(bpy.data.materials):
+        if "oge_role" not in m or "." not in m.name:
+            continue
+        twin = next((o for o in bpy.data.materials if o is not m and o.name == m.name.rsplit(".", 1)[0] and o.get("oge_role") == m.get("oge_role")), None)
+        if twin is not None:
+            m.user_remap(twin)
+    for c in dst.collections:  # What was loaded and not used
+        if c is not None and c.users == 0:
+            bpy.data.collections.remove(c)
+    bpy.data.orphans_purge(do_recursive=True)
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=out_blend, compress=True, copy=True)
+    print("OGE: %d nuevos" % added)
+
+
 def read(out_path):
     scene = bpy.context.scene
+    with open(out_path + ".keys", "w", encoding="utf-8") as f:  # Every slot of the file, changed or not
+        f.write("\n".join(c["oge_slot"] for c in bpy.data.collections if "oge_slot" in c))
     if bpy.context.mode != "OBJECT" and bpy.context.view_layer.objects.active:
         bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -1082,6 +1135,8 @@ if __name__ == "__main__":
         a = sys.argv[sys.argv.index("--") + 1:]
         if a[0] == "create":
             create(a[1], a[2])
+        elif a[0] == "merge":
+            merge(a[1], a[2])
         else:
             if len(a) > 2:
                 import json

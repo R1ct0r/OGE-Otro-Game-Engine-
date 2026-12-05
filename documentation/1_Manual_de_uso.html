@@ -876,6 +876,20 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li><strong>Duración:</strong> cuándo aparece y cuánto se queda.</li>
 </ul>
 <p>Los extras se ven también en las cinemáticas y en el juego exportado.</p>
+<h3 id="tus-propias-armas-y-adornos-en-blender">Tus propias armas y adornos en Blender</h3>
+<p>Al final de la pestaña está <strong>Base de Blender</strong>. Al guardar el proyecto aparece junto a él <code>MiProyecto - Base Extras.blend</code>, con <strong>solo las armas y adornos que diste a alguna animación</strong>: una colección para cada uno (Espada, Escudo, Alas...).</p>
+<ol>
+<li>Pulsa <strong>Abrir en Blender</strong>.</li>
+<li>Cambia el modelo de una colección, o bórralo y pon el tuyo. Si dejas varios, cada versión (semilla) de la animación usa uno.</li>
+<li>Guarda en Blender. Tu modelo aparece en todas las animaciones que usan esa arma o ese adorno.</li>
+</ol>
+<p>Las armas se sostienen por el origen del objeto, con la hoja hacia arriba (+Z). Con los materiales <code>OGE ...</code> el modelo sigue los colores del panel; con tus materiales usa sus colores, y un material con emisión brilla. La nota del archivo lo explica todo.</p>
+<ul>
+<li>Si das un arma nueva después, el panel la avisa: <strong>Añadir los nuevos al archivo</strong> la suma sin tocar lo tuyo. Cierra antes el archivo en Blender. La versión anterior queda como <code>.blend1</code>.</li>
+<li><strong>Usar la de otro proyecto</strong> copia la base de otro proyecto a este, para reutilizar tus armas. La base actual se conserva en la carpeta.</li>
+<li><strong>Modelos generados</strong> vuelve a las armas de OGE sin borrar tu archivo (<code>Ctrl + Z</code> lo deshace).</li>
+</ul>
+<p>Tus modelos se guardan dentro del proyecto, así que el juego exportado no necesita Blender. Demo: <code>demo_scenes/extras_2_base_blender.oge</code> (solo en tu equipo, porque usa a ChICO).</p>
 <h2 id="21-bases-de-blender-tus-propios-modelos-en-los-generadores">21. Bases de Blender: tus propios modelos en los generadores</h2>
 <p>Puedes cambiar cada árbol, roca, edificio, auto o textura de los generadores por los tuyos.</p>
 <ol>

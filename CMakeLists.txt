@@ -225,6 +225,7 @@ add_library(OGE_Core STATIC
     src/extras/extra_settings.cpp
     src/extras/extra_shapes.cpp
     src/extras/extras_world.cpp
+    src/extras/extra_base.cpp
     src/audio/audio_engine.hpp
     src/audio/audio_engine.cpp
     src/render/shader.hpp
@@ -334,6 +335,8 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_ui_actions.hpp
     src/editor/editor_ui_actions.cpp
     src/editor/blender_bases.cpp
+    src/editor/extras_blender_base.cpp
+    src/extras/extra_base_blender.cpp
     src/editor/editor_addon_actions.cpp
     src/editor/extras_preview.hpp
     src/editor/extras_preview.cpp
@@ -377,6 +380,7 @@ add_executable(OGE_Tests
     src/tests/test_selection.cpp
     src/tests/test_shots.cpp
     src/tests/test_bases.cpp
+    src/tests/test_extras_base.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp
     src/tests/test_audio.cpp

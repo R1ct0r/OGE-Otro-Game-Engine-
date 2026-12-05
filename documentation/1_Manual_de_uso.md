@@ -442,6 +442,22 @@ En la pestaña **Extras Animados**, cada animación de tu personaje puede tener 
 
 Los extras se ven también en las cinemáticas y en el juego exportado.
 
+### Tus propias armas y adornos en Blender
+
+Al final de la pestaña está **Base de Blender**. Al guardar el proyecto aparece junto a él `MiProyecto - Base Extras.blend`, con **solo las armas y adornos que diste a alguna animación**: una colección para cada uno (Espada, Escudo, Alas...).
+
+1. Pulsa **Abrir en Blender**.
+2. Cambia el modelo de una colección, o bórralo y pon el tuyo. Si dejas varios, cada versión (semilla) de la animación usa uno.
+3. Guarda en Blender. Tu modelo aparece en todas las animaciones que usan esa arma o ese adorno.
+
+Las armas se sostienen por el origen del objeto, con la hoja hacia arriba (+Z). Con los materiales `OGE ...` el modelo sigue los colores del panel; con tus materiales usa sus colores, y un material con emisión brilla. La nota del archivo lo explica todo.
+
+- Si das un arma nueva después, el panel la avisa: **Añadir los nuevos al archivo** la suma sin tocar lo tuyo. Cierra antes el archivo en Blender. La versión anterior queda como `.blend1`.
+- **Usar la de otro proyecto** copia la base de otro proyecto a este, para reutilizar tus armas. La base actual se conserva en la carpeta.
+- **Modelos generados** vuelve a las armas de OGE sin borrar tu archivo (`Ctrl + Z` lo deshace).
+
+Tus modelos se guardan dentro del proyecto, así que el juego exportado no necesita Blender. Demo: `demo_scenes/extras_2_base_blender.oge` (solo en tu equipo, porque usa a ChICO).
+
 ## 21. Bases de Blender: tus propios modelos en los generadores
 
 Puedes cambiar cada árbol, roca, edificio, auto o textura de los generadores por los tuyos.

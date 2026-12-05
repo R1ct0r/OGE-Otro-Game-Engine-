@@ -348,6 +348,7 @@ void EditorUI::DrawProceduralPanel(Scene& scene, const SceneObject* selected, fl
         }
         if (tab("Extras Animados")) {
             DrawExtrasTab(scene, selected, actions);
+            DrawExtrasBase(actions);
             ImGui::EndTabItem();
         }
         if (tabs) ImGui::EndTabBar();

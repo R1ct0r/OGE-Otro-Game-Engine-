@@ -1,6 +1,7 @@
 #include "extras/extras_world.hpp"
 
 #include "character/character_data.hpp"
+#include "extras/extra_base.hpp"
 #include "physics/physics_world.hpp"
 #include "scene/scene.hpp"
 #include <algorithm>
@@ -71,6 +72,12 @@ Surface SurfaceOf(const ExtraSettings& s, ExtraPart part, float edge) {
 }
 
 } // namespace
+
+glm::vec3 ExtraSurfaceColor(const ExtraSettings& s, ExtraPart part, float edge, float& glow) {
+    const Surface m = SurfaceOf(s, part, edge);
+    glow = m.glow;
+    return m.color;
+}
 
 float ExtrasWorld::Random(float lo, float hi) {
     random_ ^= random_ << 13;
@@ -222,8 +229,9 @@ ExtrasWorld::Item& ExtrasWorld::Want(Actor& a, Part part, int hand, const ExtraS
         it->hand = hand;
     }
     if (part == Part::Weapon || part == Part::Ornament) {
-        if (!it->built || !SameShape(it->s, s)) it->shape = part == Part::Weapon ? BuildExtraWeapon(s) : BuildExtraOrnament(s);
+        if (!it->built || !SameShape(it->s, s) || it->kit != (kit_ ? kit_->id : 0u)) it->shape = MakeExtraShape(kit_.get(), part == Part::Weapon, s);
         it->built = true;
+        it->kit = kit_ ? kit_->id : 0u;
     }
     it->s = s;
     it->wanted = true;
@@ -265,6 +273,7 @@ void SubmitExtras(Scene& scene, const SceneObject& obj, const CharacterAsset& ch
 // ---------------------------------------------------------------------------------------------- Simulation
 
 void ExtrasWorld::Step(Scene& scene, PhysicsWorld* physics, float dt) {
+    kit_ = GetExtraKit(scene.extrasBase);
     solid_.clear();
     glow_.clear();
     lights_.clear();
@@ -909,7 +918,7 @@ void ExtrasWorld::DrawShape(const ExtraShape& shape, const Frame& f, float scale
             }
             p = fly + glm::vec3(q.pos.x * pieceSize, q.pos.y * pieceSize, q.pos.z);
         }
-        const Surface m = SurfaceOf(s, q.part == ExtraPart::Arrow ? ExtraPart::Grip : q.part, q.edge);
+        const Surface m = q.hasOwn ? Surface{q.own, q.ownGlow * s.glow, 0.45f} : SurfaceOf(s, q.part == ExtraPart::Arrow ? ExtraPart::Grip : q.part, q.edge);
         ExtraVertex v;
         v.pos = f.pos + f.rot * (glm::vec3(p.x, p.y * depth, p.z) * size);
         v.normal = f.rot * q.normal;

@@ -15,6 +15,7 @@
 namespace oge {
 
 class PhysicsWorld;
+struct ExtraKit;
 struct Scene;
 
 /// Solid: lit weapons. Glow: magic, drawn over the scene. The meaning of `misc` and `tint` is in renderer_extras.cpp.
@@ -49,6 +50,9 @@ struct ExtraPose {
 };
 
 struct SceneObject;
+
+/// Colour that OGE gives to a part of a weapon or adornment (glow: how much it shines).
+glm::vec3 ExtraSurfaceColor(const ExtraSettings& s, ExtraPart part, float edge, float& glow);
 
 /// Sends what a character object is doing to the extras of the scene (does nothing if it has none).
 void SubmitExtras(Scene& scene, const SceneObject& obj, const CharacterAsset& ch, ExtraPose in);
@@ -86,6 +90,7 @@ private:
         ExtraSettings s;
         ExtraShape shape;
         bool built = false, wanted = false, shot = false;
+        uint32_t kit = 0;                // Blender base the shape was made with (ExtraKit::id)
         float amount = 0.0f, hold = 0.0f, spin = 0.0f;
         float ground[17]{};
         bool hasGround = false;
@@ -183,6 +188,7 @@ private:
     std::vector<ExtraVertex> solid_, glow_;
     std::vector<ExtraLight> lights_;
     uint32_t random_ = 0x1234567u;
+    std::shared_ptr<const ExtraKit> kit_; // Models of the Blender base of the scene
     float time_ = 0.0f;
 };
 

@@ -720,6 +720,45 @@ std::shared_ptr<const AssetKit> GetAssetKit(const std::shared_ptr<const AssetBas
     return k;
 }
 
+bool ReadBaseModels(const std::vector<uint8_t>& bytes, BaseModels& out) {
+    RawBase raw;
+    if (!Parse(bytes, raw)) return false;
+    out = {};
+    out.messages = raw.messages;
+    for (const RawMaterial& m : raw.materials) out.materials.push_back({m.name, m.role, m.layer, m.emission});
+    auto sample = [&](int image, float u, float v) {
+        if (image < 0) return V3(1.0f);
+        const AssetImage& im = raw.images[static_cast<size_t>(image)];
+        if (im.w <= 0 || im.h <= 0 || im.px.size() < static_cast<size_t>(im.w) * static_cast<size_t>(im.h) * 4) return V3(1.0f);
+        const int x = ((static_cast<int>(std::floor(u * static_cast<float>(im.w))) % im.w) + im.w) % im.w;
+        const int y = ((static_cast<int>(std::floor(v * static_cast<float>(im.h))) % im.h) + im.h) % im.h;
+        const uint8_t* p = &im.px[(static_cast<size_t>(y) * static_cast<size_t>(im.w) + static_cast<size_t>(x)) * 4];
+        return V3(p[0], p[1], p[2]) / 255.0f;
+    };
+    for (RawSlot& s : raw.slots) {
+        BaseOwnSlot o;
+        o.key = s.key;
+        o.originals = s.originals;
+        for (RawModel& m : s.models) {
+            BaseOwnModel b;
+            b.name = m.name;
+            const RawLod& l = m.lod[0];
+            for (size_t i = 0; i < l.Corners(); ++i) {
+                const float* q = &l.v[i * 12];
+                const RawMaterial& mat = raw.materials[static_cast<size_t>(l.mat[i / 3])];
+                b.pos.push_back(V3(q[0], q[1], q[2]));
+                const V3 n(q[3], q[4], q[5]);
+                b.normal.push_back(glm::length(n) > 1e-6f ? glm::normalize(n) : V3(0.0f, 0.0f, 1.0f));
+                b.color.push_back(mat.color * V3(q[8], q[9], q[10]) * sample(mat.image, q[6], q[7]));
+            }
+            b.material = l.mat;
+            if (!b.material.empty()) o.models.push_back(std::move(b));
+        }
+        out.slots.push_back(std::move(o));
+    }
+    return true;
+}
+
 const AssetKit& DefaultAssetKit() {
     static const std::shared_ptr<const AssetKit> kit = GetAssetKit(nullptr, nullptr);
     return *kit;

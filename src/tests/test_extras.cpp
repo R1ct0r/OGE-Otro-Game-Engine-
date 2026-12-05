@@ -10,6 +10,10 @@
 #include "scene/oge_format.hpp"
 #include "scene/pego_demo_scenes.hpp"
 #include "tests/self_tests.hpp"
+
+#include "extras/extra_base.hpp"
+#include "procgen/asset_kit.hpp"
+#include <cstdlib>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <cmath>
@@ -69,6 +73,14 @@ int RunExtrasShots(const std::string& listPath) {
     oge::Scene scene;
     if (!oge::LoadOpenGLFunctions() || !renderer.Initialize() || !oge::CreateExtrasDemoScene(scene)) return 1;
     renderer.UploadSceneAssets(scene);
+    char* own = nullptr;
+    size_t ownLen = 0;
+    if (_dupenv_s(&own, &ownLen, "OGE_EXTRAS_BASE") == 0 && own) { // Models of a Blender base
+        std::string err;
+        scene.extrasBase = oge::ReadExtrasBlenderBase(own, &err);
+        if (!scene.extrasBase) std::cout << err << "\n";
+        std::free(own);
+    }
     oge::SceneObject& who = *scene.FindCharacterObject();
     const oge::CharacterAsset& ch = *scene.FindCharacterAsset(who.characterAssetId);
 
@@ -146,6 +158,10 @@ int RunExtrasPanelShot(const std::string& listPath) { // First line: image. Othe
     oge::OgreMaterialLibrary materials;
     oge::Scene scene;
     if (!oge::LoadOpenGLFunctions() || !ui.Initialize(win) || !oge::CreateExtrasDemoScene(scene)) return 1;
+    ui.extrasBaseStatus.saved = ui.extrasBaseStatus.exists = ui.extrasBaseStatus.own = true; // As with a base of the user
+    ui.extrasBaseStatus.models = 2;
+    ui.extrasBaseStatus.file = "Mi juego - Base Extras.blend";
+    ui.extrasBaseStatus.missing = {"Hacha"};
     auto frame = [&]() {
         float bloom = 0.3f, blur = 0.0f;
         glClearColor(0.25f, 0.27f, 0.3f, 1.0f);

@@ -17,6 +17,7 @@ namespace oge {
 struct AssetBase {
     std::vector<uint8_t> bytes; // Empty: built-in style
     int64_t stamp = 0;          // Modification time of the .blend
+    std::vector<std::string> keys; // Extras Animados: every slot the .blend has
 };
 
 enum class CityProp : uint8_t { Lamp = 0, LampTall, Signal, Bench, Bin, Hydrant, LetterBox, PhoneBox, Newspapers, Planter, Rubbish, BusStop, Fountain, Palm, Count };
@@ -77,6 +78,35 @@ struct AssetKit {
         return it == textures.end() ? nullptr : &it->second;
     }
 };
+
+/// Material of the models of a base. layer >= 0: untouched material of the template (its role says what it was).
+struct BaseMaterialInfo {
+    std::string name, role;
+    int layer = -1;
+    float emission = 0.0f;
+};
+
+/// One model of a base as plain triangles. Corners carry the colour of their material, vertex colours and image.
+struct BaseOwnModel {
+    std::string name;
+    std::vector<glm::vec3> pos, normal, color; // Per corner
+    std::vector<int32_t> material;             // Per triangle
+};
+
+struct BaseOwnSlot {
+    std::string key;
+    uint32_t originals = 0;                    // Bit per built-in variant still there
+    std::vector<BaseOwnModel> models;
+};
+
+struct BaseModels {
+    std::vector<BaseMaterialInfo> materials;
+    std::vector<BaseOwnSlot> slots;
+    std::vector<std::string> messages;
+};
+
+/// Every slot of a base read from a .blend (for bases other than the generators'). False if it cannot be read.
+bool ReadBaseModels(const std::vector<uint8_t>& bytes, BaseModels& out);
 
 /// Built-in style when both are null. Repeated calls with the same bases return the same kit.
 std::shared_ptr<const AssetKit> GetAssetKit(const std::shared_ptr<const AssetBase>& land, const std::shared_ptr<const AssetBase>& city);

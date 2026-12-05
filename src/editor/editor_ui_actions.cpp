@@ -60,7 +60,14 @@ void HandleGeneralActions(GLFWwindow* window, AppState& state, const oge::UIActi
     // Finalize any completed background FBX/Blend sync jobs safely on the main thread
     state.FinalizeCompletedFbxJob();
     state.PollBlendFileWatcherAndSync(dt);
-    if (actions.blenderBaseRequest != oge::BlenderBaseAction::None) {
+    if (actions.blenderBaseRequest != oge::BlenderBaseAction::None && actions.blenderBaseExtras) {
+        std::string other;
+        const bool pick = actions.blenderBaseRequest == oge::BlenderBaseAction::UseOther;
+        if (!pick || oge::OpenBlendFileDialog(window, other)) {
+            if (actions.blenderBaseRequest == oge::BlenderBaseAction::Restore || pick) state.PushCurrentUndoSnapshot(pick ? "Base de otro proyecto" : "Armas y adornos generados", true);
+            state.extrasBlenderBase.Request(state.scene, state.activeOgeFilePath, actions.blenderBaseRequest, other, state.statusMessage, state.statusIsError);
+        }
+    } else if (actions.blenderBaseRequest != oge::BlenderBaseAction::None) {
         if (actions.blenderBaseRequest == oge::BlenderBaseAction::Restore) state.PushCurrentUndoSnapshot("Estilo original", true);
         state.blenderBases.Request(state.scene, state.activeOgeFilePath, actions.blenderBaseRequest, actions.blenderBaseCity, state.statusMessage, state.statusIsError);
     }
@@ -68,6 +75,8 @@ void HandleGeneralActions(GLFWwindow* window, AppState& state, const oge::UIActi
         state.RebuildPhysicsAndBoge();
     }
     state.blenderBases.FillStatus(state.scene, state.activeOgeFilePath, state.ui.baseStatus);
+    state.extrasBlenderBase.Update(state.scene, state.activeOgeFilePath, state.playMode, dt, state.statusMessage, state.statusIsError); // The extras take the new models by themselves
+    state.extrasBlenderBase.FillStatus(state.scene, state.activeOgeFilePath, state.ui.extrasBaseStatus);
     if (actions.syncLinkedBlendRequested) {
         state.StartBlendSync(true);
     }
@@ -1147,6 +1156,7 @@ void HandleProjectActions(GLFWwindow* window, AppState& state, const oge::UIActi
                 state.activeOgeFilePath = targetPath;
                 state.scene.sourcePath = targetPath;
                 state.blenderBases.Saved(state.scene, targetPath, previous);
+                state.extrasBlenderBase.Saved(state.scene, targetPath, previous);
                 const std::string fileName = std::filesystem::path(targetPath).filename().string();
                 state.statusMessage = "Guardado: " + fileName;
                 state.statusIsError = false;

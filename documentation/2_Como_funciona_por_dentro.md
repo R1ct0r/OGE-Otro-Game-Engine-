@@ -206,7 +206,9 @@ Un objeto convertido en tela deja de usar los otros sistemas, para que no se lo 
 
 **Extras Animados** lee cada fotograma la postura de los huesos y crea por código las armas, estelas, símbolos y pisadas. Para saber qué necesita cada animación, mide el movimiento de manos y pies: así encuentra el momento del golpe y la mano que manda. El empuje usa PEGO y no toca lo que mueven BOGE ni ZEGO.
 
-*Código: `src/character/als_animator.cpp`, `src/runtime/game_runner.cpp`, `src/runtime/npc_navigation.cpp`, `src/extras/`.*
+Su **Base de Blender** usa el mismo programa de Python que las bases de los generadores (`scripts/oge_base_bridge.py`), con una colección por tipo de arma o adorno (`weapon/1`, `ornament/1`...). Al leerla, cada triángulo recuerda su material: los `OGE ...` dicen qué parte del arma son (hoja, mango, detalles, brillo) y siguen los colores del panel; los del usuario dan su propio color y brillo. El modo `merge` del programa añade colecciones nuevas a un archivo que ya existe. El modelo propio reemplaza al generado en `MakeExtraShape`; la estela y los disparos se estiran a su largo.
+
+*Código: `src/character/als_animator.cpp`, `src/runtime/game_runner.cpp`, `src/runtime/npc_navigation.cpp`, `src/extras/`, `src/editor/extras_blender_base.cpp`.*
 
 ## 9. Cinemáticas
 
