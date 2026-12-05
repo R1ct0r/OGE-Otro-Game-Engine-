@@ -2,6 +2,7 @@
 // Moved verbatim from src/render/renderer.cpp during the Step 3 reorganisation (no behaviour change).
 
 #include "render/renderer.hpp"
+#include "extras/extras_world.hpp"
 #include "procgen/terrain_world.hpp"
 #include <string>
 
@@ -660,6 +661,18 @@ void Renderer::UploadLightsToShader(const Shader& shader, const Scene& scene) {
         std::snprintf(nameBuf, sizeof(nameBuf), "uLightSpotInner[%d]", count);
         shader.SetFloat(nameBuf, std::cos(glm::radians(innerHalfDeg)));
         ++count;
+    }
+    if (scene.extrasWorld && count > 0) { // Magic lights up what is near (scenes without lights keep their own look)
+        for (const auto& l : scene.extrasWorld->Lights()) {
+            if (count >= kMaxLights) break;
+            const std::string i = "[" + std::to_string(count) + "]";
+            shader.SetVec3(("uLightPos" + i).c_str(), l.pos);
+            shader.SetVec3(("uLightDir" + i).c_str(), glm::vec3(0.0f, 0.0f, -1.0f));
+            shader.SetVec3(("uLightColor" + i).c_str(), l.color);
+            shader.SetVec4(("uLightParams" + i).c_str(), glm::vec4(0.0f, l.intensity, l.range, 0.0f));
+            shader.SetFloat(("uLightSpotInner" + i).c_str(), 1.0f);
+            ++count;
+        }
     }
     shader.SetInt("uLightCount", count);
     shader.SetVec3("uHourTint", scene.terrainWorld ? scene.terrainWorld->Atmosphere().dayTint : glm::vec3(1.0f));

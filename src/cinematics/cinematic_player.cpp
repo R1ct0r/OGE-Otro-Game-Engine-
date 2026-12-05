@@ -2,6 +2,7 @@
 
 #include "animation/scene_evaluator.hpp"
 #include "audio/audio_engine.hpp"
+#include "extras/extras_world.hpp"
 #include "physics/physics_world.hpp"
 #include "runtime/game_runner.hpp"
 #include <algorithm>
@@ -134,6 +135,18 @@ bool CinematicPlayer::Step(Scene& scene, PhysicsWorld& physics, Camera& camera, 
         if (asset && EvaluateCinematicCharacter(*cin, *asset, frame, pos, yaw, pose)) {
             ApplyCinematicPose(*ch, *asset, pos, yaw, pose);
             physics.TeleportCharacter(ch->id, pos); // Things it touches keep reacting to it
+            ExtraPose extra;
+            extra.pose = &pose;
+            for (const auto& span : cin->spans) { // The animation keeps its weapons and magic during the cinematic
+                if (!cin->clipSet || span.clip < 0 || span.clip >= static_cast<int32_t>(cin->clipSet->clips.size()) || frame < span.startFrame) continue;
+                const CharacterAnimClip& c = cin->clipSet->clips[static_cast<size_t>(span.clip)];
+                const float len = static_cast<float>(std::max(c.frameCount - 1, 1)) / std::max(c.fps, 1.0f);
+                const float u = span.timing == CinematicSpanTiming::Stretch
+                    ? std::clamp((frame - span.startFrame) / std::max(span.endFrame - span.startFrame, 1e-3f), 0.0f, 1.0f)
+                    : std::fmod((frame - span.startFrame) / std::max(cin->fps, 1.0f) / len, 1.0f);
+                extra.layers[1] = {c.id, c.name, u};
+            }
+            SubmitExtras(scene, *ch, *asset, extra);
         }
     }
     ApplyCinematicMeshAnims(*cin, scene, frame);

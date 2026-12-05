@@ -37,6 +37,7 @@ void PrintHelp() {
         "  --all                              Ejecuta toda la bateria y muestra un resumen\n"
         "  --verify-ogre                      Materiales OGRE, horneado de luces, video, multi-slot\n"
         "  --verify-ogre-demos                Demos OGRE: guardado/carga + render con sombras (OpenGL)\n"
+        "  --verify-extras                    Extras Animados: armas, pisadas, guardado y fisicas\n"
         "  --verify-city                      Ciudad procedural: manzanas, trafico, semaforos y personaje\n"
         "  --verify-terrain                   Terreno procedural: mundo, caminos, nado y todas las fisicas juntas\n"
         "  --verify-triggers                  Trigger boxes: impulso inclinado, gravedad cero, personaje, demos PEGO\n"
@@ -119,6 +120,7 @@ int RunAll() {
         {"Cinematicas + UV tras editar el .blend", {{"--verify-cinematics"}}},
         {"Terreno procedural (mundo, nado, fisicas juntas)", {{"--verify-terrain"}}},
         {"Ciudad procedural (manzanas, trafico, fisicas)", {{"--verify-city"}}},
+        {"Extras Animados (armas, pisadas, fisicas)", {{"--verify-extras"}}},
         {"Bases de Blender (crear, editar, leer, guardar)", {{"--verify-bases"}}},
         {"PEGO + Audio", {{"--verify-pego-audio"}}},
         {"Escena de fisicas (generada)", {{"--generate-demo", tempPhysics}, {"--verify-demo", tempPhysics}}},
@@ -206,6 +208,10 @@ int main(int argc, char** argv) {
     if (hasArg && cmd == "--make-base") return RunMakeBase(arg);
     if (hasArg && cmd == "--read-base") return RunReadBase(arg);
     if (cmd == "--verify-city") return RunCitySelfTest();
+    if (cmd == "--verify-extras") return RunExtrasSelfTest();
+    if (hasArg && cmd == "--extras-shot") return RunExtrasShots(arg);
+    if (hasArg && cmd == "--extras-panel-shot") return RunExtrasPanelShot(arg);
+    if (hasArg && cmd == "--generate-extras-demo") return RunExtrasDemoGenerator(arg);
     if (hasArg && cmd == "--generate-city-demo") return GenerateCityDemo(arg);
     if (hasArg && cmd == "--city-film") return RunCityFilm(arg);
     if (hasArg && cmd == "--city-shot") return RunCityShots(arg);

@@ -1037,7 +1037,7 @@ UIActions EditorUI::Draw(
 
     // Always-visible independent Blender-style Outliner panel
     DrawOutlinerPanel(scene, selectedObject, vpLeftX - viewport->WorkPos.x, 56.0f, actions);
-    DrawProceduralPanel(scene, vpLeftX - viewport->WorkPos.x, outlinerBottomY_ + 8.0f, actions);
+    DrawProceduralPanel(scene, selectedObject, vpLeftX - viewport->WorkPos.x, outlinerBottomY_ + 8.0f, actions);
 
     // Always-visible tabbed PEGO, Audio, Entorno, Personaje, FEGO, BOGE & OGRE panel
     DrawPegoAndAudioPanel(scene, selectedObject, materials, textures, renderMode, ogreBloomIntensity, ogreBlurIntensity, sidePanelTopY, actions);

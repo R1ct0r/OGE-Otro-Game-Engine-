@@ -1198,6 +1198,34 @@ bool CreateCityDemoScene(Scene& s, std::string* outError) {
     return true;
 }
 
+bool CreateExtrasDemoScene(Scene& s, std::string* outError) {
+    s = Scene{};
+    s.name = "Extras Animados";
+    s.cameraTarget = glm::vec3(0.0f, 0.0f, 1.1f);
+    s.cameraDistance = 6.0f;
+    s.cameraYaw = -1.9f;
+    s.cameraPitch = 0.2f;
+    s.ogreSettings.interlaceScanlines = 0.12f;
+    s.ogreSettings.motionBlurAmount = 0.1f;
+    s.ogreSettings.ambientSkyColor = glm::vec3(0.34f, 0.37f, 0.46f);
+    s.ogreSettings.ambientGroundColor = glm::vec3(0.20f, 0.19f, 0.21f);
+    SceneBuilder b(s);
+    b.Box("Suelo", {0, 0, -0.25f}, {24.0f, 24.0f, 0.25f}, {0.40f, 0.41f, 0.44f}, MotionType::Static);
+    AddSun(b);
+    for (int i = 0; i < 3; ++i) b.Box("Escalón " + std::to_string(i + 1), {-6.0f, -6.0f - 0.5f * static_cast<float>(i), 0.10f + 0.10f * static_cast<float>(i)}, {1.6f, 0.25f, 0.10f + 0.10f * static_cast<float>(i)}, {0.48f, 0.49f, 0.53f}, MotionType::Static);
+    for (int i = 0; i < 6; ++i) {
+        const float x = -1.1f + 1.1f * static_cast<float>(i % 3), z = 0.31f + 0.61f * static_cast<float>(i / 3);
+        b.Box("Caja " + std::to_string(i + 1), {x, -6.0f, z}, glm::vec3(0.3f), {0.56f, 0.42f, 0.28f}, MotionType::Dynamic);
+    }
+    if (!AddPlayableCharacter(s, b, {0.0f, 0.0f, 0.0f}, 1.5708f)) {
+        if (outError) *outError = "Falta character_and_animations/ChICO.fbx";
+        return false;
+    }
+    const CharacterAsset& ch = s.characterAssets.back();
+    for (const auto& c : ch.animations) s.animExtras.push_back({ch.id, c.id, c.name, MakeExtraSettings(0, 2, AnalyzeExtraClip(ch, c), c.name, 1)});
+    return true;
+}
+
 bool CreateTerrainDemoScene(Scene& s, std::string* outError) {
     s = Scene{};
     s.name = "Terreno Procedural";

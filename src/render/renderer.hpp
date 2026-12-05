@@ -163,6 +163,7 @@ private:
     void UploadLightsToShader(const Shader& shader, const Scene& scene);
 
     // Procedural terrain (renderer_terrain.cpp)
+    void DrawExtras(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, const OgreRenderSettings& og, bool ogreMode, bool glow, float time);
     bool EnsureTerrainRenderer(const Scene& scene);
     void BindTerrainShader(const Shader& sh, const Scene& scene, const glm::mat4& viewProj, const glm::vec3& camPos, bool ogreMode, float time);
     void DrawTerrainSky(const glm::mat4& viewProj, const glm::vec3& camPos, const Scene& scene, bool ogreMode, float time);
@@ -355,6 +356,7 @@ private:
 
     std::shared_ptr<struct TerrainRenderData> terrain_;
     std::shared_ptr<struct CityRenderData> city_;
+    std::shared_ptr<struct ExtrasRenderData> extras_;
     Ps2RainSettings rainNow_; // Rain of the scene, or the one the terrain weather brings
 
     int lastCulledCount_ = 0;

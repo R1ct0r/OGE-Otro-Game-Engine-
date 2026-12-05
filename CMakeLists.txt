@@ -221,6 +221,10 @@ add_library(OGE_Core STATIC
     src/procgen/asset_base.cpp
     src/render/renderer_terrain.cpp
     src/render/renderer_city.cpp
+    src/render/renderer_extras.cpp
+    src/extras/extra_settings.cpp
+    src/extras/extra_shapes.cpp
+    src/extras/extras_world.cpp
     src/audio/audio_engine.hpp
     src/audio/audio_engine.cpp
     src/render/shader.hpp
@@ -296,6 +300,7 @@ add_library(OGE_EditorLib STATIC
     src/ui/editor_ui_internal.hpp
     src/ui/editor_ui_node_editor.cpp
     src/ui/editor_ui_procgen.cpp
+    src/ui/editor_ui_extras.cpp
     src/ui/editor_ui_asset_library.cpp
     src/addons/zip_archive.hpp
     src/addons/zip_archive.cpp
@@ -330,6 +335,8 @@ add_library(OGE_EditorLib STATIC
     src/editor/editor_ui_actions.cpp
     src/editor/blender_bases.cpp
     src/editor/editor_addon_actions.cpp
+    src/editor/extras_preview.hpp
+    src/editor/extras_preview.cpp
     src/editor/cinematic_editor.hpp
     src/editor/cinematic_editor.cpp
     src/editor/cinematic_editor_ui.cpp
@@ -366,6 +373,7 @@ add_executable(OGE_Tests
     src/tests/test_triggers.cpp
     src/tests/test_terrain.cpp
     src/tests/test_city.cpp
+    src/tests/test_extras.cpp
     src/tests/test_bases.cpp
     src/tests/test_character_controls.cpp
     src/tests/test_environment.cpp

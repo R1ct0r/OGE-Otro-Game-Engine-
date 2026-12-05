@@ -3,6 +3,7 @@
 #include "character/als_animator.hpp"
 #include "character/character_data.hpp"
 #include "cinematics/cinematic_data.hpp"
+#include "extras/extra_settings.hpp"
 #include "procgen/city_settings.hpp"
 #include "procgen/terrain_settings.hpp"
 #include <cmath>
@@ -1189,6 +1190,7 @@ inline void ApplyOgreShowcasePreset(OgreRenderSettings& s, OgreShowcasePreset pr
 }
 
 class TerrainWorld;
+class ExtrasWorld;
 struct AssetBase;
 
 struct Scene {
@@ -1213,6 +1215,8 @@ struct Scene {
     std::shared_ptr<const AssetBase> landBase;  // Assets from "Bases de Blender" (null: built-in style)
     std::shared_ptr<const AssetBase> cityBase;
     std::shared_ptr<TerrainWorld> terrainWorld; // Live terrain and city, kept in step by SyncTerrain()
+    std::vector<AnimExtra> animExtras;          // Weapons and magic of each animation (Extras Animados)
+    std::shared_ptr<ExtrasWorld> extrasWorld;   // The ones that are on screen now
     bool fegoSimulationActive = true;
     ThirdPersonCameraConfig thirdPersonCamera;
     std::vector<MeshAsset> meshAssets;

@@ -864,6 +864,10 @@ AlsStepResult AlsAnimator::Update(
         baseBlendAlpha_ = std::min(1.0f, baseBlendAlpha_ + clampedDt / blendDur);
         out.activeBaseClipName = targetBase->name;
         out.activeBaseClipId = targetBase->id;
+        const float baseSeconds = static_cast<float>(std::max(targetBase->frameCount - 1, 1)) / std::max(targetBase->fps, 1.0f);
+        out.baseProgress = overrideProgress01 >= 0.0f ? std::min(overrideProgress01, 1.0f)
+            : baseLoop ? std::fmod(std::max(currBaseTime_, 0.0f), baseSeconds) / baseSeconds
+                       : std::clamp(currBaseTime_ / baseSeconds, 0.0f, 1.0f);
     }
 
     std::vector<BoneLocalPose> currPose(character.bones.size());
@@ -1032,6 +1036,7 @@ AlsStepResult AlsAnimator::Update(
                 }
                 out.activeUpperClipName = actClip.name;
                 out.activeUpperClipId = actClip.id;
+                out.upperProgress = std::clamp(activeActionTime_ * std::max(actClip.fps, 1.0f) / static_cast<float>(std::max(actClip.frameCount - 1, 1)), 0.0f, 1.0f);
                 break;
             }
         }

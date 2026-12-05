@@ -234,6 +234,7 @@ int main(int argc, char** argv) {
             state.cinematicPlayer.BlendToGameplay(state.camera, dt);
         }
 
+        state.extrasPreview.Update(state.scene, state.extraPreviewObject, state.extraPreviewClip, state.playMode, dt);
         state.cinematicEditor.Update(state, dt);
 
         oge::StepPlaySimulation(
@@ -496,6 +497,9 @@ int main(int argc, char** argv) {
         } else {
             state.uiDragTracking = false;
         }
+
+        state.extraPreviewObject = actions.extraPreviewObject;
+        state.extraPreviewClip = actions.extraPreviewClip;
 
         // Imports, saves and syncs wait until the cinematic is closed and the scene is back as it was
         if (!cinematicEditing && !state.cinematicEditor.Editing()) HandleUiActions(window, state, actions, dt, lastTime);

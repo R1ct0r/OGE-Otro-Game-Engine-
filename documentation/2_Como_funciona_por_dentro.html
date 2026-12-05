@@ -118,6 +118,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <td>Lluvia y pasto</td>
 </tr>
 <tr>
+<td><code>extras</code></td>
+<td>Extras Animados: armas, magia y pisadas</td>
+</tr>
+<tr>
 <td><code>procgen</code></td>
 <td>Generadores de terreno y ciudad</td>
 </tr>
@@ -300,7 +304,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li><strong>Cámara:</strong> va unida a un brazo invisible que se acorta si hay una pared en medio.</li>
 <li><strong>Compañero:</strong> reparte su tiempo entre seguirte y sus animaciones extra. Si un escalón bajo lo frena, comprueba si puede subir y salta.</li>
 </ul>
-<p><em>Código: <code>src/character/als_animator.cpp</code>, <code>src/runtime/game_runner.cpp</code>, <code>src/runtime/npc_navigation.cpp</code>.</em></p>
+<p><strong>Extras Animados</strong> lee cada fotograma la postura de los huesos y crea por código las armas, estelas, símbolos y pisadas. Para saber qué necesita cada animación, mide el movimiento de manos y pies: así encuentra el momento del golpe y la mano que manda. El empuje usa PEGO y no toca lo que mueven BOGE ni ZEGO.</p>
+<p><em>Código: <code>src/character/als_animator.cpp</code>, <code>src/runtime/game_runner.cpp</code>, <code>src/runtime/npc_navigation.cpp</code>, <code>src/extras/</code>.</em></p>
 <h2 id="9-cinemáticas">9. Cinemáticas</h2>
 <p>En modo Manual, OGE une los fotogramas clave que guardas.</p>
 <p>En modo Semi-Automático, construye un mapa de los lugares por donde se puede pasar: suelo, escaleras, bordes, huecos, techos bajos y agua. Busca el mejor camino entre tus acciones y elige la animación de cada tramo por el nombre de su archivo. La velocidad se toma de la propia animación, para que los pies no resbalen.</p>

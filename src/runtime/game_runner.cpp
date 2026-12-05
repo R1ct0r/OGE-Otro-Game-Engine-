@@ -1,4 +1,5 @@
 #include "runtime/game_runner.hpp"
+#include "extras/extras_world.hpp"
 #include "procgen/terrain_world.hpp"
 #include "runtime/npc_navigation.hpp"
 
@@ -467,6 +468,9 @@ void StepPlaySimulation(
         zegoLive->Step(scene, dt, listenerCamera ? listenerCamera->Position() : glm::vec3(0.0f));
     }
 
+    // Weapons and magic follow the pose of this frame. BOGE only runs while playing: the editor preview pushes nothing
+    if (scene.extrasWorld) scene.extrasWorld->Step(scene, bogeBlast ? &physics : nullptr, dt);
+
     if (audio) {
         (void)physics.ConsumeTriggeredAudioIds();
         const auto triggeredEvents = physics.ConsumeTriggeredAudioEvents();
@@ -522,6 +526,7 @@ void PlayCharacterSession::Reset(Scene& scene) {
     npcStates_.clear();
     lastDebugState_.clear();
     scene.thirdPersonCamera.initialized = false;
+    scene.extrasWorld.reset();
 
     for (auto& obj : scene.objects) {
         if (obj.shape != ShapeType::Character && obj.shape != ShapeType::Npc) continue;
@@ -1190,6 +1195,17 @@ void PlayCharacterSession::Step(
         }
     }
 
+    {
+        glm::vec3 aim(0.0f);
+        if (animOut.activeUpperClipId != 0 && !scene.animExtras.empty()) { // Shots go to the point the camera looks at
+            const glm::vec3 eye = camera.Position(), look = glm::normalize(camera.Target() - eye);
+            const RaycastHit seen = physics.RaycastScene(scene, eye + look * 1.0f, look, 60.0f, charObj->id);
+            aim = (seen.hit ? seen.position : eye + look * 60.0f) - (charObj->position + glm::vec3(0.0f, 0.0f, 1.35f));
+            if (glm::dot(aim, look) < 1.0f) aim = look;
+        }
+        SubmitExtras(scene, *charObj, *ca, animator, animOut, alsPhys.isGrounded, aim);
+    }
+
     if (bogeBlast) {
         const glm::vec3 charForward(std::sin(yaw), -std::cos(yaw), 0.0f);
         const glm::vec3 camDir = camera.Target() - camera.Position();
@@ -1821,6 +1837,7 @@ void PlayCharacterSession::Step(
             useOverride ? &animOverride : nullptr
         );
         FillBindVerticesFromStep(npcOut, *npcChar, npcObj);
+        SubmitExtras(scene, npcObj, *npcChar, npcAnim, npcOut, npcAlsPhys.isGrounded, glm::vec3(0.0f));
     }
 }
 

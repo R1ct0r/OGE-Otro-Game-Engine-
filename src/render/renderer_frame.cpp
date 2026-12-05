@@ -513,6 +513,8 @@ void Renderer::RenderWorldContents(
         }
     }
 
+    if (!isolatedAny && !wireframe) DrawExtras(viewProj, camPos, scene, og, ogreMode, false, elapsedSeconds);
+
     if (wireframe) {
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
         glDepthMask(GL_TRUE);
@@ -624,6 +626,8 @@ void Renderer::RenderWorldContents(
         if (depthTestWasOn) glEnable(GL_DEPTH_TEST);
         else glDisable(GL_DEPTH_TEST);
     }
+
+    if (!isolatedAny && !wireframe) DrawExtras(viewProj, camPos, scene, og, ogreMode, true, elapsedSeconds);
 
     if (!isolatedAny && rainNow_.enabled) {
         DrawPs2Rain(viewProj, camPos, scene, elapsedSeconds);

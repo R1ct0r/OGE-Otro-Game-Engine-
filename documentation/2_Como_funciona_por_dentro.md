@@ -61,6 +61,7 @@ El código propio está en `src/`:
 | `animation` | Línea de tiempo y fotogramas clave |
 | `audio` | Sonido |
 | `environment` | Lluvia y pasto |
+| `extras` | Extras Animados: armas, magia y pisadas |
 | `procgen` | Generadores de terreno y ciudad |
 | `import`, `export` | Entrada desde Blender y salida a `.exe` |
 | `addons` | Addons y librería de Poly Haven |
@@ -201,7 +202,9 @@ Un objeto convertido en tela deja de usar los otros sistemas, para que no se lo 
 - **Cámara:** va unida a un brazo invisible que se acorta si hay una pared en medio.
 - **Compañero:** reparte su tiempo entre seguirte y sus animaciones extra. Si un escalón bajo lo frena, comprueba si puede subir y salta.
 
-*Código: `src/character/als_animator.cpp`, `src/runtime/game_runner.cpp`, `src/runtime/npc_navigation.cpp`.*
+**Extras Animados** lee cada fotograma la postura de los huesos y crea por código las armas, estelas, símbolos y pisadas. Para saber qué necesita cada animación, mide el movimiento de manos y pies: así encuentra el momento del golpe y la mano que manda. El empuje usa PEGO y no toca lo que mueven BOGE ni ZEGO.
+
+*Código: `src/character/als_animator.cpp`, `src/runtime/game_runner.cpp`, `src/runtime/npc_navigation.cpp`, `src/extras/`.*
 
 ## 9. Cinemáticas
 

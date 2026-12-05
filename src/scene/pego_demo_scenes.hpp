@@ -63,6 +63,8 @@ bool CreateZegoDemoScene(int demoIndex, Scene& outScene, std::string* outError =
 inline constexpr const char* kCinematicDemoFileName = "cinematica_1_llegada.oge";
 /// Procedural terrain with a playable character, a crate tower and a cloth, to try every physics system on it.
 bool CreateTerrainDemoScene(Scene& outScene, std::string* outError = nullptr);
+/// Character whose animations have musical magic ("Extras Animados"), with boxes to push.
+bool CreateExtrasDemoScene(Scene& outScene, std::string* outError = nullptr);
 /// Procedural city with traffic, day and night, and a character.
 bool CreateCityDemoScene(Scene& outScene, std::string* outError = nullptr);
 bool CreateCinematicDemoScene(Scene& outScene, std::string* outError = nullptr);

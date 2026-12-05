@@ -73,6 +73,8 @@ struct AlsStepResult {
     std::string activeUpperClipName;
     uint32_t activeBaseClipId = 0;
     uint32_t activeUpperClipId = 0;
+    float baseProgress = 0.0f;  // 0..1 within each clip
+    float upperProgress = 0.0f;
     std::string stateDebugLabel;
 };
 
@@ -126,6 +128,7 @@ public:
         glm::vec3 pos{0.0f};
         glm::quat rot{1.0f, 0.0f, 0.0f, 0.0f};
     };
+    const std::vector<BoneLocalPose>& CurrentPose() const { return currentPose_; }
 
     // Pose building blocks, shared with the cinematics
     void SamplePose(const CharacterAsset& ch, const CharacterAnimClip& clip, float timeSec, bool loop,

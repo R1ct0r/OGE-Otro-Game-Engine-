@@ -45,11 +45,12 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li><a href="#17-materiales">Materiales</a></li>
 <li><a href="#18-generador-de-terreno">Generador de terreno</a></li>
 <li><a href="#19-generador-de-ciudad">Generador de ciudad</a></li>
-<li><a href="#20-bases-de-blender-tus-propios-modelos-en-los-generadores">Bases de Blender: tus propios modelos en los generadores</a></li>
-<li><a href="#21-cinemáticas">Cinemáticas</a></li>
-<li><a href="#22-addons">Addons</a></li>
-<li><a href="#23-guardar-y-exportar-tu-juego">Guardar y exportar tu juego</a></li>
-<li><a href="#24-si-algo-no-funciona">Si algo no funciona</a></li>
+<li><a href="#20-extras-animados-armas-magia-y-pisadas">Extras Animados: armas, magia y pisadas</a></li>
+<li><a href="#21-bases-de-blender-tus-propios-modelos-en-los-generadores">Bases de Blender: tus propios modelos en los generadores</a></li>
+<li><a href="#22-cinemáticas">Cinemáticas</a></li>
+<li><a href="#23-addons">Addons</a></li>
+<li><a href="#24-guardar-y-exportar-tu-juego">Guardar y exportar tu juego</a></li>
+<li><a href="#25-si-algo-no-funciona">Si algo no funciona</a></li>
 </ol>
 <hr />
 <h2 id="1-antes-de-empezar">1. Antes de empezar</h2>
@@ -844,7 +845,26 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li><strong>Día y noche:</strong> la hora, y si el tiempo pasa durante el juego.</li>
 <li><strong>Estación y clima</strong>, y <strong>Rendimiento</strong>, como en el terreno.</li>
 </ul>
-<h2 id="20-bases-de-blender-tus-propios-modelos-en-los-generadores">20. Bases de Blender: tus propios modelos en los generadores</h2>
+<h2 id="20-extras-animados-armas-magia-y-pisadas">20. Extras Animados: armas, magia y pisadas</h2>
+<p>En la pestaña <strong>Extras Animados</strong>, cada animación de tu personaje puede tener su propia arma, estela, símbolos, pisadas decoradas y más. Sirve con cualquier personaje que tenga animaciones (también con los NPC), y no hace falta modelar ni animar nada.</p>
+<ol>
+<li>Selecciona tu personaje.</li>
+<li>Elige un estilo: Magia Fantasía, Ciencia Ficción, Combate Medieval, Espías... Hay 14.</li>
+<li>Elige una animación de la lista. Las que ya tienen extras salen en verde.</li>
+<li>Elige una de las seis variantes. El personaje la muestra en la escena al momento.</li>
+<li>Cambia lo que quieras en los parámetros de abajo.</li>
+</ol>
+<p><strong>Poner en todas</strong> da la variante a todas las animaciones de una vez, y cada una recibe lo que le corresponde: arma al atacar, escudo al defenderse, huellas al caminar, una onda al saltar. <strong>Otra versión</strong> inventa una combinación nueva de la misma variante y reemplaza tus cambios en esa animación (<code>Ctrl + Z</code> los recupera).</p>
+<ul>
+<li><strong>Color y tamaño:</strong> los colores, el brillo y la luz que da a lo que tiene cerca.</li>
+<li><strong>Arma:</strong> 23 armas, su material y cómo aparecen. Si no queda bien en la mano de tu personaje, usa <strong>Inclinar</strong> y <strong>Girar</strong>.</li>
+<li><strong>Estela:</strong> el rastro del movimiento.</li>
+<li><strong>Símbolos en el aire</strong>, <strong>Pisadas</strong>, <strong>Círculo del suelo</strong>, <strong>Aura</strong> y <strong>Adorno del cuerpo</strong> (alas, corona, cuernos...).</li>
+<li><strong>Golpe:</strong> el momento exacto del golpe, lo que lanza y el <strong>Empuje</strong>, que mueve los objetos PEGO de tipo dinámico. Con 0 % es solo decoración.</li>
+<li><strong>Duración:</strong> cuándo aparece y cuánto se queda.</li>
+</ul>
+<p>Los extras se ven también en las cinemáticas y en el juego exportado.</p>
+<h2 id="21-bases-de-blender-tus-propios-modelos-en-los-generadores">21. Bases de Blender: tus propios modelos en los generadores</h2>
 <p>Puedes cambiar cada árbol, roca, edificio, auto o textura de los generadores por los tuyos.</p>
 <ol>
 <li>Genera un terreno o una ciudad y guarda el proyecto con <code>Ctrl + S</code>.</li>
@@ -856,7 +876,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <p>OGE se encarga del resto: versiones sencillas para ver de lejos, choques, viento, ruedas que giran y animación al caminar. Si una colección queda vacía, usa el modelo original.</p>
 <p><strong>Dentro del archivo de Blender hay una nota con las instrucciones completas</strong>, incluidos los nombres de material que OGE reconoce (por ejemplo, <code>vidrio</code>, <code>hoja</code> o <code>rueda</code>).</p>
 <p><strong>Estilo original</strong> vuelve al aspecto de OGE sin borrar tu archivo. Tus modelos se guardan dentro del proyecto, así que los juegos exportados no necesitan Blender.</p>
-<h2 id="21-cinemáticas">21. Cinemáticas</h2>
+<h2 id="22-cinemáticas">22. Cinemáticas</h2>
 <p>Pulsa <code>C</code> y elige un modo.</p>
 <h3 id="manual">Manual</h3>
 <p>Mueves la cámara y el personaje tú mismo. Encuadra y pulsa <code>I</code>, avanza en la línea de tiempo, mueve la cámara y pulsa <code>I</code> otra vez. Para animar el cuerpo, haz clic en un hueso, gíralo con <code>R</code> y pulsa <code>I</code>.</p>
@@ -878,14 +898,14 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
 <li>Crear una zona que la reproduzca, con <strong>Crear Box de Cinemática</strong>.</li>
 <li>Editarla o eliminarla.</li>
 </ul>
-<h2 id="22-addons">22. Addons</h2>
+<h2 id="23-addons">23. Addons</h2>
 <p>Para instalar un addon, arrastra su archivo <code>.zip</code> sobre la ventana de OGE. Queda activo para siempre.</p>
 <p>OGE incluye uno, <code>addons/polyhaven_library.zip</code>: miles de texturas y cielos gratuitos de <a href="https://polyhaven.com">Poly Haven</a>. Tras instalarlo, abre el editor de materiales y arrastra una miniatura al lienzo. Necesita internet la primera vez que usas cada textura.</p>
-<h2 id="23-guardar-y-exportar-tu-juego">23. Guardar y exportar tu juego</h2>
+<h2 id="24-guardar-y-exportar-tu-juego">24. Guardar y exportar tu juego</h2>
 <p><strong>Guardar:</strong> <code>Ctrl + S</code>. El archivo <code>.oge</code> contiene la escena, los materiales, las texturas y los sonidos. Para abrirlo, usa <strong>Abrir Proyecto</strong> o arrastra el archivo sobre <code>OGE.exe</code>.</p>
 <p><strong>Exportar:</strong> haz clic en un punto vacío, pulsa <code>Shift + A</code> y elige <strong>Exportar Juego</strong>. El resultado es un único <code>.exe</code>. Quien lo reciba no necesita OGE ni Blender.</p>
 <p>Al ser un programa nuevo y sin firma digital, Windows puede mostrar un aviso la primera vez. Se abre con <strong>Más información</strong> y <strong>Ejecutar de todas formas</strong>.</p>
-<h2 id="24-si-algo-no-funciona">24. Si algo no funciona</h2>
+<h2 id="25-si-algo-no-funciona">25. Si algo no funciona</h2>
 <table>
 <thead>
 <tr>

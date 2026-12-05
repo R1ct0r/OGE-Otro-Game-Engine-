@@ -219,7 +219,7 @@ void EditorUI::DrawCityTab(Scene& scene, UIActions& actions) {
     }
 }
 
-void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActions& actions) {
+void EditorUI::DrawProceduralPanel(Scene& scene, const SceneObject* selected, float leftX, float topY, UIActions& actions) {
     if (!(scene.terrain == terrainSeen_)) { // Another project, Ctrl+Z...
         terrainSeen_ = scene.terrain;
         terrainDraft_ = scene.terrain;
@@ -237,8 +237,17 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
         ImGui::TextColored(ImVec4(0.66f, 0.92f, 0.62f, 1.0f), "Generadores Procedurales");
         ImGui::SameLine(kPanelW - 34.0f);
         if (ImGui::SmallButton(proceduralExpanded_ ? " - " : " + ")) proceduralExpanded_ = !proceduralExpanded_;
+        const ImVec2 tabPadding(4.0f, ImGui::GetStyle().FramePadding.y); // Narrow enough for the three of them
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tabPadding);
         const bool tabs = proceduralExpanded_ && ImGui::BeginTabBar("##ProceduralTabs");
-        if (tabs && ImGui::BeginTabItem("Terreno")) {
+        ImGui::PopStyleVar();
+        auto tab = [&](const char* name) {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, tabPadding);
+            const bool open = tabs && ImGui::BeginTabItem(name);
+            ImGui::PopStyleVar();
+            return open;
+        };
+        if (tab("Terreno")) {
             TerrainSettings& d = terrainDraft_;
             const bool pending = !scene.terrain.enabled || !SameTerrainShape(d, scene.terrain) || d.baseSizeMeters != scene.terrain.baseSizeMeters;
             ImGui::PushStyleColor(ImGuiCol_Button, pending ? ImVec4(0.22f, 0.50f, 0.28f, 1.0f) : ImVec4(0.20f, 0.30f, 0.23f, 1.0f));
@@ -333,8 +342,12 @@ void EditorUI::DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActi
             }
             ImGui::EndTabItem();
         }
-        if (tabs && ImGui::BeginTabItem("Ciudad")) {
+        if (tab("Ciudad")) {
             DrawCityTab(scene, actions);
+            ImGui::EndTabItem();
+        }
+        if (tab("Extras Animados")) {
+            DrawExtrasTab(scene, selected, actions);
             ImGui::EndTabItem();
         }
         if (tabs) ImGui::EndTabBar();

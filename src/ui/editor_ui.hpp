@@ -27,6 +27,8 @@ struct BlenderBaseStatus {
 };
 
 struct UIActions {
+    uint32_t extraPreviewObject = 0;  // Character and animation shown with its extras
+    uint32_t extraPreviewClip = 0;
     BlenderBaseAction blenderBaseRequest = BlenderBaseAction::None;
     bool blenderBaseCity = false;
     bool openProjectRequested = false;
@@ -252,7 +254,11 @@ private:
         UIActions& actions
     );
     /// Generadores Procedurales, right below the Outliner.
-    void DrawProceduralPanel(Scene& scene, float leftX, float topY, UIActions& actions);
+    void DrawProceduralPanel(Scene& scene, const SceneObject* selected, float leftX, float topY, UIActions& actions);
+    void DrawExtrasTab(Scene& scene, const SceneObject* selected, UIActions& actions);
+    uint32_t extrasObject_ = 0, extrasClip_ = 0;
+    int extrasTheme_ = 0;
+    bool extrasPreview_ = true;
     void DrawLightPropertiesPanel(SceneObject& lightObj, float topY);
     void DrawPegoAndAudioPanel(
         Scene& scene,

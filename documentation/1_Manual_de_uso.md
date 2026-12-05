@@ -23,11 +23,12 @@ Todo lo que ves en pantalla, todos los atajos y para qué sirve cada función. S
 17. [Materiales](#17-materiales)
 18. [Generador de terreno](#18-generador-de-terreno)
 19. [Generador de ciudad](#19-generador-de-ciudad)
-20. [Bases de Blender: tus propios modelos en los generadores](#20-bases-de-blender-tus-propios-modelos-en-los-generadores)
-21. [Cinemáticas](#21-cinemáticas)
-22. [Addons](#22-addons)
-23. [Guardar y exportar tu juego](#23-guardar-y-exportar-tu-juego)
-24. [Si algo no funciona](#24-si-algo-no-funciona)
+20. [Extras Animados: armas, magia y pisadas](#20-extras-animados-armas-magia-y-pisadas)
+21. [Bases de Blender: tus propios modelos en los generadores](#21-bases-de-blender-tus-propios-modelos-en-los-generadores)
+22. [Cinemáticas](#22-cinemáticas)
+23. [Addons](#23-addons)
+24. [Guardar y exportar tu juego](#24-guardar-y-exportar-tu-juego)
+25. [Si algo no funciona](#25-si-algo-no-funciona)
 
 ---
 
@@ -417,7 +418,28 @@ En la pestaña **Ciudad**, pulsa **Generar Ciudad**. Los autos que circulan y lo
 - **Día y noche:** la hora, y si el tiempo pasa durante el juego.
 - **Estación y clima**, y **Rendimiento**, como en el terreno.
 
-## 20. Bases de Blender: tus propios modelos en los generadores
+## 20. Extras Animados: armas, magia y pisadas
+
+En la pestaña **Extras Animados**, cada animación de tu personaje puede tener su propia arma, estela, símbolos, pisadas decoradas y más. Sirve con cualquier personaje que tenga animaciones (también con los NPC), y no hace falta modelar ni animar nada.
+
+1. Selecciona tu personaje.
+2. Elige un estilo: Magia Fantasía, Ciencia Ficción, Combate Medieval, Espías... Hay 14.
+3. Elige una animación de la lista. Las que ya tienen extras salen en verde.
+4. Elige una de las seis variantes. El personaje la muestra en la escena al momento.
+5. Cambia lo que quieras en los parámetros de abajo.
+
+**Poner en todas** da la variante a todas las animaciones de una vez, y cada una recibe lo que le corresponde: arma al atacar, escudo al defenderse, huellas al caminar, una onda al saltar. **Otra versión** inventa una combinación nueva de la misma variante y reemplaza tus cambios en esa animación (`Ctrl + Z` los recupera).
+
+- **Color y tamaño:** los colores, el brillo y la luz que da a lo que tiene cerca.
+- **Arma:** 23 armas, su material y cómo aparecen. Si no queda bien en la mano de tu personaje, usa **Inclinar** y **Girar**.
+- **Estela:** el rastro del movimiento.
+- **Símbolos en el aire**, **Pisadas**, **Círculo del suelo**, **Aura** y **Adorno del cuerpo** (alas, corona, cuernos...).
+- **Golpe:** el momento exacto del golpe, lo que lanza y el **Empuje**, que mueve los objetos PEGO de tipo dinámico. Con 0 % es solo decoración.
+- **Duración:** cuándo aparece y cuánto se queda.
+
+Los extras se ven también en las cinemáticas y en el juego exportado.
+
+## 21. Bases de Blender: tus propios modelos en los generadores
 
 Puedes cambiar cada árbol, roca, edificio, auto o textura de los generadores por los tuyos.
 
@@ -433,7 +455,7 @@ OGE se encarga del resto: versiones sencillas para ver de lejos, choques, viento
 
 **Estilo original** vuelve al aspecto de OGE sin borrar tu archivo. Tus modelos se guardan dentro del proyecto, así que los juegos exportados no necesitan Blender.
 
-## 21. Cinemáticas
+## 22. Cinemáticas
 
 Pulsa `C` y elige un modo.
 
@@ -463,13 +485,13 @@ En la pestaña **Cinemáticas** puedes:
 - Crear una zona que la reproduzca, con **Crear Box de Cinemática**.
 - Editarla o eliminarla.
 
-## 22. Addons
+## 23. Addons
 
 Para instalar un addon, arrastra su archivo `.zip` sobre la ventana de OGE. Queda activo para siempre.
 
 OGE incluye uno, `addons/polyhaven_library.zip`: miles de texturas y cielos gratuitos de [Poly Haven](https://polyhaven.com). Tras instalarlo, abre el editor de materiales y arrastra una miniatura al lienzo. Necesita internet la primera vez que usas cada textura.
 
-## 23. Guardar y exportar tu juego
+## 24. Guardar y exportar tu juego
 
 **Guardar:** `Ctrl + S`. El archivo `.oge` contiene la escena, los materiales, las texturas y los sonidos. Para abrirlo, usa **Abrir Proyecto** o arrastra el archivo sobre `OGE.exe`.
 
@@ -477,7 +499,7 @@ OGE incluye uno, `addons/polyhaven_library.zip`: miles de texturas y cielos grat
 
 Al ser un programa nuevo y sin firma digital, Windows puede mostrar un aviso la primera vez. Se abre con **Más información** y **Ejecutar de todas formas**.
 
-## 24. Si algo no funciona
+## 25. Si algo no funciona
 
 | Problema | Solución |
 |---|---|

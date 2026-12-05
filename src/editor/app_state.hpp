@@ -13,6 +13,7 @@
 #include "core/paths.hpp"
 #include "editor/blender_bases.hpp"
 #include "editor/cinematic_editor.hpp"
+#include "editor/extras_preview.hpp"
 #include "editor/zego_bake_runner.hpp"
 #include "environment/env_systems.hpp"
 #include "export/game_exporter.hpp"
@@ -186,6 +187,7 @@ struct AppState {
         oge::Ps2RainSettings rain;
         oge::TerrainSettings terrain;
         oge::CitySettings city;
+        std::vector<oge::AnimExtra> animExtras;
         oge::OgreRenderSettings ogreSettings;
         bool fegoSimulationActive = true;
         oge::ThirdPersonCameraConfig thirdPersonCamera;
@@ -247,6 +249,7 @@ struct AppState {
         e.rain = scene.rain;
         e.terrain = scene.terrain;
         e.city = scene.city;
+        e.animExtras = scene.animExtras;
         e.ogreSettings = scene.ogreSettings;
         e.fegoSimulationActive = scene.fegoSimulationActive;
         e.thirdPersonCamera = scene.thirdPersonCamera;
@@ -317,6 +320,7 @@ struct AppState {
             a.zegoGlobal.livePresettle != b.zegoGlobal.livePresettle ||
             !(a.terrain == b.terrain) ||
             !(a.city == b.city) ||
+            a.animExtras != b.animExtras ||
             a.rain.enabled != b.rain.enabled ||
             std::abs(a.rain.intensity - b.rain.intensity) > 1e-3f ||
             std::abs(a.rain.fallSpeed - b.rain.fallSpeed) > 1e-2f ||
@@ -563,6 +567,7 @@ struct AppState {
         scene.rain = e.rain;
         scene.terrain = e.terrain;
         scene.city = e.city;
+        scene.animExtras = e.animExtras;
         scene.ogreSettings = e.ogreSettings;
         scene.fegoSimulationActive = e.fegoSimulationActive;
         scene.thirdPersonCamera = e.thirdPersonCamera;
@@ -1178,6 +1183,8 @@ struct AppState {
     oge::PlayCharacterSession characterSession;
     oge::CinematicPlayer cinematicPlayer;
     CinematicEditor cinematicEditor;
+    ExtrasPreview extrasPreview;
+    uint32_t extraPreviewObject = 0, extraPreviewClip = 0;
     bool playMode = false;
     bool thirdPersonMouseCaptured = false;
     bool playPrevLmb = false;
